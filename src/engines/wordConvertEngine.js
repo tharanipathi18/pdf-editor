@@ -128,7 +128,7 @@ export async function pdfToWord(file, options = {}, onProgress) {
     const doc = new Document({ sections });
     const docxBlob = await Packer.toBlob(doc);
     const baseName = file.name.replace(/\.[^/.]+$/, '');
-    return { blob: docxBlob, filename: `${baseName}_visual.docx` };
+    return { blob: docxBlob, filename: `DOOM_PDF_${baseName}_visual.docx` };
   }
 
   // ================= MODE 1: STRUCTURED TEXT & TYPOGRAPHY LAYOUT =================
@@ -425,7 +425,7 @@ export async function pdfToWord(file, options = {}, onProgress) {
 
   const docxBlob = await Packer.toBlob(doc);
   const baseName = file.name.replace(/\.[^/.]+$/, '');
-  return { blob: docxBlob, filename: `${baseName}_converted.docx` };
+  return { blob: docxBlob, filename: `DOOM_PDF_${baseName}_converted.docx` };
 }
 
 /**
@@ -460,7 +460,7 @@ export async function wordToPdf(file) {
     const bytes = await pdfDoc.save();
     return {
       blob: new Blob([bytes], { type: 'application/pdf' }),
-      filename: `${file.name.replace(/\.[^/.]+$/, '')}_converted.pdf`,
+      filename: `DOOM_PDF_${file.name.replace(/\.[^/.]+$/, '')}_converted.pdf`,
     };
   }
 
@@ -487,7 +487,9 @@ export async function wordToPdf(file) {
   banner.style.padding = '12px 28px';
   banner.style.borderRadius = '9999px';
   banner.style.marginBottom = '24px';
-  banner.style.boxShadow = '0 10px 25px -5px rgba(29, 78, 216, 0.4)';
+  banner.style.backgroundColor = '#10B981';
+  banner.style.color = '#050807';
+  banner.style.boxShadow = '0 10px 25px -5px rgba(16, 185, 129, 0.4)';
   banner.style.display = 'flex';
   banner.style.alignItems = 'center';
   banner.style.gap = '10px';
@@ -566,7 +568,7 @@ export async function wordToPdf(file) {
 
     const pdfBlob = pdf.output('blob');
     const baseName = file.name.replace(/\.[^/.]+$/, '');
-    return { blob: pdfBlob, filename: `${baseName}_converted.pdf` };
+    return { blob: pdfBlob, filename: `DOOM_PDF_${baseName}_converted.pdf` };
   } finally {
     if (document.body.contains(overlay)) {
       document.body.removeChild(overlay);

@@ -33,15 +33,15 @@ export default function AdBanner({ format = "728x90", slotId = "default-slot", c
   return (
     <div className={`ad-wrapper flex flex-col items-center justify-center ${config.containerClass} ${className}`}>
       <div
-        className={`relative flex flex-col items-center justify-center rounded-xl border border-dashed border-[#D4C9BA] bg-[#EFE6D5]/40 p-3 text-center transition-colors hover:border-[#1D4ED8]/60 ${config.slotClass}`}
-        data-ad-client="ca-pub-LEAFPDF-PLACEHOLDER"
+        className={`relative flex flex-col items-center justify-center rounded-xl border border-dashed border-[#232D29] bg-[#131816]/60 p-3 text-center transition-colors hover:border-[#10B981]/60 ${config.slotClass}`}
+        data-ad-client="ca-pub-DOOMPDF-PLACEHOLDER"
         data-ad-slot={slotId}
         data-ad-format={format}
       >
-        <span className="text-[10px] uppercase font-mono tracking-wider text-[#6B7280]">
+        <span className="text-[10px] uppercase font-mono tracking-wider text-[#9CA3AF]">
           ADVERTISEMENT
         </span>
-        <span className="text-xs font-semibold text-[#1E3A8A] mt-0.5">
+        <span className="text-xs font-semibold text-[#10B981] mt-0.5">
           {config.label}
         </span>
       </div>

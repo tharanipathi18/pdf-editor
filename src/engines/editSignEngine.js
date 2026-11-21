@@ -179,7 +179,7 @@ export async function burnVisualElementsToPdf(file, elements, canvasDimensionsBy
   const pdfBytes = await pdfDoc.save();
   const blob = new Blob([pdfBytes], { type: 'application/pdf' });
   const baseName = file.name.replace(/\.[^/.]+$/, '');
-  return { blob, filename: `${baseName}_edited.pdf` };
+  return { blob, filename: `DOOM_PDF_${baseName}_edited.pdf` };
 }
 
 /**
@@ -209,7 +209,7 @@ export async function signPdf(file, signatureDataUrl, placement = {}) {
   const pdfBytes = await pdfDoc.save();
   const blob = new Blob([pdfBytes], { type: 'application/pdf' });
   const baseName = file.name.replace(/\.[^/.]+$/, '');
-  return { blob, filename: `${baseName}_signed.pdf` };
+  return { blob, filename: `DOOM_PDF_${baseName}_signed.pdf` };
 }
 
 /**
@@ -273,7 +273,7 @@ export async function watermarkPdf(file, options = {}) {
   const pdfBytes = await pdfDoc.save();
   const blob = new Blob([pdfBytes], { type: 'application/pdf' });
   const baseName = file.name.replace(/\.[^/.]+$/, '');
-  return { blob, filename: `${baseName}_watermarked.pdf` };
+  return { blob, filename: `DOOM_PDF_${baseName}_watermarked.pdf` };
 }
 
 /**
@@ -301,5 +301,5 @@ export async function editPdf(file, annotations = []) {
   const pdfBytes = await pdfDoc.save();
   const blob = new Blob([pdfBytes], { type: 'application/pdf' });
   const baseName = file.name.replace(/\.[^/.]+$/, '');
-  return { blob, filename: `${baseName}_edited.pdf` };
+  return { blob, filename: `DOOM_PDF_${baseName}_edited.pdf` };
 }

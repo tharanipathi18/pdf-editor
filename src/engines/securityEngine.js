@@ -39,7 +39,7 @@ export async function protectOrUnlockPdf(file, options = {}) {
 
       const pdfBytes = await pdfDoc.save();
       const blob = new Blob([pdfBytes], { type: 'application/pdf' });
-      return { blob, filename: `${baseName}_protected.pdf` };
+      return { blob, filename: `DOOM_PDF_${baseName}_protected.pdf` };
     } catch (err) {
       console.error('Protect PDF error:', err);
       throw new Error(`Failed to encrypt "${file.name}". ${err.message || ''}`);
@@ -57,7 +57,7 @@ export async function protectOrUnlockPdf(file, options = {}) {
 
       const cleanBytes = await cleanDoc.save();
       const blob = new Blob([cleanBytes], { type: 'application/pdf' });
-      return { blob, filename: `${baseName}_unlocked.pdf` };
+      return { blob, filename: `DOOM_PDF_${baseName}_unlocked.pdf` };
     } catch (err) {
       console.error('Unlock PDF error:', err);
       if (err.name === 'EncryptedPDFError' || err.message?.toLowerCase().includes('password') || err.message?.toLowerCase().includes('encrypt')) {

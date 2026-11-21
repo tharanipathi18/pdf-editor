@@ -84,7 +84,7 @@ export async function organizePdf(file, pagesConfig) {
   const pdfBytes = await newPdf.save();
   const blob = new Blob([pdfBytes], { type: 'application/pdf' });
   const baseName = file.name.replace(/\.[^/.]+$/, '');
-  return { blob, filename: `${baseName}_organized.pdf` };
+  return { blob, filename: `DOOM_PDF_${baseName}_organized.pdf` };
 }
 
 /**
@@ -112,7 +112,7 @@ export async function splitPdf(file, options = { splitMode: 'range', range: '1-3
     }
 
     const zipBlob = await zip.generateAsync({ type: 'blob' });
-    return { blob: zipBlob, filename: `${baseName}_split_pages.zip`, isZip: true };
+    return { blob: zipBlob, filename: `DOOM_PDF_${baseName}_split_pages.zip`, isZip: true };
   } else {
     // Extract specific range or single page
     const pageIndices = parsePageRange(options.range || '1', totalPages);
@@ -122,6 +122,6 @@ export async function splitPdf(file, options = { splitMode: 'range', range: '1-3
 
     const pdfBytes = await newPdf.save();
     const blob = new Blob([pdfBytes], { type: 'application/pdf' });
-    return { blob, filename: `${baseName}_split.pdf`, isZip: false };
+    return { blob, filename: `DOOM_PDF_${baseName}_split.pdf`, isZip: false };
   }
 }

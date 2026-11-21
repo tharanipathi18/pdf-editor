@@ -109,7 +109,7 @@ export async function jpgToPdf(files, options = {}) {
   const pdfBytes = await pdfDoc.save();
   const blob = new Blob([pdfBytes], { type: 'application/pdf' });
   const baseName = files[0].name.replace(/\.[^/.]+$/, '');
-  return { blob, filename: `${baseName}_converted.pdf` };
+  return { blob, filename: `DOOM_PDF_${baseName}_converted.pdf` };
 }
 
 /**
@@ -128,7 +128,7 @@ export async function pdfToJpg(file, options = { scale: 1.5, quality: 0.92 }) {
     // Single page directly as a JPG
     const canvas = await renderPageToCanvas(pdfDoc, 1, options.scale || 1.5);
     const jpgBlob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', options.quality || 0.92));
-    return { blob: jpgBlob, filename: `${baseName}_page_1.jpg`, isZip: false };
+    return { blob: jpgBlob, filename: `DOOM_PDF_${baseName}_page_1.jpg`, isZip: false };
   }
 
   // Multi-page bundled into a zip archive
@@ -142,5 +142,5 @@ export async function pdfToJpg(file, options = { scale: 1.5, quality: 0.92 }) {
   }
 
   const zipBlob = await zip.generateAsync({ type: 'blob' });
-  return { blob: zipBlob, filename: `${baseName}_images.zip`, isZip: true };
+  return { blob: zipBlob, filename: `DOOM_PDF_${baseName}_images.zip`, isZip: true };
 }

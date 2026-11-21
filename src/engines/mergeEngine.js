@@ -29,7 +29,7 @@ export async function mergePdfFiles(files) {
   const mergedBytes = await mergedPdf.save();
   const blob = new Blob([mergedBytes], { type: 'application/pdf' });
   const baseName = files[0].name.replace(/\.[^/.]+$/, '');
-  const filename = `${baseName}_merged.pdf`;
+  const filename = `DOOM_PDF_${baseName}_merged.pdf`;
 
   return { blob, filename, pageCount: mergedPdf.getPageCount() };
 }

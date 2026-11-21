@@ -246,7 +246,7 @@ export default function ToolWorkspace({ tool }) {
   };
 
   return (
-    <div className="flex-1 w-full bg-[#F7F3EB] relative">
+    <div className="flex-1 w-full bg-[#0B0E0D] relative min-h-screen ambient-emerald-glow">
       
       {/* Hidden native file input */}
       <input
@@ -258,22 +258,22 @@ export default function ToolWorkspace({ tool }) {
         className="hidden"
       />
 
-      {/* Full-Window Drag-and-Drop Translucent Royal Blue Overlay */}
+      {/* Full-Window Drag-and-Drop Translucent Latverian Emerald Overlay */}
       <AnimatePresence>
         {isWindowDragging && (
           <motion.div
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            className="fixed inset-0 z-50 bg-[#1D4ED8]/10 backdrop-blur-xs border-4 border-dashed border-[#1D4ED8] flex flex-col items-center justify-center pointer-events-none p-6 text-center"
+            className="fixed inset-0 z-50 bg-[#10B981]/15 backdrop-blur-xs border-4 border-dashed border-[#10B981] flex flex-col items-center justify-center pointer-events-none p-6 text-center"
           >
-            <div className="w-20 h-20 rounded-3xl bg-[#1D4ED8] text-white flex items-center justify-center shadow-2xl mb-4 animate-bounce">
+            <div className="w-20 h-20 rounded-3xl bg-[#10B981] text-[#050807] flex items-center justify-center shadow-2xl mb-4 animate-bounce">
               <UploadCloud className="w-10 h-10" />
             </div>
-            <h2 className="text-3xl font-black text-[#1D4ED8]">
+            <h2 className="text-3xl font-black text-[#10B981]">
               Drop your files here
             </h2>
-            <p className="text-base text-[#1E3A8A] font-medium mt-1">
+            <p className="text-base text-[#D1D5DB] font-medium mt-1">
               Release to upload to {tool.title}
             </p>
           </motion.div>
@@ -285,14 +285,14 @@ export default function ToolWorkspace({ tool }) {
         
         {/* Error notification banner */}
         {errorMsg && (
-          <div className="my-4 max-w-3xl mx-auto w-full p-4 rounded-xl bg-red-50 border border-red-200 text-red-800 text-sm flex items-center justify-between shadow-xs">
+          <div className="my-4 max-w-3xl mx-auto w-full p-4 rounded-xl bg-red-950/40 border border-red-800 text-red-200 text-sm flex items-center justify-between shadow-xs">
             <div className="flex items-center gap-2.5">
-              <AlertCircle className="w-5 h-5 text-red-600 shrink-0" />
+              <AlertCircle className="w-5 h-5 text-red-400 shrink-0" />
               <span>{errorMsg}</span>
             </div>
             <button
               onClick={() => setErrorMsg(null)}
-              className="text-xs font-bold underline hover:text-red-950"
+              className="text-xs font-bold underline hover:text-red-100"
             >
               Dismiss
             </button>
@@ -319,7 +319,7 @@ export default function ToolWorkspace({ tool }) {
             </motion.div>
           )}
 
-          {/* ================= STAGE 1B: UPLOAD (Single-Focus iLovePDF Layout) ================= */}
+          {/* ================= STAGE 1B: UPLOAD (Single-Focus Layout) ================= */}
           {tool.id !== 'scan-pdf' && stage === 'upload' && (
             <motion.div
               key="stage-upload"
@@ -338,34 +338,34 @@ export default function ToolWorkspace({ tool }) {
               <div className="flex-1 flex flex-col items-center justify-center min-h-[65vh] text-center px-4 max-w-3xl mx-auto">
                 
                 {/* Clean Centered H1 */}
-                <h1 className="text-4xl sm:text-5xl md:text-6xl font-black text-[#111827] tracking-tight leading-tight">
+                <h1 className="text-4xl sm:text-5xl md:text-6xl font-black text-[#F9FAFB] tracking-tight leading-tight">
                   {tool.title}
                 </h1>
 
                 {/* Clean 1-Line Subtitle */}
-                <p className="text-base sm:text-lg text-[#4B5563] mt-3 mb-10 max-w-xl font-normal leading-relaxed">
+                <p className="text-base sm:text-lg text-[#9CA3AF] mt-3 mb-10 max-w-xl font-normal leading-relaxed">
                   {tool.description}
                 </p>
 
-                {/* Large, High-Impact Royal Blue CTA Button */}
+                {/* Large, High-Impact Latverian Emerald CTA Button */}
                 <motion.button
                   whileHover={{ scale: 1.03, y: -2 }}
                   whileTap={{ scale: 0.98 }}
                   type="button"
                   onClick={() => fileInputRef.current && fileInputRef.current.click()}
-                  className="bg-[#1D4ED8] hover:bg-[#1E40AF] text-white text-xl sm:text-2xl font-bold px-12 sm:px-14 py-5 sm:py-6 rounded-2xl shadow-xl shadow-blue-900/15 transition-all flex items-center gap-3 cursor-pointer select-none"
+                  className="bg-[#10B981] hover:bg-[#059669] text-[#050807] text-xl sm:text-2xl font-black px-12 sm:px-14 py-5 sm:py-6 rounded-2xl shadow-xl shadow-emerald-950/60 transition-all flex items-center gap-3 cursor-pointer select-none"
                 >
-                  <Plus className="w-7 h-7 stroke-[2.5]" />
+                  <Plus className="w-7 h-7 stroke-[3]" />
                   <span>{getCtaLabel()}</span>
                 </motion.button>
 
                 {/* Subtle Drag Hint */}
-                <p className="text-sm text-[#6B7280] mt-4 font-medium">
+                <p className="text-sm text-[#9CA3AF] mt-4 font-medium">
                   or drop files anywhere on this page
                 </p>
 
                 {/* Privacy Assurance Pill */}
-                <div className="mt-8 inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full text-xs font-semibold bg-[#EFE6D5] text-[#1E3A8A] border border-[#E6DFD3]">
+                <div className="mt-8 inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full text-xs font-semibold bg-[#1C2421] text-[#34D399] border border-[#232D29]">
                   <span>100% Client-Side • Files never leave your browser</span>
                 </div>
 
@@ -412,7 +412,7 @@ export default function ToolWorkspace({ tool }) {
                 <button
                   type="button"
                   onClick={handleReset}
-                  className="inline-flex items-center gap-1.5 text-xs sm:text-sm font-bold text-[#4B5563] hover:text-[#1D4ED8] transition-colors"
+                  className="inline-flex items-center gap-1.5 text-xs sm:text-sm font-bold text-[#9CA3AF] hover:text-[#10B981] transition-colors cursor-pointer"
                 >
                   <ArrowLeft className="w-4 h-4" />
                   <span>Choose different files</span>
@@ -424,7 +424,7 @@ export default function ToolWorkspace({ tool }) {
                     whileTap={{ scale: 0.98 }}
                     type="button"
                     onClick={() => fileInputRef.current && fileInputRef.current.click()}
-                    className="inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs sm:text-sm font-bold bg-white border border-[#E6DFD3] text-[#1D4ED8] hover:bg-[#EFE6D5] transition-colors shadow-2xs"
+                    className="inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs sm:text-sm font-bold bg-[#1C2421] border border-[#232D29] text-[#10B981] hover:bg-[#232D29] transition-colors shadow-2xs cursor-pointer"
                   >
                     <Plus className="w-4 h-4" />
                     <span>Add more files</span>
@@ -432,8 +432,8 @@ export default function ToolWorkspace({ tool }) {
                 )}
               </div>
 
-              {/* Main Configuration Card in Warm Surface */}
-              <div className="p-6 sm:p-10 rounded-2xl bg-white border border-[#E6DFD3] space-y-8 shadow-xs">
+              {/* Main Configuration Card in Armored Slate Surface */}
+              <div className="p-6 sm:p-10 rounded-2xl bg-[#131816] border border-[#232D29] space-y-8 shadow-xl shadow-black/50">
                 
                 <ToolConfigPanel
                   tool={tool}
@@ -443,9 +443,9 @@ export default function ToolWorkspace({ tool }) {
                   setConfigState={setConfigState}
                 />
 
-                {/* Bottom Process Action Row with prominent Royal Blue Button */}
-                <div className="pt-6 border-t border-[#E6DFD3] flex flex-col sm:flex-row items-center justify-between gap-4">
-                  <span className="text-xs text-[#6B7280]">
+                {/* Bottom Process Action Row with prominent Latverian Emerald Button */}
+                <div className="pt-6 border-t border-[#232D29] flex flex-col sm:flex-row items-center justify-between gap-4">
+                  <span className="text-xs text-[#9CA3AF]">
                     {files.length} {files.length === 1 ? 'file' : 'files'} selected for processing
                   </span>
 
@@ -455,7 +455,7 @@ export default function ToolWorkspace({ tool }) {
                     type="button"
                     disabled={isProcessing || files.length === 0}
                     onClick={() => handleStartProcess()}
-                    className="w-full sm:w-auto inline-flex items-center justify-center gap-2.5 h-14 px-10 rounded-xl font-bold text-base sm:text-lg bg-[#1D4ED8] hover:bg-[#1E40AF] text-white transition-all shadow-lg shadow-blue-900/15 disabled:opacity-50 cursor-pointer"
+                    className="w-full sm:w-auto inline-flex items-center justify-center gap-2.5 h-14 px-10 rounded-xl font-black text-base sm:text-lg bg-[#10B981] hover:bg-[#059669] text-[#050807] transition-all shadow-lg shadow-emerald-950/50 disabled:opacity-50 cursor-pointer"
                   >
                     {isProcessing ? (
                       <>
@@ -502,7 +502,7 @@ export default function ToolWorkspace({ tool }) {
                       setStage('configure');
                     }
                   }}
-                  className="inline-flex items-center gap-2 text-xs sm:text-sm font-bold text-[#4B5563] hover:text-[#1D4ED8] transition-colors cursor-pointer"
+                  className="inline-flex items-center gap-2 text-xs sm:text-sm font-bold text-[#9CA3AF] hover:text-[#10B981] transition-colors cursor-pointer"
                 >
                   <ArrowLeft className="w-4 h-4" />
                   <span>Back to {VISUAL_STUDIO_TOOLS.includes(tool.id) ? 'Editor' : 'Configuration'}</span>
@@ -511,7 +511,7 @@ export default function ToolWorkspace({ tool }) {
                 <button
                   type="button"
                   onClick={handleReset}
-                  className="inline-flex items-center gap-1.5 text-xs sm:text-sm font-bold text-[#4B5563] hover:text-[#1D4ED8] transition-colors cursor-pointer"
+                  className="inline-flex items-center gap-1.5 text-xs sm:text-sm font-bold text-[#9CA3AF] hover:text-[#10B981] transition-colors cursor-pointer"
                 >
                   <RotateCcw className="w-3.5 h-3.5" />
                   <span>Start over with new files</span>
@@ -525,10 +525,10 @@ export default function ToolWorkspace({ tool }) {
                 <div className="lg:col-span-7 xl:col-span-8 space-y-4">
                   <div className="flex items-center justify-between px-1">
                     <div>
-                      <h3 className="text-base sm:text-lg font-bold text-[#111827]">
+                      <h3 className="text-base sm:text-lg font-bold text-[#F9FAFB]">
                         Document Verification
                       </h3>
-                      <p className="text-xs text-[#6B7280]">
+                      <p className="text-xs text-[#9CA3AF]">
                         Review the output below before downloading to make sure everything looks right.
                       </p>
                     </div>
@@ -554,29 +554,29 @@ export default function ToolWorkspace({ tool }) {
 
                 {/* Column 2: Download Card & Next Actions */}
                 <div className="lg:col-span-5 xl:col-span-4 space-y-6">
-                  <div className="p-6 sm:p-8 rounded-3xl bg-white border border-[#E6DFD3] text-center space-y-6 shadow-sm">
-                    {/* Check Badge in Royal Blue */}
-                    <div className="w-14 h-14 rounded-full bg-[#1D4ED8] text-white flex items-center justify-center mx-auto shadow-md">
-                      <Check className="w-7 h-7 stroke-[2.5]" />
+                  <div className="p-6 sm:p-8 rounded-3xl bg-[#131816] border border-[#232D29] text-center space-y-6 shadow-xl shadow-black/50">
+                    {/* Check Badge in Latverian Emerald */}
+                    <div className="w-14 h-14 rounded-full bg-[#10B981] text-[#050807] flex items-center justify-center mx-auto shadow-lg shadow-emerald-950/40">
+                      <Check className="w-7 h-7 stroke-[3]" />
                     </div>
 
                     <div className="space-y-1">
-                      <h2 className="text-2xl sm:text-3xl font-black text-[#111827] tracking-tight">
+                      <h2 className="text-2xl sm:text-3xl font-black text-[#F9FAFB] tracking-tight">
                         {tool.title} Ready!
                       </h2>
-                      <p className="text-xs text-[#4B5563]">
+                      <p className="text-xs text-[#9CA3AF]">
                         Processed 100% locally in your browser.
                       </p>
                     </div>
 
                     {/* Compression Statistics */}
                     {downloadInfo.stats && (
-                      <div className="inline-flex items-center gap-3 px-4 py-2 rounded-xl bg-[#EFE6D5] border border-[#E6DFD3] text-xs text-[#1E3A8A]">
+                      <div className="inline-flex items-center gap-3 px-4 py-2 rounded-xl bg-[#1C2421] border border-[#232D29] text-xs text-[#D1D5DB]">
                         <span>Before: <strong>{formatBytes(downloadInfo.stats.beforeBytes)}</strong></span>
                         <span>→</span>
                         <span>After: <strong>{formatBytes(downloadInfo.stats.afterBytes)}</strong></span>
                         {downloadInfo.stats.savingsPercent > 0 && (
-                          <span className="font-bold text-white bg-[#1D4ED8] px-2 py-0.5 rounded-full text-[11px]">
+                          <span className="font-bold text-[#050807] bg-[#10B981] px-2 py-0.5 rounded-full text-[11px]">
                             -{downloadInfo.stats.savingsPercent}%
                           </span>
                         )}
@@ -584,24 +584,24 @@ export default function ToolWorkspace({ tool }) {
                     )}
 
                     {/* File Info Box */}
-                    <div className="p-3.5 rounded-xl border border-[#E6DFD3] bg-[#F7F3EB] flex items-center justify-between text-xs sm:text-sm text-[#111827] text-left">
+                    <div className="p-3.5 rounded-xl border border-[#232D29] bg-[#0B0E0D] flex items-center justify-between text-xs sm:text-sm text-[#F9FAFB] text-left">
                       <div className="flex items-center gap-2.5 min-w-0 pr-2">
-                        <FileCheck className="w-5 h-5 text-[#1D4ED8] shrink-0" />
+                        <FileCheck className="w-5 h-5 text-[#10B981] shrink-0" />
                         <span className="font-mono font-semibold truncate">{downloadInfo.filename}</span>
                       </div>
-                      <span className="text-xs text-[#6B7280] shrink-0">{formatBytes(downloadInfo.size)}</span>
+                      <span className="text-xs text-[#9CA3AF] shrink-0">{formatBytes(downloadInfo.size)}</span>
                     </div>
 
-                    {/* Big Royal Blue Download Button */}
+                    {/* Big Latverian Emerald Download Button */}
                     <div className="space-y-3 pt-1">
                       <motion.a
                         whileHover={{ scale: 1.02 }}
                         whileTap={{ scale: 0.98 }}
                         href={downloadUrl}
                         download={downloadInfo.filename}
-                        className="w-full inline-flex items-center justify-center gap-2.5 h-14 px-8 rounded-xl font-bold text-base sm:text-lg bg-[#1D4ED8] hover:bg-[#1E40AF] text-white shadow-xl shadow-blue-900/15 transition-all cursor-pointer"
+                        className="w-full inline-flex items-center justify-center gap-2.5 h-14 px-8 rounded-xl font-black text-base sm:text-lg bg-[#10B981] hover:bg-[#059669] text-[#050807] shadow-xl shadow-emerald-950/60 transition-all cursor-pointer"
                       >
-                        <Download className="w-5 h-5" />
+                        <Download className="w-5 h-5 stroke-[2.5]" />
                         <span>Download {downloadInfo.isZip ? 'ZIP Archive' : (tool.id === 'pdf-to-word' ? 'Word Document' : 'PDF Document')}</span>
                       </motion.a>
 
@@ -616,20 +616,20 @@ export default function ToolWorkspace({ tool }) {
                             setStage('configure');
                           }
                         }}
-                        className="w-full py-2.5 px-4 rounded-xl text-xs font-bold text-[#1D4ED8] bg-blue-50/70 hover:bg-blue-100/70 transition-colors cursor-pointer"
+                        className="w-full py-2.5 px-4 rounded-xl text-xs font-bold text-[#10B981] bg-[#1C2421] border border-[#232D29] hover:bg-[#232D29] transition-colors cursor-pointer"
                       >
                         Adjust settings & re-process
                       </button>
                     </div>
 
                     {/* AdBanner */}
-                    <div className="pt-4 border-t border-[#E6DFD3]">
+                    <div className="pt-4 border-t border-[#232D29]">
                       <AdBanner format="300x250" slotId={`${tool.id}-download-ad`} />
                     </div>
 
                     {/* Quick Switcher */}
-                    <div className="pt-4 border-t border-[#E6DFD3] text-left">
-                      <span className="text-[11px] font-mono uppercase tracking-wider text-[#6B7280] font-bold block mb-2.5">
+                    <div className="pt-4 border-t border-[#232D29] text-left">
+                      <span className="text-[11px] font-mono uppercase tracking-wider text-[#9CA3AF] font-bold block mb-2.5">
                         Continue with another tool:
                       </span>
                       <div className="grid grid-cols-2 gap-2">
@@ -637,10 +637,10 @@ export default function ToolWorkspace({ tool }) {
                           <Link
                             key={otherTool.id}
                             to={`/${otherTool.slug}`}
-                            className="p-2.5 rounded-xl border border-[#E6DFD3] bg-white hover:border-[#1D4ED8] text-xs text-[#111827] flex items-center gap-2 transition-colors group"
+                            className="p-2.5 rounded-xl border border-[#232D29] bg-[#0B0E0D] hover:border-[#10B981] text-xs text-[#F9FAFB] flex items-center gap-2 transition-colors group"
                           >
-                            <ToolIcon name={otherTool.icon} className="w-3.5 h-3.5 text-[#1D4ED8] shrink-0" />
-                            <span className="truncate font-semibold group-hover:text-[#1D4ED8]">{otherTool.title}</span>
+                            <ToolIcon name={otherTool.icon} className="w-3.5 h-3.5 text-[#10B981] shrink-0" />
+                            <span className="truncate font-semibold group-hover:text-[#10B981]">{otherTool.title}</span>
                           </Link>
                         ))}
                       </div>

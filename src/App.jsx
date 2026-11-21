@@ -44,7 +44,7 @@ export default function App() {
   return (
     <Router>
       <ScrollToTop />
-      <div className="min-h-screen flex flex-col bg-[#F7F3EB] text-[#111827] selection:bg-[#1D4ED8] selection:text-white">
+      <div className="min-h-screen flex flex-col bg-[#0B0E0D] text-[#F9FAFB] selection:bg-[#10B981] selection:text-[#050807]">
         {/* Sticky Swiss Navbar */}
         <Navbar />
 

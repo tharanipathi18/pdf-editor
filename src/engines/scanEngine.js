@@ -60,7 +60,7 @@ export function applyDocumentScanFilter(sourceImage, mode = 'scan') {
  * @param {string} [filename] 
  * @returns {Promise<{ blob: Blob, filename: string }>}
  */
-export async function createPdfFromScannedPages(pages, filename = 'scanned_document.pdf') {
+export async function createPdfFromScannedPages(pages, filename = 'DOOM_PDF_scanned.pdf') {
   if (!pages || pages.length === 0) {
     throw new Error('Please capture or upload at least one page before saving as PDF.');
   }

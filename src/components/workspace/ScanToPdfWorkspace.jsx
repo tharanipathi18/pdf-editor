@@ -232,7 +232,7 @@ export default function ScanToPdfWorkspace({ _tool, onComplete, initialFiles = [
     setIsProcessing(true);
     try {
       stopCamera();
-      const result = await createPdfFromScannedPages(pages, 'scanned_document.pdf');
+      const result = await createPdfFromScannedPages(pages, 'DOOM_PDF_scanned.pdf');
       onComplete(result);
     } catch (err) {
       console.error('Error creating scanned PDF:', err);
@@ -245,13 +245,13 @@ export default function ScanToPdfWorkspace({ _tool, onComplete, initialFiles = [
   return (
     <div className="w-full max-w-5xl mx-auto space-y-6">
       {/* Header Info */}
-      <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between pb-4 border-b border-[#E6DFD3] gap-3">
+      <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between pb-4 border-b border-[#232D29] gap-3">
         <div>
-          <h2 className="text-xl sm:text-2xl font-black text-[#111827] tracking-tight flex items-center gap-2">
-            <Camera className="w-6 h-6 text-[#1D4ED8]" />
+          <h2 className="text-xl sm:text-2xl font-black text-[#F9FAFB] tracking-tight flex items-center gap-2">
+            <Camera className="w-6 h-6 text-[#10B981]" />
             <span>Scan to PDF Studio</span>
           </h2>
-          <p className="text-xs sm:text-sm text-[#4B5563] mt-0.5">
+          <p className="text-xs sm:text-sm text-[#9CA3AF] mt-0.5">
             Capture pages using your webcam or phone camera, apply crisp document filters, and compile into a clean A4 PDF.
           </p>
         </div>
@@ -265,11 +265,11 @@ export default function ScanToPdfWorkspace({ _tool, onComplete, initialFiles = [
               type="button"
               disabled={isProcessing}
               onClick={handleSaveScannedPdf}
-              className="flex-1 sm:flex-none inline-flex items-center justify-center gap-2 h-11 px-6 rounded-xl font-bold text-sm bg-[#1D4ED8] hover:bg-[#1E40AF] text-white shadow-lg shadow-blue-900/15 cursor-pointer disabled:opacity-50"
+              className="flex-1 sm:flex-none inline-flex items-center justify-center gap-2 h-11 px-6 rounded-xl font-bold text-sm bg-[#10B981] hover:bg-[#059669] text-[#050807] shadow-lg shadow-emerald-950/50 cursor-pointer disabled:opacity-50"
             >
               {isProcessing ? (
                 <>
-                  <Loader2 className="w-4 h-4 animate-spin" />
+                  <Loader2 className="w-4 h-4 animate-spin text-[#050807]" />
                   <span>Generating PDF...</span>
                 </>
               ) : (
@@ -285,8 +285,8 @@ export default function ScanToPdfWorkspace({ _tool, onComplete, initialFiles = [
 
       {/* Camera Alert / Error Banner */}
       {cameraError && (
-        <div className="p-4 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 flex items-start gap-3 text-xs sm:text-sm">
-          <AlertCircle className="w-5 h-5 shrink-0 text-amber-600 mt-0.5" />
+        <div className="p-4 rounded-xl bg-amber-950/30 border border-amber-900/50 text-amber-200 flex items-start gap-3 text-xs sm:text-sm">
+          <AlertCircle className="w-5 h-5 shrink-0 text-amber-400 mt-0.5" />
           <div className="flex-1">
             <span className="font-bold block">Camera Notice</span>
             <span>{cameraError}</span>
@@ -296,7 +296,7 @@ export default function ScanToPdfWorkspace({ _tool, onComplete, initialFiles = [
 
       {/* ================= OPTION A: LIVE CAMERA FEED ================= */}
       {isCameraActive ? (
-        <div className="bg-black rounded-2xl overflow-hidden shadow-xl border border-gray-800 relative">
+        <div className="bg-[#0B0E0D] rounded-2xl overflow-hidden shadow-2xl border border-[#232D29] relative">
           <div className="relative aspect-video max-h-[500px] w-full bg-black flex items-center justify-center">
             <video
               ref={videoRef}
@@ -308,18 +308,18 @@ export default function ScanToPdfWorkspace({ _tool, onComplete, initialFiles = [
 
             {/* Document Guide Overlay */}
             <div className="absolute inset-8 sm:inset-12 border-2 border-dashed border-white/40 rounded-xl pointer-events-none flex items-center justify-center">
-              <span className="text-white/60 text-xs font-medium tracking-wide bg-black/40 px-3 py-1 rounded-full backdrop-blur-xs">
+              <span className="text-white/70 text-xs font-medium tracking-wide bg-black/60 px-3 py-1 rounded-full backdrop-blur-xs">
                 Align document within guide
               </span>
             </div>
           </div>
 
           {/* Camera Controls Bar */}
-          <div className="p-4 bg-gray-950/90 border-t border-gray-800 flex items-center justify-between">
+          <div className="p-4 bg-[#131816] border-t border-[#232D29] flex items-center justify-between">
             <button
               type="button"
               onClick={stopCamera}
-              className="inline-flex items-center gap-1.5 text-xs font-semibold text-gray-300 hover:text-white px-3 py-2 rounded-lg bg-gray-800 hover:bg-gray-700 transition-colors cursor-pointer"
+              className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#9CA3AF] hover:text-[#F9FAFB] px-3 py-2 rounded-lg bg-[#1C2421] hover:bg-[#232D29] transition-colors cursor-pointer"
             >
               <VideoOff className="w-4 h-4" />
               <span>Close Camera</span>
@@ -331,7 +331,7 @@ export default function ScanToPdfWorkspace({ _tool, onComplete, initialFiles = [
               whileTap={{ scale: 0.95 }}
               type="button"
               onClick={captureFrame}
-              className="inline-flex items-center justify-center gap-2.5 h-13 px-8 rounded-full bg-[#1D4ED8] hover:bg-[#1E40AF] text-white font-bold text-sm sm:text-base shadow-xl shadow-blue-500/25 cursor-pointer ring-4 ring-white/20"
+              className="inline-flex items-center justify-center gap-2.5 h-13 px-8 rounded-full bg-[#10B981] hover:bg-[#059669] text-[#050807] font-black text-sm sm:text-base shadow-xl shadow-emerald-950/50 cursor-pointer ring-4 ring-[#10B981]/20"
             >
               <Camera className="w-5 h-5 stroke-[2.5]" />
               <span>Capture Page</span>
@@ -341,7 +341,7 @@ export default function ScanToPdfWorkspace({ _tool, onComplete, initialFiles = [
             <button
               type="button"
               onClick={toggleCameraFacing}
-              className="inline-flex items-center gap-1.5 text-xs font-semibold text-gray-300 hover:text-white px-3 py-2 rounded-lg bg-gray-800 hover:bg-gray-700 transition-colors cursor-pointer"
+              className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#9CA3AF] hover:text-[#F9FAFB] px-3 py-2 rounded-lg bg-[#1C2421] hover:bg-[#232D29] transition-colors cursor-pointer"
               title="Switch front/back camera"
             >
               <RefreshCw className="w-4 h-4" />
@@ -358,16 +358,16 @@ export default function ScanToPdfWorkspace({ _tool, onComplete, initialFiles = [
             whileTap={{ scale: 0.98 }}
             type="button"
             onClick={() => startCamera()}
-            className="p-6 rounded-2xl bg-white border border-[#E6DFD3] hover:border-[#1D4ED8] flex flex-col items-center justify-center text-center gap-3 transition-all cursor-pointer group shadow-xs"
+            className="p-6 rounded-2xl bg-[#131816] border border-[#232D29] hover:border-[#10B981] flex flex-col items-center justify-center text-center gap-3 transition-all cursor-pointer group shadow-lg shadow-black/40"
           >
-            <div className="w-14 h-14 rounded-2xl bg-[#EFE6D5] text-[#1D4ED8] flex items-center justify-center group-hover:bg-[#1D4ED8] group-hover:text-white transition-colors">
+            <div className="w-14 h-14 rounded-2xl bg-[#1C2421] text-[#10B981] flex items-center justify-center group-hover:bg-[#10B981] group-hover:text-[#050807] transition-colors">
               <Camera className="w-7 h-7" />
             </div>
             <div>
-              <span className="text-base font-extrabold text-[#111827] block group-hover:text-[#1D4ED8]">
+              <span className="text-base font-extrabold text-[#F9FAFB] block group-hover:text-[#10B981]">
                 Open Camera / Webcam
               </span>
-              <span className="text-xs text-[#6B7280] block mt-1">
+              <span className="text-xs text-[#9CA3AF] block mt-1">
                 Scan pages directly in real time using your device's camera
               </span>
             </div>
@@ -379,16 +379,16 @@ export default function ScanToPdfWorkspace({ _tool, onComplete, initialFiles = [
             whileTap={{ scale: 0.98 }}
             type="button"
             onClick={() => fileInputRef.current && fileInputRef.current.click()}
-            className="p-6 rounded-2xl bg-white border border-[#E6DFD3] hover:border-[#1D4ED8] flex flex-col items-center justify-center text-center gap-3 transition-all cursor-pointer group shadow-xs"
+            className="p-6 rounded-2xl bg-[#131816] border border-[#232D29] hover:border-[#10B981] flex flex-col items-center justify-center text-center gap-3 transition-all cursor-pointer group shadow-lg shadow-black/40"
           >
-            <div className="w-14 h-14 rounded-2xl bg-[#EFE6D5] text-[#1D4ED8] flex items-center justify-center group-hover:bg-[#1D4ED8] group-hover:text-white transition-colors">
+            <div className="w-14 h-14 rounded-2xl bg-[#1C2421] text-[#10B981] flex items-center justify-center group-hover:bg-[#10B981] group-hover:text-[#050807] transition-colors">
               <Upload className="w-7 h-7" />
             </div>
             <div>
-              <span className="text-base font-extrabold text-[#111827] block group-hover:text-[#1D4ED8]">
+              <span className="text-base font-extrabold text-[#F9FAFB] block group-hover:text-[#10B981]">
                 Upload / Snap from Phone
               </span>
-              <span className="text-xs text-[#6B7280] block mt-1">
+              <span className="text-xs text-[#9CA3AF] block mt-1">
                 Pick photos or use mobile camera roll to add document pages
               </span>
             </div>
@@ -414,20 +414,20 @@ export default function ScanToPdfWorkspace({ _tool, onComplete, initialFiles = [
       {pages.length > 0 && (
         <div className="space-y-4 pt-2">
           {/* Sequence Header & Filter Toolbar */}
-          <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between p-4 rounded-xl bg-white border border-[#E6DFD3] gap-3">
+          <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between p-4 rounded-xl bg-[#131816] border border-[#232D29] gap-3">
             <div className="flex items-center gap-2">
-              <span className="text-sm font-bold text-[#111827]">
+              <span className="text-sm font-bold text-[#F9FAFB]">
                 Captured Pages ({pages.length})
               </span>
-              <span className="text-xs text-[#6B7280]">
+              <span className="text-xs text-[#9CA3AF]">
                 • Drag or use arrows to rearrange
               </span>
             </div>
 
             {/* Quick Filter-All Presets */}
             <div className="flex items-center gap-2 text-xs">
-              <span className="font-semibold text-[#4B5563] flex items-center gap-1">
-                <Sliders className="w-3.5 h-3.5 text-[#1D4ED8]" />
+              <span className="font-semibold text-[#9CA3AF] flex items-center gap-1">
+                <Sliders className="w-3.5 h-3.5 text-[#10B981]" />
                 Filter All:
               </span>
               <button
@@ -435,8 +435,8 @@ export default function ScanToPdfWorkspace({ _tool, onComplete, initialFiles = [
                 onClick={() => applyFilterToAllPages('none')}
                 className={`px-2.5 py-1 rounded-lg border font-medium cursor-pointer transition-colors ${
                   activeFilterAll === 'none'
-                    ? 'bg-[#1D4ED8] text-white border-[#1D4ED8]'
-                    : 'bg-[#F7F3EB] text-[#4B5563] border-[#E6DFD3] hover:text-[#111827]'
+                    ? 'bg-[#10B981] text-[#050807] border-[#10B981] font-bold'
+                    : 'bg-[#1C2421] text-[#9CA3AF] border-[#232D29] hover:text-[#F9FAFB]'
                 }`}
               >
                 Color
@@ -446,8 +446,8 @@ export default function ScanToPdfWorkspace({ _tool, onComplete, initialFiles = [
                 onClick={() => applyFilterToAllPages('scan')}
                 className={`px-2.5 py-1 rounded-lg border font-medium cursor-pointer transition-colors ${
                   activeFilterAll === 'scan'
-                    ? 'bg-[#1D4ED8] text-white border-[#1D4ED8]'
-                    : 'bg-[#F7F3EB] text-[#4B5563] border-[#E6DFD3] hover:text-[#111827]'
+                    ? 'bg-[#10B981] text-[#050807] border-[#10B981] font-bold'
+                    : 'bg-[#1C2421] text-[#9CA3AF] border-[#232D29] hover:text-[#F9FAFB]'
                 }`}
               >
                 B&W Document Scan
@@ -457,8 +457,8 @@ export default function ScanToPdfWorkspace({ _tool, onComplete, initialFiles = [
                 onClick={() => applyFilterToAllPages('contrast')}
                 className={`px-2.5 py-1 rounded-lg border font-medium cursor-pointer transition-colors ${
                   activeFilterAll === 'contrast'
-                    ? 'bg-[#1D4ED8] text-white border-[#1D4ED8]'
-                    : 'bg-[#F7F3EB] text-[#4B5563] border-[#E6DFD3] hover:text-[#111827]'
+                    ? 'bg-[#10B981] text-[#050807] border-[#10B981] font-bold'
+                    : 'bg-[#1C2421] text-[#9CA3AF] border-[#232D29] hover:text-[#F9FAFB]'
                 }`}
               >
                 High Contrast
@@ -475,11 +475,11 @@ export default function ScanToPdfWorkspace({ _tool, onComplete, initialFiles = [
                   initial={{ opacity: 0, scale: 0.95 }}
                   animate={{ opacity: 1, scale: 1 }}
                   exit={{ opacity: 0, scale: 0.95 }}
-                  className="rounded-xl bg-white border border-[#E6DFD3] overflow-hidden flex flex-col shadow-xs group"
+                  className="rounded-xl bg-[#131816] border border-[#232D29] overflow-hidden flex flex-col shadow-md group"
                 >
                   {/* Top Bar with Page Number & Actions */}
-                  <div className="px-3 py-2 bg-[#F7F3EB] border-b border-[#E6DFD3] flex items-center justify-between text-xs">
-                    <span className="font-bold text-[#111827]">
+                  <div className="px-3 py-2 bg-[#0B0E0D] border-b border-[#232D29] flex items-center justify-between text-xs">
+                    <span className="font-bold text-[#F9FAFB]">
                       Page {index + 1}
                     </span>
                     <div className="flex items-center gap-1">
@@ -487,7 +487,7 @@ export default function ScanToPdfWorkspace({ _tool, onComplete, initialFiles = [
                         type="button"
                         disabled={index === 0}
                         onClick={() => movePage(index, -1)}
-                        className="p-1 text-[#6B7280] hover:text-[#1D4ED8] disabled:opacity-30 cursor-pointer"
+                        className="p-1 text-[#9CA3AF] hover:text-[#10B981] disabled:opacity-30 cursor-pointer"
                         title="Move Left"
                       >
                         <ArrowLeft className="w-3.5 h-3.5" />
@@ -496,7 +496,7 @@ export default function ScanToPdfWorkspace({ _tool, onComplete, initialFiles = [
                         type="button"
                         disabled={index === pages.length - 1}
                         onClick={() => movePage(index, 1)}
-                        className="p-1 text-[#6B7280] hover:text-[#1D4ED8] disabled:opacity-30 cursor-pointer"
+                        className="p-1 text-[#9CA3AF] hover:text-[#10B981] disabled:opacity-30 cursor-pointer"
                         title="Move Right"
                       >
                         <ArrowRight className="w-3.5 h-3.5" />
@@ -504,7 +504,7 @@ export default function ScanToPdfWorkspace({ _tool, onComplete, initialFiles = [
                       <button
                         type="button"
                         onClick={() => rotatePage(pageItem.id)}
-                        className="p-1 text-[#6B7280] hover:text-[#1D4ED8] cursor-pointer"
+                        className="p-1 text-[#9CA3AF] hover:text-[#10B981] cursor-pointer"
                         title="Rotate 90°"
                       >
                         <RotateCw className="w-3.5 h-3.5" />
@@ -512,7 +512,7 @@ export default function ScanToPdfWorkspace({ _tool, onComplete, initialFiles = [
                       <button
                         type="button"
                         onClick={() => deletePage(pageItem.id)}
-                        className="p-1 text-red-500 hover:text-red-700 cursor-pointer"
+                        className="p-1 text-red-400 hover:text-red-300 cursor-pointer"
                         title="Delete Page"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
@@ -521,23 +521,23 @@ export default function ScanToPdfWorkspace({ _tool, onComplete, initialFiles = [
                   </div>
 
                   {/* Thumbnail Preview */}
-                  <div className="aspect-[3/4] p-2 bg-[#F7F3EB]/40 flex items-center justify-center overflow-hidden">
+                  <div className="aspect-[3/4] p-2 bg-[#0B0E0D] flex items-center justify-center overflow-hidden">
                     <img
                       src={pageItem.dataUrl}
                       alt={`Scanned page ${index + 1}`}
-                      className="max-h-full max-w-full object-contain shadow-xs border border-[#E6DFD3] rounded bg-white"
+                      className="max-h-full max-w-full object-contain shadow-xs border border-[#232D29] rounded bg-white"
                     />
                   </div>
 
                   {/* Bottom Per-Page Filter Switch */}
-                  <div className="p-2 border-t border-[#E6DFD3] bg-white flex items-center justify-between gap-1 text-[11px]">
-                    <span className="text-[#6B7280] font-medium">Filter:</span>
+                  <div className="p-2 border-t border-[#232D29] bg-[#131816] flex items-center justify-between gap-1 text-[11px]">
+                    <span className="text-[#9CA3AF] font-medium">Filter:</span>
                     <div className="flex items-center gap-1">
                       <button
                         type="button"
                         onClick={() => applyFilterToPage(pageItem.id, 'none')}
                         className={`px-1.5 py-0.5 rounded cursor-pointer ${
-                          pageItem.filter === 'none' ? 'bg-[#1D4ED8] text-white font-bold' : 'text-[#6B7280] hover:text-[#111827]'
+                          pageItem.filter === 'none' ? 'bg-[#10B981] text-[#050807] font-bold' : 'text-[#9CA3AF] hover:text-[#F9FAFB]'
                         }`}
                       >
                         Orig
@@ -546,7 +546,7 @@ export default function ScanToPdfWorkspace({ _tool, onComplete, initialFiles = [
                         type="button"
                         onClick={() => applyFilterToPage(pageItem.id, 'scan')}
                         className={`px-1.5 py-0.5 rounded cursor-pointer ${
-                          pageItem.filter === 'scan' ? 'bg-[#1D4ED8] text-white font-bold' : 'text-[#6B7280] hover:text-[#111827]'
+                          pageItem.filter === 'scan' ? 'bg-[#10B981] text-[#050807] font-bold' : 'text-[#9CA3AF] hover:text-[#F9FAFB]'
                         }`}
                       >
                         Scan
@@ -555,7 +555,7 @@ export default function ScanToPdfWorkspace({ _tool, onComplete, initialFiles = [
                         type="button"
                         onClick={() => applyFilterToPage(pageItem.id, 'contrast')}
                         className={`px-1.5 py-0.5 rounded cursor-pointer ${
-                          pageItem.filter === 'contrast' ? 'bg-[#1D4ED8] text-white font-bold' : 'text-[#6B7280] hover:text-[#111827]'
+                          pageItem.filter === 'contrast' ? 'bg-[#10B981] text-[#050807] font-bold' : 'text-[#9CA3AF] hover:text-[#F9FAFB]'
                         }`}
                       >
                         Boost
@@ -567,15 +567,15 @@ export default function ScanToPdfWorkspace({ _tool, onComplete, initialFiles = [
             </AnimatePresence>
 
             {/* "Add Another Page" Card */}
-            <div className="rounded-xl border-2 border-dashed border-[#E6DFD3] hover:border-[#1D4ED8] aspect-[3/4] flex flex-col items-center justify-center gap-2.5 p-4 text-center transition-colors">
-              <span className="text-xs font-bold text-[#111827]">
+            <div className="rounded-xl border-2 border-dashed border-[#232D29] hover:border-[#10B981] bg-[#131816]/50 aspect-[3/4] flex flex-col items-center justify-center gap-2.5 p-4 text-center transition-colors">
+              <span className="text-xs font-bold text-[#F9FAFB]">
                 Add Next Page
               </span>
               <div className="flex flex-col gap-2 w-full">
                 <button
                   type="button"
                   onClick={() => startCamera()}
-                  className="w-full inline-flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg bg-[#EFE6D5] text-[#1D4ED8] hover:bg-[#1D4ED8] hover:text-white text-xs font-bold transition-colors cursor-pointer"
+                  className="w-full inline-flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg bg-[#1C2421] text-[#10B981] hover:bg-[#10B981] hover:text-[#050807] text-xs font-bold transition-colors cursor-pointer"
                 >
                   <Camera className="w-3.5 h-3.5" />
                   <span>Snap Photo</span>
@@ -583,7 +583,7 @@ export default function ScanToPdfWorkspace({ _tool, onComplete, initialFiles = [
                 <button
                   type="button"
                   onClick={() => fileInputRef.current && fileInputRef.current.click()}
-                  className="w-full inline-flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg bg-white border border-[#E6DFD3] text-[#4B5563] hover:text-[#111827] text-xs font-bold transition-colors cursor-pointer"
+                  className="w-full inline-flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg bg-[#0B0E0D] border border-[#232D29] text-[#9CA3AF] hover:text-[#F9FAFB] hover:border-[#10B981] text-xs font-bold transition-colors cursor-pointer"
                 >
                   <Upload className="w-3.5 h-3.5" />
                   <span>Upload File</span>

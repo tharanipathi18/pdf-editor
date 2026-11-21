@@ -21,7 +21,7 @@ export async function executeToolEngine(toolId, files, configState = {}, onProgr
   // scan-pdf can either receive files or pre-captured pages from ScanToPdfWorkspace
   if (toolId === 'scan-pdf') {
     if (configState.pages && configState.pages.length > 0) {
-      return await createPdfFromScannedPages(configState.pages, configState.filename || 'scanned_document.pdf');
+      return await createPdfFromScannedPages(configState.pages, configState.filename || 'DOOM_PDF_scanned.pdf');
     }
   }
 
@@ -68,7 +68,7 @@ export async function executeToolEngine(toolId, files, configState = {}, onProgr
         return await signPdf(files[0], configState.signatureDataUrl, configState.placement || {});
       }
       return await editPdf(files[0], configState.annotations || [
-        { text: configState.customText || 'Approved via LeafPDF' }
+        { text: configState.customText || 'Approved via DOOM PDF' }
       ]);
 
     case 'watermark-pdf':
@@ -104,7 +104,7 @@ export async function executeToolEngine(toolId, files, configState = {}, onProgr
 
     case 'scan-pdf':
       if (configState.pages && configState.pages.length > 0) {
-        return await createPdfFromScannedPages(configState.pages, configState.filename || 'scanned_document.pdf');
+        return await createPdfFromScannedPages(configState.pages, configState.filename || 'DOOM_PDF_scanned.pdf');
       }
       // If image files were uploaded directly
       return await jpgToPdf(files, {

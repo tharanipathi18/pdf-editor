@@ -39,7 +39,7 @@ export const TOOLS_REGISTRY = [
     faqs: [
       {
         question: "Are my merged PDF files kept private?",
-        answer: "Yes, 100%. LeafPDF runs entirely client-side inside your web browser. Your files never get uploaded to any external server or cloud."
+        answer: "Yes, 100%. DOOM PDF runs entirely client-side inside your web browser. Your files never get uploaded to any external server or cloud."
       },
       {
         question: "Is there a limit on how many PDFs I can combine?",
@@ -199,7 +199,7 @@ export const TOOLS_REGISTRY = [
       },
       {
         question: "Does the editor require any plugin or software installation?",
-        answer: "No, LeafPDF runs purely in modern web browsers with standard web standards."
+        answer: "No, DOOM PDF runs purely in modern web browsers with standard web standards."
       }
     ]
   },
@@ -312,11 +312,11 @@ export const TOOLS_REGISTRY = [
     faqs: [
       {
         question: "Can I combine multiple different image formats into one PDF?",
-        answer: "Yes! You can mix JPG, PNG, and WebP files together; LeafPDF will stitch them sequentially into a single PDF."
+        answer: "Yes! You can mix JPG, PNG, and WebP files together; DOOM PDF will stitch them sequentially into a single PDF."
       },
       {
         question: "Will image quality degrade during conversion?",
-        answer: "No, LeafPDF embeds your images at their native pixel resolution without lossy re-encoding unless specified."
+        answer: "No, DOOM PDF embeds your images at their native pixel resolution without lossy re-encoding unless specified."
       }
     ]
   },
@@ -379,7 +379,7 @@ export const TOOLS_REGISTRY = [
       {
         step: 2,
         title: "Extract text structure",
-        desc: "LeafPDF extracts text streams, layout blocks, and paragraphs directly in your browser."
+        desc: "DOOM PDF extracts text streams, layout blocks, and paragraphs directly in your browser."
       },
       {
         step: 3,
@@ -418,7 +418,7 @@ export const TOOLS_REGISTRY = [
       {
         step: 2,
         title: "Parse document styles",
-        desc: "LeafPDF extracts headings, paragraphs, lists, and tables via client-side Mammoth and HTML rendering."
+        desc: "DOOM PDF extracts headings, paragraphs, lists, and tables via client-side Mammoth and HTML rendering."
       },
       {
         step: 3,

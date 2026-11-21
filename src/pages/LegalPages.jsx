@@ -56,7 +56,7 @@ export function PrivacyPolicy() {
               <span className="text-[#1D4ED8] font-mono">2.</span> Data Controller
             </h2>
             <p>
-              The data controller responsible for the operational website infrastructure is LeafPDF Studio. Because our file-processing pipeline executes strictly on your local browser runtime, you remain the sole custodian and controller of all document contents, text, images, and signatures processed through the application.
+              The data controller responsible for the operational website infrastructure is DOOM PDF Studio. Because our file-processing pipeline executes strictly on your local browser runtime, you remain the sole custodian and controller of all document contents, text, images, and signatures processed through the application.
             </p>
           </section>
 

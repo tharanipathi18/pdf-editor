@@ -51,8 +51,8 @@ export async function compressPdf(file, level = 'recommended') {
     pdfDoc.setAuthor('');
     pdfDoc.setSubject('');
     pdfDoc.setKeywords([]);
-    pdfDoc.setProducer('LeafPDF Client Engine');
-    pdfDoc.setCreator('LeafPDF');
+    pdfDoc.setProducer('DOOM PDF Client Engine');
+    pdfDoc.setCreator('DOOM PDF');
 
     resultBytes = await pdfDoc.save({
       useObjectStreams: true,
@@ -76,7 +76,7 @@ export async function compressPdf(file, level = 'recommended') {
   const blob = new Blob([finalBytes], { type: 'application/pdf' });
   return {
     blob,
-    filename: `${baseName}_compressed.pdf`,
+    filename: `DOOM_PDF_${baseName}_compressed.pdf`,
     beforeBytes,
     afterBytes,
     savingsPercent,
