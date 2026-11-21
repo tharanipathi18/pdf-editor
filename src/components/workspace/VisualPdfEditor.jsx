@@ -1,0 +1,1079 @@
+import React, { useState, useEffect, useRef, useCallback } from 'react';
+import {
+  Type,
+  PenTool,
+  Image as ImageIcon,
+  ChevronLeft,
+  ChevronRight,
+  X,
+  Download,
+  Eraser,
+  Check,
+  Loader2,
+  Trash2,
+  Move,
+  Pipette,
+  Bold,
+  Italic,
+  MousePointer
+} from 'lucide-react';
+import { motion, AnimatePresence } from 'motion/react';
+import { loadPdfDocument, renderPageToCanvas } from '../../engines/pdfjsSetup.js';
+
+const FONT_FAMILIES = [
+  { name: 'Helvetica (Sans)', value: 'Helvetica', css: 'Helvetica, Arial, sans-serif' },
+  { name: 'Times Roman (Serif)', value: 'TimesRoman', css: '"Times New Roman", Times, serif' },
+  { name: 'Courier (Mono)', value: 'Courier', css: '"Courier New", Courier, monospace' },
+];
+
+const TEXT_COLORS = [
+  { name: 'Black', value: '#111827' },
+  { name: 'Royal Blue', value: '#1D4ED8' },
+  { name: 'Crimson Red', value: '#DC2626' },
+  { name: 'Emerald', value: '#059669' },
+  { name: 'Slate', value: '#4B5563' },
+];
+
+const FONT_SIZES = [8, 9, 10, 11, 12, 14, 16, 18, 20, 24, 28, 32, 36, 48, 64, 72];
+
+function mapFontFamily(rawName) {
+  const n = (rawName || '').toLowerCase();
+  if (n.includes('times') || n.includes('serif') || n.includes('georgia') || n.includes('roman')) {
+    return 'TimesRoman';
+  }
+  if (n.includes('courier') || n.includes('mono') || n.includes('consolas')) {
+    return 'Courier';
+  }
+  return 'Helvetica';
+}
+
+export default function VisualPdfEditor({ file, onSave, onCancel, isProcessing }) {
+  const [pdfDoc, setPdfDoc] = useState(null);
+  const [currentPage, setCurrentPage] = useState(1);
+  const [totalPages, setTotalPages] = useState(1);
+  const [isLoadingPage, setIsLoadingPage] = useState(true);
+
+  // Document default typography detected from the page
+  const [docDefaultFont, setDocDefaultFont] = useState('Helvetica');
+  const [docDefaultSize, setDocDefaultSize] = useState(16);
+
+  // Canvas and viewport refs
+  const canvasRef = useRef(null);
+  const canvasContainerRef = useRef(null);
+  const [canvasDimensions, setCanvasDimensions] = useState({});
+
+  // Overlay elements (both extracted existing PDF lines and newly added text/signatures/images)
+  const [elements, setElements] = useState([]);
+  const [selectedId, setSelectedId] = useState(null);
+
+  // Active Tool: 'select' | 'add-text'
+  const [activeTool, setActiveTool] = useState('select');
+
+  // Dragging state
+  const [dragItem, setDragItem] = useState(null);
+  const dragOffsetRef = useRef({ x: 0, y: 0 });
+
+  // Signature modal state
+  const [isSigModalOpen, setIsSigModalOpen] = useState(false);
+  const [sigMode, setSigMode] = useState('draw');
+  const [typedSigName, setTypedSigName] = useState('John Doe');
+  const sigCanvasRef = useRef(null);
+  const [isSigDrawing, setIsSigDrawing] = useState(false);
+  const [hasDrawnSig, setHasDrawnSig] = useState(false);
+
+  // Hidden image input
+  const imageInputRef = useRef(null);
+
+  // 1. Load PDF document
+  useEffect(() => {
+    let isCancelled = false;
+
+    file.arrayBuffer().then((buffer) => {
+      loadPdfDocument(buffer).then((doc) => {
+        if (!isCancelled) {
+          setPdfDoc(doc);
+          setTotalPages(doc.numPages);
+          setIsLoadingPage(false);
+        }
+      }).catch((err) => {
+        console.error('Failed to load PDF document for editing:', err);
+        if (!isCancelled) setIsLoadingPage(false);
+      });
+    });
+
+    return () => {
+      isCancelled = true;
+    };
+  }, [file]);
+
+  // 2. Render current page & extract existing text lines for click-to-edit
+  useEffect(() => {
+    if (!pdfDoc) return;
+    let isCancelled = false;
+    queueMicrotask(() => {
+      if (!isCancelled) setIsLoadingPage(true);
+    });
+
+    const scale = 1.5;
+
+    pdfDoc.getPage(currentPage).then(async (page) => {
+      const viewport = page.getViewport({ scale });
+      const renderedCanvas = await renderPageToCanvas(pdfDoc, currentPage, scale);
+      if (isCancelled) return;
+
+      const targetCanvas = canvasRef.current;
+      if (targetCanvas) {
+        targetCanvas.width = renderedCanvas.width;
+        targetCanvas.height = renderedCanvas.height;
+        const ctx = targetCanvas.getContext('2d');
+        ctx.clearRect(0, 0, targetCanvas.width, targetCanvas.height);
+        ctx.drawImage(renderedCanvas, 0, 0);
+
+        setCanvasDimensions((prev) => ({
+          ...prev,
+          [currentPage]: {
+            width: renderedCanvas.width,
+            height: renderedCanvas.height,
+          },
+        }));
+
+        // Sample background color helper
+        const sampleBgColor = (sx, sy) => {
+          try {
+            const px = Math.min(renderedCanvas.width - 1, Math.max(0, Math.floor(sx)));
+            const py = Math.min(renderedCanvas.height - 1, Math.max(0, Math.floor(sy)));
+            const pixel = ctx.getImageData(px, py, 1, 1).data;
+            if (pixel[3] > 20) {
+              return `#${((1 << 24) + (pixel[0] << 16) + (pixel[1] << 8) + pixel[2]).toString(16).slice(1)}`;
+            }
+          } catch {
+            // fallback to white
+          }
+          return '#ffffff';
+        };
+
+        // Extract text items from page
+        const textContent = await page.getTextContent();
+        const items = textContent.items || [];
+
+        // Group text items within ±3pt into horizontal baseline lines
+        const linesMap = [];
+        const fontFrequency = {};
+        const sizeFrequency = {};
+
+        for (const item of items) {
+          if (!('str' in item) || !item.str) continue;
+          const str = item.str;
+          if (!str.trim()) continue;
+
+          const y = item.transform[5];
+          let line = linesMap.find((l) => Math.abs(l.y - y) <= 3);
+          if (!line) {
+            line = { y, items: [] };
+            linesMap.push(line);
+          }
+          line.items.push(item);
+        }
+
+        // Sort lines top-to-bottom
+        linesMap.sort((a, b) => b.y - a.y);
+
+        const extractedElements = [];
+
+        linesMap.forEach((line, lineIdx) => {
+          // Sort items left-to-right
+          line.items.sort((a, b) => a.transform[4] - b.transform[4]);
+
+          const firstItem = line.items[0];
+          const lastItem = line.items[line.items.length - 1];
+          const pdfX = firstItem.transform[4];
+          const pdfY = line.y;
+          const pdfWidth = (lastItem.transform[4] + (lastItem.width || 0)) - pdfX;
+
+          // Compute visual font point size via Euclidean norm
+          const maxFontPt = Math.max(
+            ...line.items.map((it) => Math.hypot(it.transform[2], it.transform[3]) || 12)
+          );
+          const snappedPt = Math.max(8, Math.round(maxFontPt));
+
+          // Font family lookup
+          let fontObj = null;
+          if (page.commonObjs && typeof page.commonObjs.has === 'function' && page.commonObjs.has(firstItem.fontName)) {
+            fontObj = page.commonObjs.get(firstItem.fontName);
+          } else if (page.objs && typeof page.objs.has === 'function' && page.objs.has(firstItem.fontName)) {
+            fontObj = page.objs.get(firstItem.fontName);
+          }
+          const rawName = ((fontObj?.name || fontObj?.loadedName || firstItem.fontName || '') + '').toLowerCase();
+          const mappedFont = mapFontFamily(rawName);
+
+          const isBold = rawName.includes('bold') || rawName.includes('black') || rawName.includes('heavy') || rawName.includes('700');
+          const isItalic = rawName.includes('italic') || rawName.includes('oblique');
+
+          // Track frequencies for document typography defaults
+          fontFrequency[mappedFont] = (fontFrequency[mappedFont] || 0) + 1;
+          sizeFrequency[snappedPt] = (sizeFrequency[snappedPt] || 0) + 1;
+
+          // Convert to viewport coordinates
+          const [screenStartX, screenBaselineY] = viewport.convertToViewportPoint(pdfX, pdfY);
+          const [screenEndX] = viewport.convertToViewportPoint(pdfX + pdfWidth, pdfY);
+
+          const screenFontSize = Math.round(maxFontPt * scale);
+          const screenX = screenStartX;
+          const screenY = screenBaselineY - screenFontSize * 0.9;
+          const elementWidth = Math.max(24, screenEndX - screenStartX);
+          const elementHeight = Math.max(16, screenFontSize * 1.3);
+
+          // Sample background color just above the text
+          const bgColor = sampleBgColor(screenStartX + 2, Math.max(0, screenY - 2));
+
+          // Merge line text with spaces where gaps exist
+          let lineText = '';
+          for (let i = 0; i < line.items.length; i++) {
+            const it = line.items[i];
+            if (i > 0) {
+              const prev = line.items[i - 1];
+              const prevEnd = prev.transform[4] + (prev.width || 0);
+              if (it.transform[4] - prevEnd > 2.5 && !lineText.endsWith(' ') && !it.str.startsWith(' ')) {
+                lineText += ' ';
+              }
+            }
+            lineText += it.str;
+          }
+
+          extractedElements.push({
+            id: `existing_${currentPage}_${lineIdx}`,
+            type: 'existing-text',
+            pageNumber: currentPage,
+            originalText: lineText,
+            text: lineText,
+            isModified: false,
+            screenX,
+            screenY,
+            elementWidth,
+            elementHeight,
+            pdfX,
+            pdfY,
+            pdfWidth,
+            pdfHeight: maxFontPt,
+            fontSize: snappedPt,
+            font: mappedFont,
+            isBold,
+            isItalic,
+            color: '#111827',
+            bgColor,
+          });
+        });
+
+        // Determine dominant typography
+        let dominantFont = 'Helvetica';
+        let maxFontCount = -1;
+        for (const [f, count] of Object.entries(fontFrequency)) {
+          if (count > maxFontCount) {
+            maxFontCount = count;
+            dominantFont = f;
+          }
+        }
+        setDocDefaultFont(dominantFont);
+
+        let dominantSize = 16;
+        let maxSizeCount = -1;
+        for (const [s, count] of Object.entries(sizeFrequency)) {
+          if (count > maxSizeCount) {
+            maxSizeCount = count;
+            dominantSize = Number(s);
+          }
+        }
+        setDocDefaultSize(dominantSize);
+
+        // Merge existing text elements into element state without overriding already modified ones
+        setElements((prev) => {
+          const customElements = prev.filter(
+            (el) => el.type !== 'existing-text' || el.pageNumber !== currentPage
+          );
+          const previousModifiedForPage = prev.filter(
+            (el) => el.type === 'existing-text' && el.pageNumber === currentPage && el.isModified
+          );
+
+          const finalExtracted = extractedElements.map((ext) => {
+            const modifiedMatch = previousModifiedForPage.find((m) => m.id === ext.id);
+            return modifiedMatch || ext;
+          });
+
+          return [...customElements, ...finalExtracted];
+        });
+      }
+      setIsLoadingPage(false);
+    }).catch((err) => {
+      console.error(`Failed to render page ${currentPage}:`, err);
+      if (!isCancelled) setIsLoadingPage(false);
+    });
+
+    return () => {
+      isCancelled = true;
+    };
+  }, [pdfDoc, currentPage]);
+
+  // Dragging logic for added text, images, and signatures
+  const handlePointerDown = (e, item) => {
+    e.stopPropagation();
+    setSelectedId(item.id);
+    setDragItem(item);
+
+    const clientX = e.clientX || (e.touches && e.touches[0].clientX);
+    const clientY = e.clientY || (e.touches && e.touches[0].clientY);
+
+    dragOffsetRef.current = {
+      x: clientX - item.screenX,
+      y: clientY - item.screenY,
+    };
+  };
+
+  useEffect(() => {
+    const handlePointerMove = (e) => {
+      if (!dragItem || !canvasContainerRef.current) return;
+      const clientX = e.clientX || (e.touches && e.touches[0].clientX);
+      const clientY = e.clientY || (e.touches && e.touches[0].clientY);
+
+      const containerRect = canvasContainerRef.current.getBoundingClientRect();
+      const newX = Math.max(0, Math.min(containerRect.width - dragItem.elementWidth, clientX - dragOffsetRef.current.x));
+      const newY = Math.max(0, Math.min(containerRect.height - dragItem.elementHeight, clientY - dragOffsetRef.current.y));
+
+      setElements((prev) =>
+        prev.map((el) => (el.id === dragItem.id ? { ...el, screenX: newX, screenY: newY } : el))
+      );
+    };
+
+    const handlePointerUp = () => {
+      setDragItem(null);
+    };
+
+    if (dragItem) {
+      window.addEventListener('mousemove', handlePointerMove);
+      window.addEventListener('mouseup', handlePointerUp);
+      window.addEventListener('touchmove', handlePointerMove);
+      window.addEventListener('touchend', handlePointerUp);
+    }
+
+    return () => {
+      window.removeEventListener('mousemove', handlePointerMove);
+      window.removeEventListener('mouseup', handlePointerUp);
+      window.removeEventListener('touchmove', handlePointerMove);
+      window.removeEventListener('touchend', handlePointerUp);
+    };
+  }, [dragItem]);
+
+  // Spawn new editable text box matching document's default font & size
+  const handleAddTextAtPosition = useCallback((screenX, screenY) => {
+    const newElement = {
+      id: `added_text_${Date.now()}`,
+      type: 'added-text',
+      pageNumber: currentPage,
+      screenX: Math.max(10, screenX - 20),
+      screenY: Math.max(10, screenY - 14),
+      elementWidth: 220,
+      elementHeight: Math.max(28, (docDefaultSize * 1.5) * 1.3),
+      text: 'Type text here',
+      font: docDefaultFont || 'Helvetica',
+      fontSize: docDefaultSize || 16,
+      isBold: false,
+      isItalic: false,
+      color: '#111827',
+    };
+    setElements((prev) => [...prev, newElement]);
+    setSelectedId(newElement.id);
+    setActiveTool('select');
+  }, [currentPage, docDefaultFont, docDefaultSize]);
+
+  // Canvas Click: add text at clicked spot if in 'add-text' mode, else deselect
+  const handleCanvasClick = (e) => {
+    if (!canvasContainerRef.current) return;
+    const rect = canvasContainerRef.current.getBoundingClientRect();
+    const clickX = e.clientX - rect.left;
+    const clickY = e.clientY - rect.top;
+
+    if (activeTool === 'add-text') {
+      handleAddTextAtPosition(clickX, clickY);
+    } else {
+      setSelectedId(null);
+    }
+  };
+
+  // Add image element from file upload
+  const handleImageUpload = (e) => {
+    const imgFile = e.target.files && e.target.files[0];
+    if (!imgFile) return;
+
+    const reader = new FileReader();
+    reader.onload = (event) => {
+      const dataUrl = event.target.result;
+      const newElement = {
+        id: `img_${Date.now()}`,
+        type: 'image',
+        pageNumber: currentPage,
+        screenX: 100,
+        screenY: 120,
+        elementWidth: 160,
+        elementHeight: 110,
+        dataUrl,
+      };
+      setElements((prev) => [...prev, newElement]);
+      setSelectedId(newElement.id);
+    };
+    reader.readAsDataURL(imgFile);
+    e.target.value = '';
+  };
+
+  // Signature drawing handlers
+  const startSigDrawing = (e) => {
+    const canvas = sigCanvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    const rect = canvas.getBoundingClientRect();
+    const x = (e.clientX || (e.touches && e.touches[0].clientX)) - rect.left;
+    const y = (e.clientY || (e.touches && e.touches[0].clientY)) - rect.top;
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+    setIsSigDrawing(true);
+  };
+
+  const drawSig = (e) => {
+    if (!isSigDrawing) return;
+    const canvas = sigCanvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    const rect = canvas.getBoundingClientRect();
+    const x = (e.clientX || (e.touches && e.touches[0].clientX)) - rect.left;
+    const y = (e.clientY || (e.touches && e.touches[0].clientY)) - rect.top;
+    ctx.lineTo(x, y);
+    ctx.strokeStyle = '#111827';
+    ctx.lineWidth = 2.5;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.stroke();
+    setHasDrawnSig(true);
+  };
+
+  const stopSigDrawing = () => {
+    setIsSigDrawing(false);
+  };
+
+  const clearSigCanvas = () => {
+    const canvas = sigCanvasRef.current;
+    if (canvas) {
+      const ctx = canvas.getContext('2d');
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      setHasDrawnSig(false);
+    }
+  };
+
+  const handleInsertSignature = () => {
+    let sigDataUrl = null;
+
+    if (sigMode === 'draw') {
+      const canvas = sigCanvasRef.current;
+      if (!canvas || !hasDrawnSig) return;
+      sigDataUrl = canvas.toDataURL('image/png');
+    } else {
+      if (!typedSigName.trim()) return;
+      const offscreen = document.createElement('canvas');
+      offscreen.width = 500;
+      offscreen.height = 160;
+      const ctx = offscreen.getContext('2d');
+      ctx.font = 'italic 52px "Brush Script MT", "Caveat", cursive, sans-serif';
+      ctx.fillStyle = '#111827';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(typedSigName.trim(), 250, 80);
+      sigDataUrl = offscreen.toDataURL('image/png');
+    }
+
+    if (sigDataUrl) {
+      const newElement = {
+        id: `sig_${Date.now()}`,
+        type: 'signature',
+        pageNumber: currentPage,
+        screenX: 120,
+        screenY: 150,
+        elementWidth: 180,
+        elementHeight: 70,
+        dataUrl: sigDataUrl,
+      };
+      setElements((prev) => [...prev, newElement]);
+      setSelectedId(newElement.id);
+      setIsSigModalOpen(false);
+      clearSigCanvas();
+    }
+  };
+
+  // Delete element or reset existing text
+  const handleDeleteElement = (id) => {
+    setElements((prev) =>
+      prev.map((el) => {
+        if (el.id === id) {
+          if (el.type === 'existing-text') {
+            // Mark existing text as erased with background patch
+            return { ...el, text: '', isModified: true };
+          }
+          return null;
+        }
+        return el;
+      }).filter(Boolean)
+    );
+    if (selectedId === id) setSelectedId(null);
+  };
+
+  // Update selected element
+  const updateSelectedElement = (updates) => {
+    if (!selectedId) return;
+    setElements((prev) =>
+      prev.map((el) => {
+        if (el.id === selectedId) {
+          const isTextChange = updates.text !== undefined && updates.text !== el.originalText;
+          return {
+            ...el,
+            ...updates,
+            isModified: el.type === 'existing-text' ? (el.isModified || isTextChange || Boolean(updates.font || updates.fontSize || updates.isBold || updates.isItalic || updates.color)) : true,
+          };
+        }
+        return el;
+      })
+    );
+  };
+
+  const selectedElement = elements.find((el) => el.id === selectedId);
+  const currentPageElements = elements.filter((el) => el.pageNumber === currentPage);
+
+  const handleSaveDocument = () => {
+    onSave({
+      elements,
+      canvasDimensionsByPage: canvasDimensions,
+    });
+  };
+
+  const getFontCss = (fontValue) => {
+    const f = FONT_FAMILIES.find((item) => item.value === fontValue);
+    return f ? f.css : 'Helvetica, Arial, sans-serif';
+  };
+
+  return (
+    <div className="w-full flex flex-col items-center space-y-5">
+
+      {/* 1. Main Action Toolbar */}
+      <div className="w-full max-w-5xl bg-white border border-[#E6DFD3] rounded-2xl p-3 shadow-xs space-y-3">
+
+        {/* Top Controls Row */}
+        <div className="flex flex-wrap items-center justify-between gap-3">
+
+          {/* Tool Buttons: Select, Add Text, Add Signature, Add Image */}
+          <div className="flex items-center flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={() => setActiveTool('select')}
+              className={`h-11 px-3.5 rounded-xl border text-xs sm:text-sm font-bold flex items-center gap-1.5 transition-colors cursor-pointer ${activeTool === 'select'
+                ? 'bg-white text-[#1D4ED8] border-[#1D4ED8] ring-2 ring-[#1D4ED8]/20 shadow-xs'
+                : 'bg-[#F7F3EB] border-[#E6DFD3] text-[#4B5563] hover:text-[#111827]'
+                }`}
+            >
+              <MousePointer className="w-4 h-4" />
+              <span>Edit / Select</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setActiveTool(activeTool === 'add-text' ? 'select' : 'add-text');
+              }}
+              className={`h-11 px-4 rounded-xl border text-xs sm:text-sm font-bold flex items-center gap-2 transition-colors cursor-pointer ${activeTool === 'add-text'
+                ? 'bg-[#1D4ED8] text-white border-[#1D4ED8] shadow-md shadow-blue-900/15'
+                : 'bg-[#F7F3EB] border-[#E6DFD3] text-[#111827] hover:border-[#1D4ED8] hover:text-[#1D4ED8]'
+                }`}
+            >
+              <Type className="w-4 h-4" />
+              <span>{activeTool === 'add-text' ? 'Click Canvas to Place' : 'Add Text'}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setIsSigModalOpen(true)}
+              className="h-11 px-4 rounded-xl bg-[#F7F3EB] border border-[#E6DFD3] hover:border-[#1D4ED8] hover:text-[#1D4ED8] text-xs sm:text-sm font-bold text-[#111827] flex items-center gap-2 transition-colors cursor-pointer"
+            >
+              <PenTool className="w-4 h-4 text-[#1D4ED8]" />
+              <span>Add Signature</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => imageInputRef.current && imageInputRef.current.click()}
+              className="h-11 px-4 rounded-xl bg-[#F7F3EB] border border-[#E6DFD3] hover:border-[#1D4ED8] hover:text-[#1D4ED8] text-xs sm:text-sm font-bold text-[#111827] flex items-center gap-2 transition-colors cursor-pointer"
+            >
+              <ImageIcon className="w-4 h-4 text-[#1D4ED8]" />
+              <span>Add Image</span>
+            </button>
+
+            <input
+              ref={imageInputRef}
+              type="file"
+              accept="image/png,image/jpeg,image/webp"
+              onChange={handleImageUpload}
+              className="hidden"
+            />
+          </div>
+
+          {/* Right Toolbar Items: Page Navigator + Save CTA */}
+          <div className="flex items-center gap-3">
+            {totalPages > 1 && (
+              <div className="flex items-center gap-1.5 text-xs font-bold text-gray-700 px-3 py-1.5 bg-[#F7F3EB] border border-[#E6DFD3] rounded-xl">
+                <button
+                  type="button"
+                  disabled={currentPage <= 1}
+                  onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                  className="p-1 rounded hover:bg-[#EFE6D5] disabled:opacity-30 disabled:pointer-events-none cursor-pointer"
+                  title="Previous page"
+                >
+                  <ChevronLeft className="w-4 h-4" />
+                </button>
+                <span className="font-mono">
+                  {currentPage} / {totalPages}
+                </span>
+                <button
+                  type="button"
+                  disabled={currentPage >= totalPages}
+                  onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+                  className="p-1 rounded hover:bg-[#EFE6D5] disabled:opacity-30 disabled:pointer-events-none cursor-pointer"
+                  title="Next page"
+                >
+                  <ChevronRight className="w-4 h-4" />
+                </button>
+              </div>
+            )}
+
+            {onCancel && (
+              <button
+                type="button"
+                disabled={isProcessing}
+                onClick={onCancel}
+                className="h-11 px-3.5 rounded-xl text-xs font-bold text-[#4B5563] hover:text-[#1D4ED8] hover:bg-[#F7F3EB] transition-colors cursor-pointer"
+              >
+                Cancel
+              </button>
+            )}
+
+            <motion.button
+              whileHover={{ scale: 1.02 }}
+              whileTap={{ scale: 0.98 }}
+              type="button"
+              disabled={isProcessing}
+              onClick={handleSaveDocument}
+              className="h-11 px-6 rounded-xl font-bold text-xs sm:text-sm bg-[#1D4ED8] hover:bg-[#1E40AF] text-white transition-all flex items-center gap-2 shadow-md shadow-blue-900/15 disabled:opacity-50 cursor-pointer"
+            >
+              {isProcessing ? (
+                <>
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                  <span>Saving PDF...</span>
+                </>
+              ) : (
+                <>
+                  <Download className="w-4 h-4" />
+                  <span>Save & Download PDF</span>
+                </>
+              )}
+            </motion.button>
+          </div>
+        </div>
+
+        {/* 2. Live Text Formatting Controls Bar */}
+        {selectedElement && (selectedElement.type === 'existing-text' || selectedElement.type === 'added-text') && (
+          <div className="pt-3 border-t border-[#E6DFD3] flex flex-wrap items-center gap-3 bg-[#F7F3EB]/70 p-2.5 rounded-xl animate-in fade-in duration-150">
+            <span className="text-xs font-bold text-[#111827] flex items-center gap-1.5 shrink-0">
+              <Type className="w-3.5 h-3.5 text-[#1D4ED8]" />
+              {selectedElement.type === 'existing-text' ? 'Edit PDF Text:' : 'Text Formatting:'}
+            </span>
+
+            {/* Font Family Selector */}
+            <select
+              value={selectedElement.font || 'Helvetica'}
+              onChange={(e) => updateSelectedElement({ font: e.target.value })}
+              className="h-9 px-3 rounded-lg border border-[#E6DFD3] text-xs bg-white text-[#111827] font-medium focus:outline-none focus:border-[#1D4ED8] cursor-pointer"
+            >
+              {FONT_FAMILIES.map((f) => (
+                <option key={f.value} value={f.value}>
+                  {f.name}
+                </option>
+              ))}
+            </select>
+
+            {/* Font Size Selector */}
+            <select
+              value={selectedElement.fontSize || 16}
+              onChange={(e) => updateSelectedElement({ fontSize: Number(e.target.value) })}
+              className="h-9 px-3 rounded-lg border border-[#E6DFD3] text-xs bg-white text-[#111827] font-medium focus:outline-none focus:border-[#1D4ED8] cursor-pointer"
+            >
+              {FONT_SIZES.map((size) => (
+                <option key={size} value={size}>
+                  {size}px
+                </option>
+              ))}
+            </select>
+
+            {/* Bold / Italic Toggles */}
+            <div className="flex items-center gap-1 pl-2 border-l border-[#E6DFD3]">
+              <button
+                type="button"
+                onClick={() => updateSelectedElement({ isBold: !selectedElement.isBold })}
+                className={`p-1.5 rounded-lg border transition-colors cursor-pointer ${selectedElement.isBold
+                  ? 'bg-[#1D4ED8] text-white border-[#1D4ED8]'
+                  : 'bg-white border-[#E6DFD3] text-[#4B5563] hover:text-[#111827]'
+                  }`}
+                title="Bold"
+              >
+                <Bold className="w-3.5 h-3.5" />
+              </button>
+
+              <button
+                type="button"
+                onClick={() => updateSelectedElement({ isItalic: !selectedElement.isItalic })}
+                className={`p-1.5 rounded-lg border transition-colors cursor-pointer ${selectedElement.isItalic
+                  ? 'bg-[#1D4ED8] text-white border-[#1D4ED8]'
+                  : 'bg-white border-[#E6DFD3] text-[#4B5563] hover:text-[#111827]'
+                  }`}
+                title="Italic"
+              >
+                <Italic className="w-3.5 h-3.5" />
+              </button>
+            </div>
+
+            {/* Font Color Swatches */}
+            <div className="flex items-center gap-1.5 pl-2 border-l border-[#E6DFD3]">
+              {TEXT_COLORS.map((c) => (
+                <button
+                  key={c.value}
+                  type="button"
+                  onClick={() => updateSelectedElement({ color: c.value })}
+                  className={`w-6 h-6 rounded-full border transition-transform cursor-pointer ${selectedElement.color === c.value ? 'scale-110 ring-2 ring-[#1D4ED8]' : 'border-gray-300'
+                    }`}
+                  style={{ backgroundColor: c.value }}
+                  title={c.name}
+                />
+              ))}
+
+              {/* Custom Hex Color Picker */}
+              <label
+                className="relative flex items-center justify-center w-6 h-6 rounded-full border border-gray-300 cursor-pointer overflow-hidden shadow-2xs hover:scale-105"
+                title="Custom Color"
+              >
+                <input
+                  type="color"
+                  value={selectedElement.color || '#111827'}
+                  onChange={(e) => updateSelectedElement({ color: e.target.value })}
+                  className="opacity-0 absolute inset-0 w-full h-full cursor-pointer"
+                />
+                <Pipette className="w-3.5 h-3.5 text-gray-700" />
+              </label>
+            </div>
+
+            {/* Delete / Clear button */}
+            <button
+              type="button"
+              onClick={() => handleDeleteElement(selectedElement.id)}
+              className="ml-auto inline-flex items-center gap-1 text-xs font-semibold text-red-600 hover:text-red-800 p-1.5 rounded-lg hover:bg-red-50 transition-colors cursor-pointer"
+              title="Delete or erase text"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              <span>{selectedElement.type === 'existing-text' ? 'Erase Text' : 'Remove'}</span>
+            </button>
+          </div>
+        )}
+      </div>
+
+      {/* 2. Interactive PDF Canvas Workspace */}
+      <div className="w-full flex justify-center overflow-auto p-4 bg-[#EFE6D5]/40 rounded-3xl border border-[#E6DFD3]">
+        <div
+          ref={canvasContainerRef}
+          onClick={handleCanvasClick}
+          className={`relative bg-white shadow-xl rounded-xl border border-[#E6DFD3] overflow-hidden select-none max-w-full ${activeTool === 'add-text' ? 'cursor-crosshair' : 'cursor-default'
+            }`}
+          style={{ width: 'fit-content' }}
+        >
+          {isLoadingPage && (
+            <div className="absolute inset-0 bg-white/80 z-20 flex flex-col items-center justify-center text-xs text-gray-500 space-y-2">
+              <Loader2 className="w-7 h-7 animate-spin text-[#1D4ED8]" />
+              <span className="font-semibold text-gray-700">Rendering page and extracting text...</span>
+            </div>
+          )}
+
+          {/* Rendered PDF Page Canvas */}
+          <canvas
+            ref={canvasRef}
+            className="w-full block"
+          />
+
+          {/* Interactive Text & Elements Layer */}
+          {currentPageElements.map((el) => {
+            const isSelected = selectedId === el.id;
+
+            // 1. Existing PDF Text Line: Click-to-Edit
+            if (el.type === 'existing-text') {
+              const isEditing = isSelected;
+              const hasBeenModified = el.isModified;
+
+              return (
+                <div
+                  key={el.id}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setSelectedId(el.id);
+                  }}
+                  style={{
+                    position: 'absolute',
+                    left: `${el.screenX}px`,
+                    top: `${el.screenY}px`,
+                    width: `${el.elementWidth}px`,
+                    height: `${el.elementHeight}px`,
+                    zIndex: isEditing ? 35 : (hasBeenModified ? 25 : 15),
+                  }}
+                  className={`group transition-all ${isEditing
+                    ? 'ring-2 ring-[#1D4ED8] bg-white rounded-xs'
+                    : hasBeenModified
+                      ? 'rounded-xs shadow-2xs'
+                      : 'hover:outline hover:outline-1 hover:outline-[#1D4ED8] cursor-text rounded-xs'
+                    }`}
+                >
+                  {isEditing ? (
+                    <input
+                      type="text"
+                      autoFocus
+                      value={el.text}
+                      onClick={(e) => e.stopPropagation()}
+                      onChange={(e) => updateSelectedElement({ text: e.target.value })}
+                      style={{
+                        backgroundColor: el.bgColor || '#ffffff',
+                        color: el.color || '#111827',
+                        fontFamily: getFontCss(el.font),
+                        fontSize: `${Math.round((el.fontSize || 12) * 1.5)}px`,
+                        fontWeight: el.isBold ? 'bold' : 'normal',
+                        fontStyle: el.isItalic ? 'italic' : 'normal',
+                      }}
+                      className="w-full h-full border-none outline-none px-1 font-medium cursor-text"
+                    />
+                  ) : hasBeenModified ? (
+                    // Display preview over clean background patch covering original text
+                    <div
+                      style={{
+                        backgroundColor: el.bgColor || '#ffffff',
+                        color: el.color || '#111827',
+                        fontFamily: getFontCss(el.font),
+                        fontSize: `${Math.round((el.fontSize || 12) * 1.5)}px`,
+                        fontWeight: el.isBold ? 'bold' : 'normal',
+                        fontStyle: el.isItalic ? 'italic' : 'normal',
+                      }}
+                      className="w-full h-full flex items-center px-1 font-medium truncate cursor-text"
+                    >
+                      {el.text}
+                    </div>
+                  ) : null}
+                </div>
+              );
+            }
+
+            // 2. Newly Added Text or Overlay Element
+            return (
+              <div
+                key={el.id}
+                onMouseDown={(e) => handlePointerDown(e, el)}
+                onTouchStart={(e) => handlePointerDown(e, el)}
+                style={{
+                  position: 'absolute',
+                  left: `${el.screenX}px`,
+                  top: `${el.screenY}px`,
+                  width: `${el.elementWidth}px`,
+                  height: `${el.elementHeight}px`,
+                  cursor: 'move',
+                  zIndex: isSelected ? 40 : 20,
+                }}
+                className={`group flex items-center justify-center transition-shadow ${isSelected ? 'ring-2 ring-[#1D4ED8] bg-white/50 rounded-xs' : 'hover:ring-1 hover:ring-blue-300 rounded-xs'
+                  }`}
+              >
+                {/* Delete handle */}
+                {isSelected && (
+                  <button
+                    type="button"
+                    onMouseDown={(e) => {
+                      e.stopPropagation();
+                      handleDeleteElement(el.id);
+                    }}
+                    className="absolute -top-3 -right-3 w-6 h-6 rounded-full bg-[#1D4ED8] text-white flex items-center justify-center shadow-md hover:bg-red-600 transition-colors z-50 cursor-pointer"
+                    title="Remove item"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                )}
+
+                {/* Move handle */}
+                {isSelected && (
+                  <div className="absolute -top-3 -left-3 w-6 h-6 rounded-full bg-white border border-[#E6DFD3] text-[#1D4ED8] flex items-center justify-center shadow-xs">
+                    <Move className="w-3 h-3" />
+                  </div>
+                )}
+
+                {/* Render Content */}
+                {el.type === 'added-text' && (
+                  <input
+                    type="text"
+                    value={el.text}
+                    onClick={(e) => e.stopPropagation()}
+                    onChange={(e) => updateSelectedElement({ text: e.target.value })}
+                    style={{
+                      fontFamily: getFontCss(el.font),
+                      fontSize: `${Math.round((el.fontSize || 16) * 1.5)}px`,
+                      fontWeight: el.isBold ? 'bold' : 'normal',
+                      fontStyle: el.isItalic ? 'italic' : 'normal',
+                      color: el.color || '#111827',
+                    }}
+                    className="w-full h-full bg-transparent border-none outline-none px-1.5 font-medium cursor-text"
+                  />
+                )}
+
+                {el.type === 'signature' && (
+                  <img
+                    src={el.dataUrl}
+                    alt="Signature"
+                    className="w-full h-full object-contain pointer-events-none select-none"
+                  />
+                )}
+
+                {el.type === 'image' && (
+                  <img
+                    src={el.dataUrl}
+                    alt="Uploaded Stamp"
+                    className="w-full h-full object-contain pointer-events-none select-none"
+                  />
+                )}
+              </div>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* 3. Signature Creation Modal */}
+      <AnimatePresence>
+        {isSigModalOpen && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40 backdrop-blur-xs">
+            <motion.div
+              initial={{ opacity: 0, scale: 0.95 }}
+              animate={{ opacity: 1, scale: 1 }}
+              exit={{ opacity: 0, scale: 0.95 }}
+              transition={{ duration: 0.2 }}
+              className="w-full max-w-lg bg-white rounded-3xl border border-[#E6DFD3] p-6 sm:p-8 shadow-2xl space-y-5"
+            >
+              <div className="flex items-center justify-between border-b border-[#E6DFD3] pb-4">
+                <h3 className="text-lg font-black text-[#111827]">Create Signature</h3>
+                <button
+                  type="button"
+                  onClick={() => setIsSigModalOpen(false)}
+                  className="p-1 rounded-lg text-gray-400 hover:text-black hover:bg-gray-100 cursor-pointer"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              {/* Mode Toggle */}
+              <div className="grid grid-cols-2 gap-2 p-1 bg-[#F7F3EB] rounded-xl border border-[#E6DFD3]">
+                <button
+                  type="button"
+                  onClick={() => setSigMode('draw')}
+                  className={`py-2 text-xs font-bold rounded-lg transition-colors cursor-pointer ${sigMode === 'draw' ? 'bg-white text-[#1D4ED8] shadow-xs' : 'text-gray-600 hover:text-black'
+                    }`}
+                >
+                  Draw Signature
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSigMode('type')}
+                  className={`py-2 text-xs font-bold rounded-lg transition-colors cursor-pointer ${sigMode === 'type' ? 'bg-white text-[#1D4ED8] shadow-xs' : 'text-gray-600 hover:text-black'
+                    }`}
+                >
+                  Type Signature
+                </button>
+              </div>
+
+              {/* Drawing Area */}
+              {sigMode === 'draw' ? (
+                <div className="space-y-2">
+                  <div className="relative border-2 border-dashed border-[#E6DFD3] rounded-2xl bg-[#F7F3EB]/40 h-44 overflow-hidden touch-none">
+                    <canvas
+                      ref={sigCanvasRef}
+                      width={480}
+                      height={176}
+                      onMouseDown={startSigDrawing}
+                      onMouseMove={drawSig}
+                      onMouseUp={stopSigDrawing}
+                      onMouseLeave={stopSigDrawing}
+                      onTouchStart={startSigDrawing}
+                      onTouchMove={drawSig}
+                      onTouchEnd={stopSigDrawing}
+                      className="w-full h-full block cursor-crosshair"
+                    />
+                    {!hasDrawnSig && (
+                      <div className="absolute inset-0 flex items-center justify-center pointer-events-none text-xs text-gray-400">
+                        Sign here using mouse, stylus or touch
+                      </div>
+                    )}
+                  </div>
+                  <div className="flex justify-end">
+                    <button
+                      type="button"
+                      onClick={clearSigCanvas}
+                      className="text-xs font-bold text-gray-500 hover:text-red-600 flex items-center gap-1 cursor-pointer"
+                    >
+                      <Eraser className="w-3.5 h-3.5" />
+                      <span>Clear Pad</span>
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                /* Typing Area */
+                <div className="space-y-4">
+                  <div>
+                    <label className="text-xs font-bold text-gray-700 block mb-1">Your Full Name:</label>
+                    <input
+                      type="text"
+                      value={typedSigName}
+                      onChange={(e) => setTypedSigName(e.target.value)}
+                      placeholder="e.g. Jane Doe"
+                      className="w-full h-11 px-3 rounded-xl border border-[#E6DFD3] text-sm bg-white focus:outline-none focus:border-[#1D4ED8]"
+                    />
+                  </div>
+
+                  <div className="p-6 rounded-2xl bg-[#F7F3EB]/60 border border-[#E6DFD3] flex items-center justify-center min-h-[110px]">
+                    <span className="font-serif italic text-3xl text-gray-900 tracking-wide font-normal">
+                      {typedSigName || 'Signature Preview'}
+                    </span>
+                  </div>
+                </div>
+              )}
+
+              {/* Modal Actions */}
+              <div className="flex items-center justify-end gap-3 pt-3 border-t border-[#E6DFD3]">
+                <button
+                  type="button"
+                  onClick={() => setIsSigModalOpen(false)}
+                  className="px-4 py-2.5 rounded-xl text-xs font-bold text-gray-600 hover:bg-gray-100 cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={handleInsertSignature}
+                  className="px-5 py-2.5 rounded-xl font-bold text-xs bg-[#1D4ED8] hover:bg-[#1E40AF] text-white flex items-center gap-1.5 shadow-md shadow-blue-900/15 cursor-pointer"
+                >
+                  <Check className="w-4 h-4" />
+                  <span>Insert Signature</span>
+                </button>
+              </div>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
+    </div>
+  );
+}
