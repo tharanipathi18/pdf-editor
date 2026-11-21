@@ -1,6 +1,5 @@
 import React from 'react';
 import { Link } from 'react-router-dom';
-import { Shield } from 'lucide-react';
 import { TOOLS_REGISTRY } from '../config/toolsRegistry';
 
 const CURRENT_YEAR = 2026;
@@ -13,13 +12,20 @@ export default function Footer() {
           
           {/* Brand Wordmark & Summary */}
           <div className="col-span-2 space-y-3">
-            <Link to="/" className="flex items-center space-x-2.5">
-              <div className="w-7 h-7 rounded-lg bg-[#0B0E0D] border border-[#232D29] flex items-center justify-center text-[#10B981]">
-                <Shield className="w-3.5 h-3.5 fill-[#10B981]/20 stroke-[2.2]" />
+            <Link to="/" className="flex items-center space-x-3 group">
+              <div className="w-8 h-8 rounded-lg bg-[#0B0E0D] border border-[#232D29] group-hover:border-[#10B981] flex items-center justify-center text-[#10B981] font-black text-sm shadow-md transition-all">
+                <span className="font-doomsday font-black text-xs italic text-[#F9FAFB] group-hover:text-[#10B981]">
+                  A
+                </span>
               </div>
-              <span className="font-extrabold text-base tracking-tight text-[#F9FAFB]">
-                DOOM <span className="text-[#10B981]">PDF</span>
-              </span>
+              <div className="flex flex-col items-start leading-none gap-0.5">
+                <span className="nav-doomsday-title text-base tracking-wider">
+                  DOOM
+                </span>
+                <span className="nav-doomsday-sub text-[10px]">
+                  P D F
+                </span>
+              </div>
             </Link>
             <p className="text-xs text-[#9CA3AF] leading-relaxed max-w-sm">
               Your Private PDF & Document Fortress. 100% client-side WebAssembly execution running strictly in your browser with zero server uploads.

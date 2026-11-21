@@ -1,6 +1,6 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { Link, useLocation } from 'react-router-dom';
-import { ChevronDown, Menu, X, ArrowUpRight, Sparkles, Shield } from 'lucide-react';
+import { ChevronDown, Menu, X, ArrowUpRight, Sparkles } from 'lucide-react';
 import { TOOLS_REGISTRY, CATEGORIES } from '../config/toolsRegistry';
 import ToolIcon from './common/ToolIcon';
 
@@ -50,13 +50,21 @@ export default function Navbar() {
       <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between">
         
         {/* Left: Brand Wordmark with Armored Emerald Icon Badge */}
-        <Link to="/" onClick={closeMenus} className="flex items-center space-x-2.5 group">
-          <div className="w-8 h-8 rounded-lg bg-[#0B0E0D] border border-[#232D29] group-hover:border-[#10B981] flex items-center justify-center text-[#10B981] font-black text-sm shadow-md transition-all shadow-emerald-950/30">
-            <Shield className="w-4 h-4 fill-[#10B981]/20 stroke-[2.2]" />
+        <Link to="/" onClick={closeMenus} className="flex items-center space-x-3 group">
+          <div className="relative w-9 h-9 rounded-xl bg-gradient-to-br from-[#1C2421] to-[#0B0E0D] border border-[#232D29] group-hover:border-[#10B981] flex items-center justify-center shadow-lg transition-all shadow-emerald-950/40 group-hover:shadow-emerald-500/20">
+            {/* Avengers styled A / Shield emblem */}
+            <span className="font-doomsday font-black text-sm italic text-[#F9FAFB] group-hover:text-[#10B981] transition-colors">
+              A
+            </span>
+            <div className="absolute inset-0 rounded-xl border border-[#10B981]/30 opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none" />
           </div>
-          <div className="flex items-center gap-1.5">
-            <span className="font-extrabold text-lg tracking-tight text-[#F9FAFB]">
-              DOOM <span className="text-[#10B981]">PDF</span>
+
+          <div className="flex flex-col items-start leading-none gap-0.5">
+            <span className="nav-doomsday-title text-xl tracking-wider">
+              DOOM
+            </span>
+            <span className="nav-doomsday-sub font-mono">
+              P D F
             </span>
           </div>
         </Link>
@@ -66,7 +74,7 @@ export default function Navbar() {
           <Link
             to="/merge-pdf"
             onClick={closeMenus}
-            className={`px-3.5 py-2 text-xs font-bold tracking-wider uppercase rounded-lg transition-colors ${
+            className={`px-3 py-2 text-[11px] font-doomsday font-bold tracking-wider uppercase rounded-lg transition-colors ${
               isActive('/merge-pdf')
                 ? 'text-[#10B981] bg-[#1C2421] border border-[#232D29]'
                 : 'text-[#9CA3AF] hover:text-[#10B981] hover:bg-[#1C2421]'
@@ -78,7 +86,7 @@ export default function Navbar() {
           <Link
             to="/split-pdf"
             onClick={closeMenus}
-            className={`px-3.5 py-2 text-xs font-bold tracking-wider uppercase rounded-lg transition-colors ${
+            className={`px-3 py-2 text-[11px] font-doomsday font-bold tracking-wider uppercase rounded-lg transition-colors ${
               isActive('/split-pdf')
                 ? 'text-[#10B981] bg-[#1C2421] border border-[#232D29]'
                 : 'text-[#9CA3AF] hover:text-[#10B981] hover:bg-[#1C2421]'
@@ -90,7 +98,7 @@ export default function Navbar() {
           <Link
             to="/compress-pdf"
             onClick={closeMenus}
-            className={`px-3.5 py-2 text-xs font-bold tracking-wider uppercase rounded-lg transition-colors ${
+            className={`px-3 py-2 text-[11px] font-doomsday font-bold tracking-wider uppercase rounded-lg transition-colors ${
               isActive('/compress-pdf')
                 ? 'text-[#10B981] bg-[#1C2421] border border-[#232D29]'
                 : 'text-[#9CA3AF] hover:text-[#10B981] hover:bg-[#1C2421]'
@@ -107,7 +115,7 @@ export default function Navbar() {
                 setIsConvertMenuOpen(!isConvertMenuOpen);
                 setIsMegaMenuOpen(false);
               }}
-              className={`flex items-center gap-1 px-3.5 py-2 text-xs font-bold tracking-wider uppercase rounded-lg transition-colors cursor-pointer ${
+              className={`flex items-center gap-1 px-3 py-2 text-[11px] font-doomsday font-bold tracking-wider uppercase rounded-lg transition-colors cursor-pointer ${
                 isConvertActive || isConvertMenuOpen
                   ? 'text-[#10B981] bg-[#1C2421] border border-[#232D29]'
                   : 'text-[#9CA3AF] hover:text-[#10B981] hover:bg-[#1C2421]'
@@ -146,7 +154,7 @@ export default function Navbar() {
                 setIsMegaMenuOpen(!isMegaMenuOpen);
                 setIsConvertMenuOpen(false);
               }}
-              className={`flex items-center gap-1 px-3.5 py-2 text-xs font-bold tracking-wider uppercase rounded-lg transition-colors cursor-pointer ${
+              className={`flex items-center gap-1 px-3 py-2 text-[11px] font-doomsday font-bold tracking-wider uppercase rounded-lg transition-colors cursor-pointer ${
                 isMegaMenuOpen
                   ? 'text-[#10B981] bg-[#1C2421] border border-[#232D29]'
                   : 'text-[#9CA3AF] hover:text-[#10B981] hover:bg-[#1C2421]'

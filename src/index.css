@@ -72,3 +72,241 @@ body {
     linear-gradient(to bottom, rgba(35, 45, 41, 0.15) 1px, transparent 1px);
   background-size: 100% 100%, 40px 40px, 40px 40px;
 }
+
+/* ================= AVENGERS DOOMSDAY TYPOGRAPHY & MCU LOGO STYLING ================= */
+
+.font-doomsday {
+  font-family: 'Orbitron', 'Cinzel', 'Russo One', sans-serif;
+  letter-spacing: 0.04em;
+}
+
+.font-cinzel {
+  font-family: 'Cinzel', serif;
+}
+
+.font-orbitron {
+  font-family: 'Orbitron', sans-serif;
+}
+
+/* Marvel Studios Style Framed Tag */
+.doomsday-top-badge {
+  font-family: 'Orbitron', -apple-system, sans-serif;
+  font-size: 0.7rem;
+  font-weight: 800;
+  letter-spacing: 0.32em;
+  text-transform: uppercase;
+  color: #F9FAFB;
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  background: rgba(19, 24, 22, 0.85);
+  backdrop-filter: blur(8px);
+  padding: 5px 16px;
+  box-shadow: 0 0 15px rgba(16, 185, 129, 0.25), inset 0 0 10px rgba(255, 255, 255, 0.05);
+  border-radius: 3px;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* Giant "DOOM" Avengers Style 3D Metallic Title */
+.doomsday-metal-title {
+  font-family: 'Orbitron', 'Cinzel', 'Russo One', sans-serif;
+  font-weight: 900;
+  font-style: italic;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  background: linear-gradient(180deg, #FFFFFF 0%, #E5E7EB 20%, #9CA3AF 45%, #4B5563 70%, #1F2937 100%);
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+  filter: drop-shadow(0 2px 0 #10B981)
+          drop-shadow(0 4px 0 #059669)
+          drop-shadow(0 8px 2px rgba(0, 0, 0, 0.95))
+          drop-shadow(0 0 35px rgba(16, 185, 129, 0.45));
+  position: relative;
+  display: inline-block;
+  transform: skewX(-4deg);
+}
+
+/* Shimmer beam sweep across metallic logo */
+.doomsday-shimmer {
+  position: relative;
+  overflow: hidden;
+}
+.doomsday-shimmer::after {
+  content: '';
+  position: absolute;
+  top: -50%;
+  left: -150%;
+  width: 100%;
+  height: 200%;
+  background: linear-gradient(
+    115deg,
+    transparent 0%,
+    transparent 35%,
+    rgba(255, 255, 255, 0.5) 48%,
+    rgba(16, 185, 129, 0.8) 50%,
+    rgba(255, 255, 255, 0.5) 52%,
+    transparent 65%,
+    transparent 100%
+  );
+  transform: rotate(25deg);
+  animation: metallic-sweep 6s ease-in-out infinite;
+  pointer-events: none;
+}
+
+@keyframes metallic-sweep {
+  0% {
+    left: -150%;
+    opacity: 0;
+  }
+  15% {
+    left: 150%;
+    opacity: 1;
+  }
+  100% {
+    left: 150%;
+    opacity: 0;
+  }
+}
+
+/* "DOOMSDAY" Underline Dual Rails (Top Line + Text + Bottom Line) */
+.doomsday-rails-container {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
+  width: 100%;
+  max-width: 580px;
+  margin: 0 auto;
+}
+
+.doomsday-rail {
+  flex: 1;
+  height: 2.5px;
+  background: linear-gradient(90deg, transparent 0%, #10B981 30%, #34D399 70%, #FFFFFF 100%);
+  box-shadow: 0 0 10px #10B981, 0 0 20px rgba(16, 185, 129, 0.4);
+}
+.doomsday-rail.right {
+  background: linear-gradient(90deg, #FFFFFF 0%, #34D399 30%, #10B981 70%, transparent 100%);
+}
+
+.doomsday-sub-text {
+  font-family: 'Orbitron', 'Cinzel', sans-serif;
+  font-weight: 900;
+  letter-spacing: 0.38em;
+  text-transform: uppercase;
+  color: #10B981;
+  text-shadow: 
+    0 0 1px #FFFFFF,
+    0 0 8px rgba(16, 185, 129, 0.9),
+    0 0 24px rgba(16, 185, 129, 0.6),
+    0 2px 4px rgba(0, 0, 0, 0.9);
+  padding: 0 10px;
+}
+
+/* Navbar Brand Wordmark */
+.nav-doomsday-title {
+  font-family: 'Orbitron', 'Cinzel', sans-serif;
+  font-weight: 900;
+  font-style: italic;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  background: linear-gradient(180deg, #FFFFFF 0%, #D1D5DB 40%, #9CA3AF 70%, #4B5563 100%);
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+  filter: drop-shadow(0 1px 0 #10B981) drop-shadow(0 0 8px rgba(16, 185, 129, 0.4));
+}
+
+.nav-doomsday-sub {
+  font-family: 'Orbitron', sans-serif;
+  font-weight: 800;
+  letter-spacing: 0.26em;
+  font-size: 0.68rem;
+  color: #10B981;
+  text-shadow: 0 0 8px rgba(16, 185, 129, 0.7);
+  border-top: 1px solid rgba(16, 185, 129, 0.6);
+  border-bottom: 1px solid rgba(16, 185, 129, 0.6);
+  padding: 0 4px;
+}
+
+/* Forcefield Dome Arc Glow Animation */
+@keyframes dome-arc-glow {
+  0%, 100% {
+    filter: drop-shadow(0 0 15px rgba(16, 185, 129, 0.35)) drop-shadow(0 0 45px rgba(16, 185, 129, 0.15));
+    opacity: 0.4;
+  }
+  50% {
+    filter: drop-shadow(0 0 30px rgba(16, 185, 129, 0.65)) drop-shadow(0 0 70px rgba(16, 185, 129, 0.3));
+    opacity: 0.65;
+  }
+}
+
+/* Floating particles in forcefield */
+@keyframes particle-drift {
+  0% {
+    transform: translateY(0) translateX(0);
+    opacity: 0;
+  }
+  25% {
+    opacity: 0.8;
+  }
+  75% {
+    opacity: 0.6;
+  }
+  100% {
+    transform: translateY(-160px) translateX(20px);
+    opacity: 0;
+  }
+}
+
+/* Card Laser Border Beam */
+.border-beam-card {
+  position: relative;
+  overflow: hidden;
+}
+.border-beam-card::before {
+  content: '';
+  position: absolute;
+  inset: -1px;
+  background: conic-gradient(
+    from 0deg at 50% 50%,
+    transparent 0deg,
+    transparent 70deg,
+    rgba(16, 185, 129, 0.6) 90deg,
+    transparent 110deg,
+    transparent 360deg
+  );
+  opacity: 0;
+  transition: opacity 0.3s ease;
+  pointer-events: none;
+  border-radius: inherit;
+  z-index: 0;
+}
+.border-beam-card:hover::before {
+  opacity: 1;
+  animation: border-rotate 4s linear infinite;
+}
+
+@keyframes border-rotate {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* Tech Reticle Corners for Cards */
+.tech-corner {
+  position: absolute;
+  width: 7px;
+  height: 7px;
+  border-color: #10B981;
+  opacity: 0.35;
+  transition: opacity 0.2s, width 0.2s, height 0.2s;
+  pointer-events: none;
+}
+.group:hover .tech-corner {
+  opacity: 1;
+  width: 11px;
+  height: 11px;
+}
