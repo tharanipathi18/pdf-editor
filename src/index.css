@@ -64,13 +64,12 @@ body {
   color: #050807;
 }
 
-/* Subtle metallic grid & ambient emerald glow */
+/* Subtle metallic grid */
 .ambient-emerald-glow {
   background-image: 
-    radial-gradient(circle at 50% 0%, rgba(16, 185, 129, 0.12) 0%, transparent 60%),
-    linear-gradient(to right, rgba(35, 45, 41, 0.15) 1px, transparent 1px),
-    linear-gradient(to bottom, rgba(35, 45, 41, 0.15) 1px, transparent 1px);
-  background-size: 100% 100%, 40px 40px, 40px 40px;
+    linear-gradient(to right, rgba(35, 45, 41, 0.12) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(35, 45, 41, 0.12) 1px, transparent 1px);
+  background-size: 40px 40px, 40px 40px;
 }
 
 /* ================= AVENGERS DOOMSDAY TYPOGRAPHY & MCU LOGO STYLING ================= */
@@ -100,71 +99,48 @@ body {
   background: rgba(19, 24, 22, 0.85);
   backdrop-filter: blur(8px);
   padding: 5px 16px;
-  box-shadow: 0 0 15px rgba(16, 185, 129, 0.25), inset 0 0 10px rgba(255, 255, 255, 0.05);
   border-radius: 3px;
   display: inline-flex;
   align-items: center;
   gap: 8px;
 }
 
-/* Giant "DOOM" Avengers Style 3D Metallic Title */
+/* Giant "DOOM" Avengers Style 3D Metallic Title (Zero green box, crisp specular sheen) */
 .doomsday-metal-title {
   font-family: 'Orbitron', 'Cinzel', 'Russo One', sans-serif;
   font-weight: 900;
   font-style: italic;
   text-transform: uppercase;
   letter-spacing: 0.05em;
-  background: linear-gradient(180deg, #FFFFFF 0%, #E5E7EB 20%, #9CA3AF 45%, #4B5563 70%, #1F2937 100%);
+  background: linear-gradient(
+    115deg,
+    #9CA3AF 0%,
+    #E5E7EB 18%,
+    #FFFFFF 36%,
+    #34D399 44%,
+    #FFFFFF 50%,
+    #D1D5DB 62%,
+    #6B7280 80%,
+    #9CA3AF 100%
+  );
+  background-size: 250% 100%;
   -webkit-background-clip: text;
   -webkit-text-fill-color: transparent;
+  animation: metallic-sheen-sweep 5s ease-in-out infinite;
   filter: drop-shadow(0 2px 0 #10B981)
-          drop-shadow(0 4px 0 #059669)
-          drop-shadow(0 8px 2px rgba(0, 0, 0, 0.95))
-          drop-shadow(0 0 35px rgba(16, 185, 129, 0.45));
+          drop-shadow(0 3px 0 #059669)
+          drop-shadow(0 6px 3px rgba(0, 0, 0, 0.95));
   position: relative;
   display: inline-block;
   transform: skewX(-4deg);
 }
 
-/* Shimmer beam sweep across metallic logo */
-.doomsday-shimmer {
-  position: relative;
-  overflow: hidden;
-}
-.doomsday-shimmer::after {
-  content: '';
-  position: absolute;
-  top: -50%;
-  left: -150%;
-  width: 100%;
-  height: 200%;
-  background: linear-gradient(
-    115deg,
-    transparent 0%,
-    transparent 35%,
-    rgba(255, 255, 255, 0.5) 48%,
-    rgba(16, 185, 129, 0.8) 50%,
-    rgba(255, 255, 255, 0.5) 52%,
-    transparent 65%,
-    transparent 100%
-  );
-  transform: rotate(25deg);
-  animation: metallic-sweep 6s ease-in-out infinite;
-  pointer-events: none;
-}
-
-@keyframes metallic-sweep {
+@keyframes metallic-sheen-sweep {
   0% {
-    left: -150%;
-    opacity: 0;
+    background-position: 180% 0;
   }
-  15% {
-    left: 150%;
-    opacity: 1;
-  }
-  100% {
-    left: 150%;
-    opacity: 0;
+  30%, 100% {
+    background-position: -80% 0;
   }
 }
 

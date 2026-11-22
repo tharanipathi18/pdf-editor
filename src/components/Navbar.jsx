@@ -52,10 +52,49 @@ export default function Navbar() {
         {/* Left: Brand Wordmark with Armored Emerald Icon Badge */}
         <Link to="/" onClick={closeMenus} className="flex items-center space-x-3 group">
           <div className="relative w-9 h-9 rounded-xl bg-gradient-to-br from-[#1C2421] to-[#0B0E0D] border border-[#232D29] group-hover:border-[#10B981] flex items-center justify-center shadow-lg transition-all shadow-emerald-950/40 group-hover:shadow-emerald-500/20">
-            {/* Avengers styled A / Shield emblem */}
-            <span className="font-doomsday font-black text-sm italic text-[#F9FAFB] group-hover:text-[#10B981] transition-colors">
-              A
-            </span>
+            {/* Sharp Geometric "D" Shield Monogram in Emerald and Brushed Steel */}
+            <svg
+              width="22"
+              height="22"
+              viewBox="0 0 24 24"
+              fill="none"
+              xmlns="http://www.w3.org/2000/svg"
+              className="w-5 h-5 transition-transform group-hover:scale-105"
+            >
+              <defs>
+                <linearGradient id="monogramDSteel" x1="0%" y1="0%" x2="100%" y2="100%">
+                  <stop offset="0%" stopColor="#FFFFFF" />
+                  <stop offset="50%" stopColor="#D1D5DB" />
+                  <stop offset="100%" stopColor="#4B5563" />
+                </linearGradient>
+                <linearGradient id="monogramDEmerald" x1="0%" y1="0%" x2="100%" y2="100%">
+                  <stop offset="0%" stopColor="#34D399" />
+                  <stop offset="100%" stopColor="#10B981" />
+                </linearGradient>
+              </defs>
+              {/* Outer Chiseled Hex Shield */}
+              <path
+                d="M12 2.5L19.5 5.5V11.5C19.5 16.2 16.2 20.3 12 21.5C7.8 20.3 4.5 16.2 4.5 11.5V5.5L12 2.5Z"
+                fill="#0B0E0D"
+                stroke="#232D29"
+                strokeWidth="1.25"
+                className="group-hover:stroke-[#10B981] transition-colors"
+              />
+              {/* Geometric 'D' Backbone and Arc */}
+              <path
+                d="M8.5 7H12C14.3 7 16 8.7 16 11C16 13.3 14.3 15 12 15H8.5V7Z"
+                stroke="url(#monogramDSteel)"
+                strokeWidth="1.75"
+                strokeLinejoin="round"
+              />
+              {/* Emerald Core Inset */}
+              <path
+                d="M10.5 9.2H12C13 9.2 13.8 9.9 13.8 11C13.8 12.1 13 12.8 12 12.8H10.5V9.2Z"
+                fill="url(#monogramDEmerald)"
+              />
+              {/* Top Accent Dot */}
+              <circle cx="12" cy="2.5" r="1.25" fill="#10B981" />
+            </svg>
             <div className="absolute inset-0 rounded-xl border border-[#10B981]/30 opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none" />
           </div>
 

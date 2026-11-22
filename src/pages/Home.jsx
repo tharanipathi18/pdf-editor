@@ -6,6 +6,25 @@ import { TOOLS_REGISTRY, CATEGORIES, getToolsByCategory } from '../config/toolsR
 import ToolIcon from '../components/common/ToolIcon';
 import AdBanner from '../components/AdBanner';
 
+const containerVariants = {
+  hidden: { opacity: 0 },
+  visible: {
+    opacity: 1,
+    transition: {
+      staggerChildren: 0.04,
+    },
+  },
+};
+
+const cardVariants = {
+  hidden: { opacity: 0, y: 16 },
+  visible: {
+    opacity: 1,
+    y: 0,
+    transition: { duration: 0.28, ease: "easeOut" },
+  },
+};
+
 export default function Home() {
   const [activeCategory, setActiveCategory] = useState("All");
   const [searchQuery, setSearchQuery] = useState("");
@@ -20,7 +39,7 @@ export default function Home() {
   });
 
   return (
-    <div className="flex-1 flex flex-col items-center bg-[#0B0E0D] ambient-emerald-glow">
+    <div className="flex-1 flex flex-col items-center bg-[#0B0E0D] relative z-10">
       
       {/* Typographic Hero Section in Avengers Doomsday Theme */}
       <section className="w-full max-w-7xl px-4 sm:px-6 lg:px-8 pt-12 pb-10 text-center relative z-10">
@@ -38,19 +57,17 @@ export default function Home() {
           </div>
         </motion.div>
 
-        {/* Avengers Doomsday Styled Cinematic Logo Title */}
+        {/* Avengers Doomsday Styled Cinematic Logo Title with Spring Entrance & Specular Sheen */}
         <motion.div
-          initial={{ opacity: 0, scale: 0.95, y: 15 }}
-          animate={{ opacity: 1, scale: 1, y: 0 }}
-          transition={{ duration: 0.45, ease: [0.16, 1, 0.3, 1] }}
+          initial={{ opacity: 0, y: 18, scale: 0.96 }}
+          animate={{ opacity: 1, y: 0, scale: 1 }}
+          transition={{ type: "spring", stiffness: 220, damping: 22 }}
           className="relative inline-block mb-6 select-none"
         >
-          {/* Main "DOOM" Brushed Steel Metallic Wordmark with Emerald Underglow */}
-          <div className="doomsday-shimmer">
-            <h1 className="doomsday-metal-title text-6xl sm:text-8xl md:text-9xl px-4 py-1">
-              DOOM
-            </h1>
-          </div>
+          {/* Main "DOOM" Brushed Steel Metallic Wordmark (Zero green box or background haze) */}
+          <h1 className="doomsday-metal-title text-6xl sm:text-8xl md:text-9xl px-4 py-1">
+            DOOM
+          </h1>
 
           {/* "P D F" in Dual Glowing Emerald Rails (like DOOMSDAY in the logo) */}
           <div className="doomsday-rails-container mt-1 sm:mt-2">
@@ -93,30 +110,41 @@ export default function Home() {
           />
         </div>
 
-        {/* Pill-Style Category Filter Bar in Latverian Emerald */}
+        {/* Interactive Category Filter Bar with Shared layoutId Spring Sliding Indicator */}
         <div className="mt-7 flex items-center justify-center flex-wrap gap-2">
           {CATEGORIES.map((category) => {
             const isActive = activeCategory === category;
             const count = category === "All" ? TOOLS_REGISTRY.length : getToolsByCategory(category).length;
             return (
-              <motion.button
-                whileHover={{ y: -1 }}
-                whileTap={{ scale: 0.98 }}
+              <button
                 key={category}
+                type="button"
                 onClick={() => setActiveCategory(category)}
-                className={`px-4 py-2 rounded-full text-xs font-doomsday font-bold tracking-wider transition-all flex items-center gap-2 cursor-pointer ${
-                  isActive
-                    ? 'bg-[#10B981] text-[#050807] shadow-lg shadow-emerald-950/50'
-                    : 'bg-[#131816] text-[#9CA3AF] border border-[#232D29] hover:border-[#10B981] hover:text-[#F9FAFB]'
-                }`}
+                className="relative px-4 py-2 rounded-full text-xs font-doomsday font-bold tracking-wider transition-colors flex items-center gap-2 cursor-pointer select-none"
               >
-                <span>{category}</span>
-                <span className={`text-[10px] font-mono px-1.5 py-0.2 rounded-full ${
-                  isActive ? 'bg-[#050807]/20 text-[#050807]' : 'bg-[#1C2421] text-[#34D399]'
-                }`}>
+                {isActive && (
+                  <motion.span
+                    layoutId="activeCategoryPill"
+                    className="absolute inset-0 bg-[#10B981] rounded-full shadow-lg shadow-emerald-950/60 z-0"
+                    transition={{ type: "spring", stiffness: 350, damping: 30 }}
+                  />
+                )}
+                <span className={`relative z-10 transition-colors ${isActive ? 'text-[#050807]' : 'text-[#9CA3AF] hover:text-[#F9FAFB]'}`}>
+                  {category}
+                </span>
+                <span
+                  className={`relative z-10 text-[10px] font-mono px-1.5 py-0.2 rounded-full transition-colors ${
+                    isActive
+                      ? 'bg-[#050807]/20 text-[#050807]'
+                      : 'bg-[#1C2421] text-[#34D399] border border-[#232D29]'
+                  }`}
+                >
                   {count}
                 </span>
-              </motion.button>
+                {!isActive && (
+                  <span className="absolute inset-0 rounded-full border border-[#232D29] bg-[#131816] -z-10 transition-colors hover:border-[#10B981]/50" />
+                )}
+              </button>
             );
           })}
         </div>
@@ -140,19 +168,23 @@ export default function Home() {
             </button>
           </div>
         ) : (
-          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-5">
-            {filteredTools.map((tool, index) => (
+          <motion.div
+            variants={containerVariants}
+            initial="hidden"
+            animate="visible"
+            className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-5"
+          >
+            {filteredTools.map((tool) => (
               <motion.div
                 key={tool.id}
-                initial={{ opacity: 0, y: 16 }}
-                animate={{ opacity: 1, y: 0 }}
-                transition={{ duration: 0.25, delay: Math.min(index * 0.03, 0.3) }}
-                whileHover={{ y: -3 }}
+                variants={cardVariants}
+                whileHover={{ y: -4 }}
                 whileTap={{ scale: 0.98 }}
+                className="h-full"
               >
                 <Link
                   to={`/${tool.slug}`}
-                  className="group relative flex flex-col justify-between h-full p-6 rounded-2xl bg-[#131816] border border-[#232D29] hover:border-[#10B981] transition-all text-left shadow-md hover:shadow-xl hover:shadow-emerald-950/30 border-beam-card"
+                  className="group relative flex flex-col justify-between h-full p-6 rounded-2xl bg-[#131816] border border-[#232D29] hover:border-[#10B981] transition-colors text-left shadow-md hover:shadow-xl hover:shadow-emerald-950/30 border-beam-card"
                 >
                   {/* Subtle Tech Corner Reticles on Hover */}
                   <span className="tech-corner top-2 left-2 border-t border-l" />
@@ -192,7 +224,7 @@ export default function Home() {
                 </Link>
               </motion.div>
             ))}
-          </div>
+          </motion.div>
         )}
       </section>
 
