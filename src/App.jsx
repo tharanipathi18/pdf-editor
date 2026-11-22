@@ -4,7 +4,6 @@ import { AnimatePresence, motion } from 'motion/react';
 import Navbar from './components/Navbar';
 import Footer from './components/Footer';
 import ScrollToTop from './components/common/ScrollToTop';
-import DoomsdayDomeBackground from './components/common/DoomsdayDomeBackground';
 import Home from './pages/Home';
 import DynamicToolPage from './pages/DynamicToolPage';
 import { PrivacyPolicy, TermsOfService, AboutPage } from './pages/LegalPages';
@@ -45,10 +44,7 @@ export default function App() {
   return (
     <Router>
       <ScrollToTop />
-      <div className="min-h-screen flex flex-col bg-[#0B0E0D] text-[#F9FAFB] selection:bg-[#10B981] selection:text-[#050807] relative">
-        {/* Minimal Latverian Forcefield Dome Background & Particles */}
-        <DoomsdayDomeBackground />
-
+      <div className="min-h-screen flex flex-col bg-[#0B0E0D] text-[#F9FAFB] selection:bg-[#10B981] selection:text-[#050807]">
         {/* Sticky Navbar */}
         <Navbar />
 

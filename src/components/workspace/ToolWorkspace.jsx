@@ -353,7 +353,7 @@ export default function ToolWorkspace({ tool }) {
                   whileTap={{ scale: 0.98 }}
                   type="button"
                   onClick={() => fileInputRef.current && fileInputRef.current.click()}
-                  className="bg-[#10B981] hover:bg-[#059669] text-[#050807] text-lg sm:text-xl font-doomsday font-black tracking-wider px-10 sm:px-14 py-5 sm:py-6 rounded-2xl shadow-xl shadow-emerald-950/60 transition-all flex items-center gap-3 cursor-pointer select-none border-beam-card"
+                  className="bg-[#10B981] hover:bg-[#059669] text-[#050807] text-lg sm:text-xl font-doomsday font-black tracking-wider px-10 sm:px-14 py-5 sm:py-6 rounded-2xl shadow-xl shadow-emerald-950/60 transition-all flex items-center gap-3 cursor-pointer select-none"
                 >
                   <Plus className="w-7 h-7 stroke-[3]" />
                   <span>{getCtaLabel()}</span>
@@ -455,7 +455,7 @@ export default function ToolWorkspace({ tool }) {
                     type="button"
                     disabled={isProcessing || files.length === 0}
                     onClick={() => handleStartProcess()}
-                    className="w-full sm:w-auto inline-flex items-center justify-center gap-2.5 h-14 px-10 rounded-xl font-doomsday font-black text-sm sm:text-base tracking-wider bg-[#10B981] hover:bg-[#059669] text-[#050807] transition-all shadow-lg shadow-emerald-950/50 disabled:opacity-50 cursor-pointer border-beam-card"
+                    className="w-full sm:w-auto inline-flex items-center justify-center gap-2.5 h-14 px-10 rounded-xl font-doomsday font-black text-sm sm:text-base tracking-wider bg-[#10B981] hover:bg-[#059669] text-[#050807] transition-all shadow-lg shadow-emerald-950/50 disabled:opacity-50 cursor-pointer"
                   >
                     {isProcessing ? (
                       <>
@@ -599,7 +599,7 @@ export default function ToolWorkspace({ tool }) {
                         whileTap={{ scale: 0.98 }}
                         href={downloadUrl}
                         download={downloadInfo.filename}
-                        className="w-full inline-flex items-center justify-center gap-2.5 h-14 px-8 rounded-xl font-doomsday font-black text-sm sm:text-base tracking-wider bg-[#10B981] hover:bg-[#059669] text-[#050807] shadow-xl shadow-emerald-950/60 transition-all cursor-pointer border-beam-card"
+                        className="w-full inline-flex items-center justify-center gap-2.5 h-14 px-8 rounded-xl font-doomsday font-black text-sm sm:text-base tracking-wider bg-[#10B981] hover:bg-[#059669] text-[#050807] shadow-xl shadow-emerald-950/60 transition-all cursor-pointer"
                       >
                         <Download className="w-5 h-5 stroke-[2.5]" />
                         <span>Download {downloadInfo.isZip ? 'ZIP Archive' : (tool.id === 'pdf-to-word' ? 'Word Document' : 'PDF Document')}</span>

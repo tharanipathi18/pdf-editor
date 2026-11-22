@@ -1,29 +1,9 @@
 import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ArrowRight, Search, ShieldCheck, Zap, Lock } from 'lucide-react';
-import { motion } from 'motion/react';
 import { TOOLS_REGISTRY, CATEGORIES, getToolsByCategory } from '../config/toolsRegistry';
 import ToolIcon from '../components/common/ToolIcon';
 import AdBanner from '../components/AdBanner';
-
-const containerVariants = {
-  hidden: { opacity: 0 },
-  visible: {
-    opacity: 1,
-    transition: {
-      staggerChildren: 0.04,
-    },
-  },
-};
-
-const cardVariants = {
-  hidden: { opacity: 0, y: 16 },
-  visible: {
-    opacity: 1,
-    y: 0,
-    transition: { duration: 0.28, ease: "easeOut" },
-  },
-};
 
 export default function Home() {
   const [activeCategory, setActiveCategory] = useState("All");
@@ -45,31 +25,21 @@ export default function Home() {
       <section className="w-full max-w-7xl px-4 sm:px-6 lg:px-8 pt-12 pb-10 text-center relative z-10">
         
         {/* Top Marvel Studios Style Framed Tag */}
-        <motion.div
-          initial={{ opacity: 0, y: -10 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.35 }}
-          className="mb-6 flex justify-center"
-        >
+        <div className="mb-6 flex justify-center">
           <div className="doomsday-top-badge">
-            <span className="w-2 h-2 rounded-full bg-[#10B981] animate-pulse" />
+            <span className="w-2 h-2 rounded-full bg-[#10B981]" />
             <span>SOVEREIGN CLIENT-SIDE PRIVACY • ZERO SERVER UPLOADS</span>
           </div>
-        </motion.div>
+        </div>
 
-        {/* Avengers Doomsday Styled Cinematic Logo Title with Spring Entrance & Specular Sheen */}
-        <motion.div
-          initial={{ opacity: 0, y: 18, scale: 0.96 }}
-          animate={{ opacity: 1, y: 0, scale: 1 }}
-          transition={{ type: "spring", stiffness: 220, damping: 22 }}
-          className="relative inline-block mb-6 select-none"
-        >
+        {/* Avengers Doomsday Styled Cinematic Logo Title */}
+        <div className="relative inline-block mb-6 select-none">
           {/* Main "DOOM" Brushed Steel Metallic Wordmark (Zero green box or background haze) */}
           <h1 className="doomsday-metal-title text-6xl sm:text-8xl md:text-9xl px-4 py-1">
             DOOM
           </h1>
 
-          {/* "P D F" in Dual Glowing Emerald Rails (like DOOMSDAY in the logo) */}
+          {/* "P D F" in Dual Glowing Emerald Rails */}
           <div className="doomsday-rails-container mt-1 sm:mt-2">
             <span className="doomsday-rail" />
             <span className="doomsday-sub-text text-xl sm:text-3xl md:text-4xl">
@@ -77,26 +47,16 @@ export default function Home() {
             </span>
             <span className="doomsday-rail right" />
           </div>
-        </motion.div>
+        </div>
         
         {/* Subtitle in Cinematic Doomsday Typography */}
-        <motion.p
-          initial={{ opacity: 0, y: 10 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.35, delay: 0.15 }}
-          className="mt-3 text-sm sm:text-base md:text-lg text-[#F9FAFB] font-doomsday font-semibold tracking-wider max-w-2xl mx-auto"
-        >
+        <p className="mt-3 text-sm sm:text-base md:text-lg text-[#F9FAFB] font-doomsday font-semibold tracking-wider max-w-2xl mx-auto">
           EVERY TOOL YOU NEED TO MASTER DOCUMENTS IN TOTAL SECURITY.
-        </motion.p>
+        </p>
 
-        <motion.p
-          initial={{ opacity: 0, y: 10 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.35, delay: 0.2 }}
-          className="mt-2 text-xs sm:text-sm text-[#9CA3AF] max-w-xl mx-auto font-normal leading-relaxed"
-        >
+        <p className="mt-2 text-xs sm:text-sm text-[#9CA3AF] max-w-xl mx-auto font-normal leading-relaxed">
           100% Client-Side. Merge, split, compress, convert, edit, and sign PDFs securely in your browser with zero data leakage.
-        </motion.p>
+        </p>
 
         {/* Search Input */}
         <div className="mt-8 max-w-md mx-auto relative">
@@ -110,7 +70,7 @@ export default function Home() {
           />
         </div>
 
-        {/* Interactive Category Filter Bar with Shared layoutId Spring Sliding Indicator */}
+        {/* Clean, Instant Category Filter Bar (No sliding lag) */}
         <div className="mt-7 flex items-center justify-center flex-wrap gap-2">
           {CATEGORIES.map((category) => {
             const isActive = activeCategory === category;
@@ -120,20 +80,15 @@ export default function Home() {
                 key={category}
                 type="button"
                 onClick={() => setActiveCategory(category)}
-                className="relative px-4 py-2 rounded-full text-xs font-doomsday font-bold tracking-wider transition-colors flex items-center gap-2 cursor-pointer select-none"
+                className={`px-4 py-2 rounded-full text-xs font-doomsday font-bold tracking-wider transition-colors duration-150 flex items-center gap-2 cursor-pointer select-none ${
+                  isActive
+                    ? 'bg-[#10B981] text-[#050807] shadow-md shadow-emerald-950/40'
+                    : 'bg-[#131816] text-[#9CA3AF] border border-[#232D29] hover:border-[#10B981] hover:text-[#F9FAFB]'
+                }`}
               >
-                {isActive && (
-                  <motion.span
-                    layoutId="activeCategoryPill"
-                    className="absolute inset-0 bg-[#10B981] rounded-full shadow-lg shadow-emerald-950/60 z-0"
-                    transition={{ type: "spring", stiffness: 350, damping: 30 }}
-                  />
-                )}
-                <span className={`relative z-10 transition-colors ${isActive ? 'text-[#050807]' : 'text-[#9CA3AF] hover:text-[#F9FAFB]'}`}>
-                  {category}
-                </span>
+                <span>{category}</span>
                 <span
-                  className={`relative z-10 text-[10px] font-mono px-1.5 py-0.2 rounded-full transition-colors ${
+                  className={`text-[10px] font-mono px-1.5 py-0.2 rounded-full ${
                     isActive
                       ? 'bg-[#050807]/20 text-[#050807]'
                       : 'bg-[#1C2421] text-[#34D399] border border-[#232D29]'
@@ -141,9 +96,6 @@ export default function Home() {
                 >
                   {count}
                 </span>
-                {!isActive && (
-                  <span className="absolute inset-0 rounded-full border border-[#232D29] bg-[#131816] -z-10 transition-colors hover:border-[#10B981]/50" />
-                )}
               </button>
             );
           })}
@@ -155,7 +107,7 @@ export default function Home() {
         <AdBanner format="728x90" slotId="home-top-banner" />
       </div>
 
-      {/* Grid of Tool Cards with Armored Obsidian & Emerald Details */}
+      {/* Grid of Tool Cards with Clean, Static, High-Craft Dark Slate Styling */}
       <section className="w-full max-w-7xl px-4 sm:px-6 lg:px-8 py-8">
         {filteredTools.length === 0 ? (
           <div className="text-center py-20 bg-[#131816] border border-[#232D29] rounded-3xl p-8 max-w-md mx-auto shadow-2xs">
@@ -168,63 +120,51 @@ export default function Home() {
             </button>
           </div>
         ) : (
-          <motion.div
-            variants={containerVariants}
-            initial="hidden"
-            animate="visible"
-            className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-5"
-          >
+          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-5">
             {filteredTools.map((tool) => (
-              <motion.div
+              <Link
                 key={tool.id}
-                variants={cardVariants}
-                whileHover={{ y: -4 }}
-                whileTap={{ scale: 0.98 }}
-                className="h-full"
+                to={`/${tool.slug}`}
+                className="group flex flex-col justify-between h-full bg-[#131816] border border-[#232D29] hover:border-[#10B981] rounded-xl p-6 transition-colors duration-150 text-left shadow-xs"
               >
-                <Link
-                  to={`/${tool.slug}`}
-                  className="group relative flex flex-col justify-between h-full p-6 rounded-2xl bg-[#131816] border border-[#232D29] hover:border-[#10B981] transition-colors text-left shadow-md hover:shadow-xl hover:shadow-emerald-950/30 border-beam-card"
-                >
-                  {/* Subtle Tech Corner Reticles on Hover */}
-                  <span className="tech-corner top-2 left-2 border-t border-l" />
-                  <span className="tech-corner top-2 right-2 border-t border-r" />
-                  <span className="tech-corner bottom-2 left-2 border-b border-l" />
-                  <span className="tech-corner bottom-2 right-2 border-b border-r" />
-
-                  <div className="relative z-10">
-                    <div className="flex items-start justify-between mb-4">
-                      {/* 44x44px icon badge in Gunmetal Titanium & Emerald */}
-                      <div className="w-11 h-11 rounded-xl bg-[#1C2421] border border-[#232D29] text-[#10B981] flex items-center justify-center group-hover:bg-[#10B981] group-hover:text-[#050807] transition-all shadow-xs">
-                        <ToolIcon name={tool.icon} className="w-5 h-5" />
-                      </div>
-                      {tool.badge && (
-                        <span className="text-[10px] font-doomsday font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-[#1C2421] text-[#34D399] border border-[#232D29]">
-                          {tool.badge}
-                        </span>
-                      )}
+                <div>
+                  {/* Top row: Clean emerald icon badge on left, subtle category/tag pill on right */}
+                  <div className="flex items-start justify-between mb-4">
+                    <div className="w-11 h-11 rounded-lg bg-[#10B981]/15 border border-[#10B981]/30 text-[#10B981] flex items-center justify-center transition-colors group-hover:bg-[#10B981] group-hover:text-[#050807]">
+                      <ToolIcon name={tool.icon} className="w-5 h-5" />
                     </div>
-
-                    <h3 className="text-base font-doomsday font-black text-[#F9FAFB] tracking-wide group-hover:text-[#10B981] transition-colors">
-                      {tool.title}
-                    </h3>
-
-                    <p className="mt-2 text-xs sm:text-sm text-[#9CA3AF] leading-relaxed line-clamp-2">
-                      {tool.description}
-                    </p>
+                    {tool.badge ? (
+                      <span className="text-[10px] font-mono font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-[#1C2421] text-[#34D399] border border-[#232D29]">
+                        {tool.badge}
+                      </span>
+                    ) : (
+                      <span className="text-[10px] font-mono font-semibold uppercase tracking-wider text-[#6B7280]">
+                        {tool.category}
+                      </span>
+                    )}
                   </div>
 
-                  <div className="mt-6 pt-4 border-t border-[#232D29] flex items-center justify-between text-xs text-[#9CA3AF] relative z-10">
-                    <span className="font-mono text-[10px] font-semibold text-[#6B7280] uppercase tracking-wider">{tool.category}</span>
-                    <span className="flex items-center gap-1 font-doomsday font-bold text-[#10B981] group-hover:translate-x-1 transition-transform text-xs tracking-wider">
-                      <span>OPEN</span>
-                      <ArrowRight className="w-3.5 h-3.5" />
-                    </span>
-                  </div>
-                </Link>
-              </motion.div>
+                  {/* Middle: Crisp white bold title and full 2-line description */}
+                  <h3 className="text-lg font-bold text-[#F9FAFB] tracking-tight group-hover:text-[#10B981] transition-colors">
+                    {tool.title}
+                  </h3>
+
+                  <p className="mt-2 text-sm text-[#9CA3AF] leading-relaxed line-clamp-2">
+                    {tool.description}
+                  </p>
+                </div>
+
+                {/* Bottom: Clean OPEN -> link in #10B981 */}
+                <div className="mt-6 pt-4 border-t border-[#232D29] flex items-center justify-between text-xs">
+                  <span className="font-mono text-[11px] text-[#6B7280]">{tool.category}</span>
+                  <span className="inline-flex items-center gap-1.5 font-bold text-[#10B981] text-xs transition-transform group-hover:translate-x-1">
+                    <span>OPEN</span>
+                    <ArrowRight className="w-3.5 h-3.5" />
+                  </span>
+                </div>
+              </Link>
             ))}
-          </motion.div>
+          </div>
         )}
       </section>
 

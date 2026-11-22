@@ -1,121 +1,90 @@
 import React from 'react';
 import { Link } from 'react-router-dom';
-import { TOOLS_REGISTRY } from '../config/toolsRegistry';
 
 const CURRENT_YEAR = 2026;
 
 export default function Footer() {
   return (
-    <footer className="mt-auto border-t border-[#232D29] bg-[#131816] text-[#9CA3AF]">
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 py-12">
-        <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-6 gap-8">
+    <footer className="mt-auto border-t border-[#232D29] bg-[#0B0E0D] py-10 text-[#9CA3AF]">
+      <div className="max-w-7xl mx-auto px-4 sm:px-6">
+        <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-6 pb-8 border-b border-[#232D29]">
           
-          {/* Brand Wordmark & Summary */}
-          <div className="col-span-2 space-y-3">
-            <Link to="/" className="flex items-center space-x-3 group">
-              <div className="w-8 h-8 rounded-lg bg-[#0B0E0D] border border-[#232D29] group-hover:border-[#10B981] flex items-center justify-center text-[#10B981] font-black text-sm shadow-md transition-all">
-                <span className="font-doomsday font-black text-xs italic text-[#F9FAFB] group-hover:text-[#10B981]">
-                  A
-                </span>
+          {/* Brand Logo & Description on the Left */}
+          <div className="space-y-2 max-w-md">
+            <Link to="/" className="flex items-center space-x-2.5 group">
+              {/* Sharp Geometric D Shield Monogram */}
+              <div className="w-8 h-8 rounded-lg bg-[#131816] border border-[#232D29] group-hover:border-[#10B981] flex items-center justify-center transition-colors">
+                <svg
+                  width="18"
+                  height="18"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  xmlns="http://www.w3.org/2000/svg"
+                >
+                  <path
+                    d="M12 2.5L19.5 5.5V11.5C19.5 16.2 16.2 20.3 12 21.5C7.8 20.3 4.5 16.2 4.5 11.5V5.5L12 2.5Z"
+                    fill="#0B0E0D"
+                    stroke="#10B981"
+                    strokeWidth="1.25"
+                  />
+                  <path
+                    d="M8.5 7H12C14.3 7 16 8.7 16 11C16 13.3 14.3 15 12 15H8.5V7Z"
+                    stroke="#FFFFFF"
+                    strokeWidth="1.75"
+                    strokeLinejoin="round"
+                  />
+                  <path
+                    d="M10.5 9.2H12C13 9.2 13.8 9.9 13.8 11C13.8 12.1 13 12.8 12 12.8H10.5V9.2Z"
+                    fill="#10B981"
+                  />
+                </svg>
               </div>
-              <div className="flex flex-col items-start leading-none gap-0.5">
-                <span className="nav-doomsday-title text-base tracking-wider">
-                  DOOM
-                </span>
-                <span className="nav-doomsday-sub text-[10px]">
-                  P D F
-                </span>
-              </div>
+              <span className="font-doomsday font-black text-lg tracking-wider text-[#F9FAFB] group-hover:text-[#10B981] transition-colors">
+                DOOM <span className="text-[#10B981]">PDF</span>
+              </span>
             </Link>
-            <p className="text-xs text-[#9CA3AF] leading-relaxed max-w-sm">
+            <p className="text-xs text-[#9CA3AF] leading-relaxed">
               Your Private PDF & Document Fortress. 100% client-side WebAssembly execution running strictly in your browser with zero server uploads.
             </p>
-            <div className="flex items-center gap-2 pt-1 text-[11px] text-[#9CA3AF] font-mono">
-              <span className="w-2 h-2 rounded-full bg-[#10B981] shadow-xs shadow-emerald-500/50" />
-              <span>13 Client Engines Active</span>
-            </div>
           </div>
 
-          {/* Group 1: Organize & Optimize */}
-          <div className="space-y-2.5">
-            <span className="text-[11px] font-mono uppercase tracking-wider text-[#10B981] font-bold block">
-              Organize
-            </span>
-            <ul className="space-y-2 text-xs">
-              {TOOLS_REGISTRY.filter((t) => t.category === "Organize" || t.category === "Optimize").map((tool) => (
-                <li key={tool.id}>
-                  <Link to={`/${tool.slug}`} className="hover:text-[#10B981] transition-colors">
-                    {tool.title}
-                  </Link>
-                </li>
-              ))}
-            </ul>
-          </div>
-
-          {/* Group 2: Edit & Sign */}
-          <div className="space-y-2.5">
-            <span className="text-[11px] font-mono uppercase tracking-wider text-[#10B981] font-bold block">
-              Edit & Sign
-            </span>
-            <ul className="space-y-2 text-xs">
-              {TOOLS_REGISTRY.filter((t) => t.category === "Edit & Sign").map((tool) => (
-                <li key={tool.id}>
-                  <Link to={`/${tool.slug}`} className="hover:text-[#10B981] transition-colors">
-                    {tool.title}
-                  </Link>
-                </li>
-              ))}
-            </ul>
-          </div>
-
-          {/* Group 3: Convert & Security */}
-          <div className="space-y-2.5">
-            <span className="text-[11px] font-mono uppercase tracking-wider text-[#10B981] font-bold block">
-              Convert & Security
-            </span>
-            <ul className="space-y-2 text-xs">
-              {TOOLS_REGISTRY.filter((t) => t.category === "Convert" || t.category === "Security").map((tool) => (
-                <li key={tool.id}>
-                  <Link to={`/${tool.slug}`} className="hover:text-[#10B981] transition-colors">
-                    {tool.title}
-                  </Link>
-                </li>
-              ))}
-            </ul>
-          </div>
-
-          {/* Group 4: Legal */}
-          <div className="space-y-2.5">
-            <span className="text-[11px] font-mono uppercase tracking-wider text-[#10B981] font-bold block">
-              Legal
-            </span>
-            <ul className="space-y-2 text-xs">
-              <li>
-                <Link to="/about" className="hover:text-[#10B981] transition-colors">
-                  About DOOM PDF
-                </Link>
-              </li>
-              <li>
-                <Link to="/privacy-policy" className="hover:text-[#10B981] transition-colors font-semibold text-[#F9FAFB]">
-                  Privacy Policy
-                </Link>
-              </li>
-              <li>
-                <Link to="/terms" className="hover:text-[#10B981] transition-colors">
-                  Terms of Service
-                </Link>
-              </li>
-            </ul>
+          {/* Clean Tool & Legal Links on the Right */}
+          <div className="flex flex-wrap items-center gap-x-6 gap-y-2 text-xs font-medium">
+            <Link to="/merge-pdf" className="text-[#9CA3AF] hover:text-[#10B981] transition-colors">
+              Merge PDF
+            </Link>
+            <Link to="/split-pdf" className="text-[#9CA3AF] hover:text-[#10B981] transition-colors">
+              Split PDF
+            </Link>
+            <Link to="/compress-pdf" className="text-[#9CA3AF] hover:text-[#10B981] transition-colors">
+              Compress PDF
+            </Link>
+            <Link to="/pdf-to-word" className="text-[#9CA3AF] hover:text-[#10B981] transition-colors">
+              PDF to Word
+            </Link>
+            <Link to="/word-to-pdf" className="text-[#9CA3AF] hover:text-[#10B981] transition-colors">
+              Word to PDF
+            </Link>
+            <span className="text-[#232D29] hidden sm:inline">|</span>
+            <Link to="/privacy-policy" className="text-[#D1D5DB] hover:text-[#10B981] font-semibold transition-colors">
+              Privacy Policy
+            </Link>
+            <Link to="/terms" className="text-[#D1D5DB] hover:text-[#10B981] font-semibold transition-colors">
+              Terms & Conditions
+            </Link>
+            <Link to="/about" className="text-[#9CA3AF] hover:text-[#10B981] transition-colors">
+              About
+            </Link>
           </div>
 
         </div>
 
-        <div className="mt-12 pt-6 border-t border-[#232D29] flex flex-col sm:flex-row items-center justify-between text-xs text-[#9CA3AF] gap-4">
-          <p>© {CURRENT_YEAR} DOOM PDF — Sovereign Client-Side Document Suite. Zero server uploads.</p>
-          <div className="flex items-center space-x-6">
-            <Link to="/privacy-policy" className="hover:text-[#10B981]">Privacy</Link>
-            <Link to="/terms" className="hover:text-[#10B981]">Terms</Link>
-            <Link to="/about" className="hover:text-[#10B981]">About</Link>
+        {/* Bottom Copyright Row */}
+        <div className="pt-6 flex flex-col sm:flex-row items-center justify-between text-xs text-[#6B7280] gap-2">
+          <p>© {CURRENT_YEAR} DOOM PDF. All rights reserved. 100% Client-Side Privacy.</p>
+          <div className="flex items-center gap-2">
+            <span className="w-1.5 h-1.5 rounded-full bg-[#10B981]" />
+            <span className="text-[11px] font-mono text-[#9CA3AF]">Zero Server Logs • Client-Side Execution</span>
           </div>
         </div>
       </div>
