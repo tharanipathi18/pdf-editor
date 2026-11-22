@@ -15,7 +15,11 @@ import {
   Pipette,
   Bold,
   Italic,
-  MousePointer
+  MousePointer,
+  ZoomIn,
+  ZoomOut,
+  Undo2,
+  Redo2
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { loadPdfDocument, renderPageToCanvas } from '../../engines/pdfjsSetup.js';
@@ -68,6 +72,35 @@ export default function VisualPdfEditor({ file, onSave, onCancel, isProcessing }
 
   // Active Tool: 'select' | 'add-text'
   const [activeTool, setActiveTool] = useState('select');
+
+  // Zoom control (50% to 200%)
+  const [zoom, setZoom] = useState(100);
+
+  // Undo / Redo history state
+  const [undoStack, setUndoStack] = useState([]);
+  const [redoStack, setRedoStack] = useState([]);
+
+  // Push element snapshot to undo stack before modifications
+  const pushToUndo = useCallback((prevElements) => {
+    setUndoStack((stack) => [...stack.slice(-25), prevElements]);
+    setRedoStack([]);
+  }, []);
+
+  const handleUndo = useCallback(() => {
+    if (undoStack.length === 0) return;
+    const previous = undoStack[undoStack.length - 1];
+    setUndoStack((stack) => stack.slice(0, -1));
+    setRedoStack((stack) => [...stack, elements]);
+    setElements(previous);
+  }, [undoStack, elements]);
+
+  const handleRedo = useCallback(() => {
+    if (redoStack.length === 0) return;
+    const next = redoStack[redoStack.length - 1];
+    setRedoStack((stack) => stack.slice(0, -1));
+    setUndoStack((stack) => [...stack, elements]);
+    setElements(next);
+  }, [redoStack, elements]);
 
   // Dragging state
   const [dragItem, setDragItem] = useState(null);
@@ -364,6 +397,7 @@ export default function VisualPdfEditor({ file, onSave, onCancel, isProcessing }
 
   // Spawn new editable text box matching document's default font & size
   const handleAddTextAtPosition = useCallback((screenX, screenY) => {
+    pushToUndo(elements);
     const newElement = {
       id: `added_text_${Date.now()}`,
       type: 'added-text',
@@ -382,14 +416,16 @@ export default function VisualPdfEditor({ file, onSave, onCancel, isProcessing }
     setElements((prev) => [...prev, newElement]);
     setSelectedId(newElement.id);
     setActiveTool('select');
-  }, [currentPage, docDefaultFont, docDefaultSize]);
+  }, [currentPage, docDefaultFont, docDefaultSize, elements, pushToUndo]);
 
   // Canvas Click: add text at clicked spot if in 'add-text' mode, else deselect
   const handleCanvasClick = (e) => {
     if (!canvasContainerRef.current) return;
     const rect = canvasContainerRef.current.getBoundingClientRect();
-    const clickX = e.clientX - rect.left;
-    const clickY = e.clientY - rect.top;
+    const scaleX = canvasContainerRef.current.offsetWidth / (rect.width || 1);
+    const scaleY = canvasContainerRef.current.offsetHeight / (rect.height || 1);
+    const clickX = (e.clientX - rect.left) * scaleX;
+    const clickY = (e.clientY - rect.top) * scaleY;
 
     if (activeTool === 'add-text') {
       handleAddTextAtPosition(clickX, clickY);
@@ -507,6 +543,7 @@ export default function VisualPdfEditor({ file, onSave, onCancel, isProcessing }
 
   // Delete element or reset existing text
   const handleDeleteElement = (id) => {
+    pushToUndo(elements);
     setElements((prev) =>
       prev.map((el) => {
         if (el.id === id) {
@@ -525,6 +562,7 @@ export default function VisualPdfEditor({ file, onSave, onCancel, isProcessing }
   // Update selected element
   const updateSelectedElement = (updates) => {
     if (!selectedId) return;
+    pushToUndo(elements);
     setElements((prev) =>
       prev.map((el) => {
         if (el.id === selectedId) {
@@ -564,8 +602,30 @@ export default function VisualPdfEditor({ file, onSave, onCancel, isProcessing }
         {/* Top Controls Row */}
         <div className="flex flex-wrap items-center justify-between gap-3">
 
-          {/* Tool Buttons: Select, Add Text, Add Signature, Add Image */}
+          {/* Tool Buttons: Undo/Redo, Select, Add Text, Add Signature, Add Image */}
           <div className="flex items-center flex-wrap gap-2">
+            {/* Undo / Redo */}
+            <div className="flex items-center gap-1 border-r border-[#232D29] pr-2">
+              <button
+                type="button"
+                disabled={undoStack.length === 0}
+                onClick={handleUndo}
+                className="h-10 w-10 rounded-xl bg-[#0B0E0D] border border-[#232D29] hover:border-[#10B981] text-[#9CA3AF] hover:text-[#10B981] flex items-center justify-center disabled:opacity-25 disabled:pointer-events-none cursor-pointer transition-colors"
+                title="Undo (Ctrl+Z)"
+              >
+                <Undo2 className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                disabled={redoStack.length === 0}
+                onClick={handleRedo}
+                className="h-10 w-10 rounded-xl bg-[#0B0E0D] border border-[#232D29] hover:border-[#10B981] text-[#9CA3AF] hover:text-[#10B981] flex items-center justify-center disabled:opacity-25 disabled:pointer-events-none cursor-pointer transition-colors"
+                title="Redo (Ctrl+Y)"
+              >
+                <Redo2 className="w-4 h-4" />
+              </button>
+            </div>
+
             <button
               type="button"
               onClick={() => setActiveTool('select')}
@@ -619,8 +679,38 @@ export default function VisualPdfEditor({ file, onSave, onCancel, isProcessing }
             />
           </div>
 
-          {/* Right Toolbar Items: Page Navigator + Save CTA */}
-          <div className="flex items-center gap-3">
+          {/* Right Toolbar Items: Zoom Controls + Page Navigator + Save CTA */}
+          <div className="flex items-center flex-wrap gap-2 sm:gap-3">
+            {/* Zoom Controls (50% - 200%) */}
+            <div className="flex items-center gap-1 text-xs font-bold text-[#D1D5DB] px-2 py-1.5 bg-[#0B0E0D] border border-[#232D29] rounded-xl">
+              <button
+                type="button"
+                disabled={zoom <= 50}
+                onClick={() => setZoom((z) => Math.max(50, z - 15))}
+                className="p-1 rounded hover:bg-[#1C2421] text-[#9CA3AF] hover:text-[#10B981] disabled:opacity-30 cursor-pointer transition-colors"
+                title="Zoom Out"
+              >
+                <ZoomOut className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setZoom(100)}
+                className="font-mono text-[11px] px-1 hover:text-[#10B981] cursor-pointer"
+                title="Click to reset zoom to 100%"
+              >
+                {zoom}%
+              </button>
+              <button
+                type="button"
+                disabled={zoom >= 200}
+                onClick={() => setZoom((z) => Math.min(200, z + 15))}
+                className="p-1 rounded hover:bg-[#1C2421] text-[#9CA3AF] hover:text-[#10B981] disabled:opacity-30 cursor-pointer transition-colors"
+                title="Zoom In"
+              >
+                <ZoomIn className="w-3.5 h-3.5" />
+              </button>
+            </div>
+
             {totalPages > 1 && (
               <div className="flex items-center gap-1.5 text-xs font-bold text-[#D1D5DB] px-3 py-1.5 bg-[#0B0E0D] border border-[#232D29] rounded-xl">
                 <button
@@ -786,13 +876,13 @@ export default function VisualPdfEditor({ file, onSave, onCancel, isProcessing }
       </div>
 
       {/* 2. Interactive PDF Canvas Workspace */}
-      <div className="w-full flex justify-center overflow-auto p-4 bg-[#0B0E0D] rounded-3xl border border-[#232D29]">
+      <div className="w-full flex justify-center overflow-auto p-4 bg-[#0B0E0D] rounded-3xl border border-[#232D29] min-h-[500px]">
         <div
           ref={canvasContainerRef}
           onClick={handleCanvasClick}
-          className={`relative bg-white shadow-2xl rounded-xl border border-[#232D29] overflow-hidden select-none max-w-full ${activeTool === 'add-text' ? 'cursor-crosshair' : 'cursor-default'
+          className={`relative bg-white shadow-2xl rounded-xl border border-[#232D29] overflow-hidden select-none origin-top transition-transform duration-100 ${activeTool === 'add-text' ? 'cursor-crosshair' : 'cursor-default'
             }`}
-          style={{ width: 'fit-content' }}
+          style={{ width: 'fit-content', transform: `scale(${zoom / 100})` }}
         >
           {isLoadingPage && (
             <div className="absolute inset-0 bg-[#0B0E0D]/80 z-20 flex flex-col items-center justify-center text-xs text-[#9CA3AF] space-y-2">

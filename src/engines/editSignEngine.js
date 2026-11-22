@@ -1,4 +1,5 @@
 import { PDFDocument, StandardFonts, rgb, degrees } from '@cantoo/pdf-lib';
+import fontkit from '@pdf-lib/fontkit';
 
 /**
  * Parses hex color string like '#EF4444' or '#111827' into pdf-lib rgb(r, g, b)
@@ -34,6 +35,7 @@ function parseColorToRgb(colorHex) {
 export async function burnVisualElementsToPdf(file, elements, canvasDimensionsByPage) {
   const arrayBuffer = await file.arrayBuffer();
   const pdfDoc = await PDFDocument.load(arrayBuffer, { ignoreEncryption: true });
+  pdfDoc.registerFontkit(fontkit);
   
   // Pre-embed standard fonts and their bold/italic variants
   const fonts = {
@@ -188,6 +190,7 @@ export async function burnVisualElementsToPdf(file, elements, canvasDimensionsBy
 export async function signPdf(file, signatureDataUrl, placement = {}) {
   const arrayBuffer = await file.arrayBuffer();
   const pdfDoc = await PDFDocument.load(arrayBuffer, { ignoreEncryption: true });
+  pdfDoc.registerFontkit(fontkit);
   const pages = pdfDoc.getPages();
   const targetPageIndex = Math.min((placement.pageNumber || 1) - 1, pages.length - 1);
   const targetPage = pages[Math.max(0, targetPageIndex)];
@@ -218,6 +221,7 @@ export async function signPdf(file, signatureDataUrl, placement = {}) {
 export async function watermarkPdf(file, options = {}) {
   const arrayBuffer = await file.arrayBuffer();
   const pdfDoc = await PDFDocument.load(arrayBuffer, { ignoreEncryption: true });
+  pdfDoc.registerFontkit(fontkit);
   const fontBold = await pdfDoc.embedFont(StandardFonts.HelveticaBold);
   const fontRegular = await pdfDoc.embedFont(StandardFonts.Helvetica);
   const totalPages = pdfDoc.getPageCount();
@@ -282,6 +286,7 @@ export async function watermarkPdf(file, options = {}) {
 export async function editPdf(file, annotations = []) {
   const arrayBuffer = await file.arrayBuffer();
   const pdfDoc = await PDFDocument.load(arrayBuffer, { ignoreEncryption: true });
+  pdfDoc.registerFontkit(fontkit);
   const font = await pdfDoc.embedFont(StandardFonts.Helvetica);
 
   for (const item of annotations) {

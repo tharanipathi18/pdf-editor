@@ -16,6 +16,7 @@ import {
 import mammoth from 'mammoth';
 import { PDFDocument, StandardFonts, rgb } from '@cantoo/pdf-lib';
 import { loadPdfDocument, renderPageToCanvas } from './pdfjsSetup.js';
+import { APP_CONFIG } from '../config/appConfig.js';
 
 const STANDARD_FONT_SIZES = [9, 10, 11, 12, 14, 16, 18, 20, 24, 28, 36, 48];
 
@@ -83,6 +84,28 @@ export async function pdfToWord(file, options = {}, onProgress) {
     opts = {};
   }
   const mode = opts.mode || 'text';
+
+  // 1. Check if High-Fidelity Conversion API is configured
+  if (APP_CONFIG?.conversionApiUrl) {
+    try {
+      if (progressCb) progressCb('Connecting to DOOM High-Fidelity Conversion Engine...');
+      const formData = new FormData();
+      formData.append('file', file);
+      const res = await fetch(`${APP_CONFIG.conversionApiUrl.replace(/\/$/, '')}/api/pdf-to-word`, {
+        method: 'POST',
+        body: formData,
+      });
+      if (res.ok) {
+        if (progressCb) progressCb('Conversion complete. Preparing download...');
+        const blob = await res.blob();
+        const baseName = file.name.replace(/\.[^/.]+$/, '');
+        return { blob, filename: `DOOM_PDF_${baseName}.docx` };
+      }
+      console.warn('Backend conversion API returned error status:', res.status);
+    } catch (apiErr) {
+      console.warn('Backend conversion API unreachable, falling back to sovereign browser engine:', apiErr);
+    }
+  }
 
   const arrayBuffer = await file.arrayBuffer();
   const pdfDoc = await loadPdfDocument(arrayBuffer);
@@ -436,6 +459,26 @@ export async function pdfToWord(file, options = {}, onProgress) {
  * @returns {Promise<{ blob: Blob, filename: string }>}
  */
 export async function wordToPdf(file) {
+  // 1. Check if High-Fidelity Conversion API is configured
+  if (APP_CONFIG?.conversionApiUrl) {
+    try {
+      const formData = new FormData();
+      formData.append('file', file);
+      const res = await fetch(`${APP_CONFIG.conversionApiUrl.replace(/\/$/, '')}/api/word-to-pdf`, {
+        method: 'POST',
+        body: formData,
+      });
+      if (res.ok) {
+        const blob = await res.blob();
+        const baseName = file.name.replace(/\.[^/.]+$/, '');
+        return { blob, filename: `DOOM_PDF_${baseName}_converted.pdf` };
+      }
+      console.warn('Backend Word-to-PDF API returned error status:', res.status);
+    } catch (apiErr) {
+      console.warn('Backend Word-to-PDF API unreachable, falling back to sovereign browser engine:', apiErr);
+    }
+  }
+
   const arrayBuffer = await file.arrayBuffer();
 
   // Headless Node environment fallback for CLI tests

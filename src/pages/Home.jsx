@@ -27,25 +27,25 @@ export default function Home() {
         {/* Top Marvel Studios Style Framed Tag */}
         <div className="mb-6 flex justify-center">
           <div className="doomsday-top-badge">
-            <span className="w-2 h-2 rounded-full bg-[#10B981]" />
+            <span className="w-1.5 h-1.5 rounded-full bg-[#10B981]" />
             <span>SOVEREIGN CLIENT-SIDE PRIVACY • ZERO SERVER UPLOADS</span>
           </div>
         </div>
 
         {/* Avengers Doomsday Styled Cinematic Logo Title */}
-        <div className="relative inline-block mb-6 select-none">
-          {/* Main "DOOM" Brushed Steel Metallic Wordmark (Zero green box or background haze) */}
-          <h1 className="doomsday-metal-title text-6xl sm:text-8xl md:text-9xl px-4 py-1">
+        <div className="relative inline-flex flex-col items-center justify-center mb-6 select-none max-w-full">
+          {/* Main "DOOM" Brushed Steel Metallic Wordmark */}
+          <h1 className="doomsday-metal-title text-6xl sm:text-8xl md:text-9xl px-6 py-1 leading-tight">
             DOOM
           </h1>
 
-          {/* "P D F" in Dual Glowing Emerald Rails */}
-          <div className="doomsday-rails-container mt-1 sm:mt-2">
-            <span className="doomsday-rail" />
-            <span className="doomsday-sub-text text-xl sm:text-3xl md:text-4xl">
-              P D F
-            </span>
-            <span className="doomsday-rail right" />
+          {/* Subtitle Framed Between Dual Emerald Rails (Matching official Avengers Doomsday title) */}
+          <div className="doomsday-rails-wrapper mt-1 sm:mt-2">
+            <div className="doomsday-rail-bar" />
+            <div className="doomsday-sub-text text-xl sm:text-3xl md:text-4xl">
+              DOOMSDAY • PDF
+            </div>
+            <div className="doomsday-rail-bar" />
           </div>
         </div>
         
