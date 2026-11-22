@@ -14,9 +14,17 @@ dist-ssr
 .env
 .env.*
 
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+env/
+
 # Editor directories and files
 .vscode/*
 !.vscode/extensions.json
+!.vscode/settings.json
 .idea
 .DS_Store
 *.suo
