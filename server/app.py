@@ -1,3 +1,7 @@
+"""
+DOOM PDF Dedicated Document Conversion Service
+Provides high-fidelity PDF <-> Word conversion using pdf2docx and LibreOffice headless.
+"""
 import os
 import shutil
 import subprocess
