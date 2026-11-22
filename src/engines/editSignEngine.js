@@ -1,7 +1,6 @@
 import { PDFDocument, StandardFonts, rgb, degrees } from '@cantoo/pdf-lib';
 import fontkit from '@pdf-lib/fontkit';
-import { APP_CONFIG } from '../config/appConfig.js';
-import { withServerFallback } from '../services/serverApi.js';
+import { applyPdfEditsOnServer } from '../services/serverApi.js';
 
 // Cached Unicode fallback font buffer
 let cachedUnicodeFontBytes = null;
@@ -459,29 +458,18 @@ export async function editPdf(file, annotations = []) {
 }
 
 /**
- * Hybrid PDF Text Editor: uses the server API (/api/apply-pdf-edits) for precision vector
- * redaction and reinsertion, with seamless fallback to client-side burnVisualElementsToPdf.
+ * Direct PDF Text Editor: executes exclusively on the Python/PyMuPDF backend
+ * via POST /api/apply-pdf-edits with zero client-side fallback.
  */
-export async function applyPdfEditsHybrid(file, elements, canvasDimensionsByPage, onProgress) {
-  const apiUrl = APP_CONFIG?.apiUrl || APP_CONFIG?.conversionApiUrl || null;
-
-  async function browserFallback() {
-    return burnVisualElementsToPdf(file, elements, canvasDimensionsByPage);
-  }
-
-  if (!apiUrl) {
-    return browserFallback();
-  }
-
-  // Format edits for server API
+export async function applyPdfEdits(file, elements, canvasDimensionsByPage, onProgress) {
   const editsList = [];
-  for (const el of elements) {
+  for (const el of (elements || [])) {
     if (el.type === 'existing-text' && (el.isModified || el.text !== el.originalText)) {
-      const origBbox = [
-        el.pdfX || el.screenX,
-        el.pdfY || el.screenY,
-        (el.pdfX || el.screenX) + (el.pdfWidth || el.elementWidth),
-        (el.pdfY || el.screenY) + (el.pdfHeight || el.elementHeight),
+      const origBbox = el.orig_bbox || [
+        el.pdfX !== undefined ? el.pdfX : el.screenX / 2,
+        el.pdfY !== undefined ? el.pdfY : el.screenY / 2,
+        (el.pdfX !== undefined ? el.pdfX : el.screenX / 2) + (el.pdfWidth !== undefined ? el.pdfWidth : el.elementWidth / 2),
+        (el.pdfY !== undefined ? el.pdfY : el.screenY / 2) + (el.pdfHeight !== undefined ? el.pdfHeight : el.elementHeight / 2),
       ];
       editsList.push({
         page: Math.max(0, (el.pageNumber || 1) - 1),
@@ -495,12 +483,12 @@ export async function applyPdfEditsHybrid(file, elements, canvasDimensionsByPage
         is_italic: Boolean(el.isItalic),
         is_new: false,
       });
-    } else if (el.type === 'text') {
+    } else if (el.type === 'text' || el.type === 'added-text') {
       editsList.push({
         page: Math.max(0, (el.pageNumber || 1) - 1),
         is_new: true,
-        x: el.pdfX || el.screenX || 50,
-        y: el.pdfY || el.screenY || 100,
+        x: el.pdfX !== undefined ? el.pdfX : (el.screenX / 2 || 50),
+        y: el.pdfY !== undefined ? el.pdfY : (el.screenY / 2 || 100),
         new_text: el.text,
         fontsize: el.fontSize || 12,
         color: el.color || '#111827',
@@ -509,27 +497,5 @@ export async function applyPdfEditsHybrid(file, elements, canvasDimensionsByPage
     }
   }
 
-  // If no modified elements exist, fallback to browser
-  if (editsList.length === 0) {
-    return browserFallback();
-  }
-
-  if (onProgress) onProgress('Connecting to DOOM PDF Precision Editing Engine...');
-  const formData = new FormData();
-  formData.append('file', file);
-  formData.append('edits', JSON.stringify(editsList));
-
-  return await withServerFallback(
-    apiUrl,
-    '/api/apply-pdf-edits',
-    formData,
-    browserFallback,
-    (reason) => {
-      if (onProgress) onProgress(
-        reason === 'server-unavailable'
-          ? 'Server unavailable — using in-browser mode (lower fidelity)...'
-          : 'Server error — using in-browser mode (lower fidelity)...'
-      );
-    }
-  );
+  return await applyPdfEditsOnServer(file, editsList, onProgress);
 }

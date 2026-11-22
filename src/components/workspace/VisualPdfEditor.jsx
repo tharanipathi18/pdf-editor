@@ -19,10 +19,11 @@ import {
   ZoomIn,
   ZoomOut,
   Undo2,
-  Redo2
+  Redo2,
+  AlertCircle
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
-import { loadPdfDocument, renderPageToCanvas } from '../../engines/pdfjsSetup.js';
+import { inspectPdfOnServer } from '../../services/serverApi.js';
 
 const FONT_FAMILIES = [
   { name: 'Helvetica (Sans)', value: 'Helvetica', css: 'Helvetica, Arial, sans-serif' },
@@ -52,14 +53,16 @@ function mapFontFamily(rawName) {
 }
 
 export default function VisualPdfEditor({ file, onSave, onCancel, isProcessing }) {
-  const [pdfDoc, setPdfDoc] = useState(null);
+  const [serverPages, setServerPages] = useState([]);
+  const [serverError, setServerError] = useState(null);
+  const [statusMessage, setStatusMessage] = useState('Connecting to precision backend...');
   const [currentPage, setCurrentPage] = useState(1);
   const [totalPages, setTotalPages] = useState(1);
   const [isLoadingPage, setIsLoadingPage] = useState(true);
 
   // Document default typography detected from the page
-  const [docDefaultFont, setDocDefaultFont] = useState('Helvetica');
-  const [docDefaultSize, setDocDefaultSize] = useState(16);
+  const docDefaultFont = 'Helvetica';
+  const docDefaultSize = 16;
 
   // Canvas and viewport refs
   const canvasRef = useRef(null);
@@ -159,89 +162,93 @@ export default function VisualPdfEditor({ file, onSave, onCancel, isProcessing }
   // Hidden image input
   const imageInputRef = useRef(null);
 
-  // 1. Load PDF document
+  // 1. Load document inspection directly from precision server
+  const loadDocumentFromServer = useCallback(async () => {
+    setIsLoadingPage(true);
+    setServerError(null);
+    extractedPagesRef.current.clear();
+    setElements([]);
+    setUndoStack([]);
+    setRedoStack([]);
+
+    try {
+      const pages = await inspectPdfOnServer(file, (msg) => setStatusMessage(msg));
+      if (!pages || pages.length === 0) {
+        throw new Error('Inspection generated zero pages from this document.');
+      }
+      setServerPages(pages);
+      setTotalPages(pages.length);
+      setCurrentPage(1);
+      setIsLoadingPage(false);
+    } catch (err) {
+      console.error('Failed to inspect PDF on precision server:', err);
+      setServerError(err.message || 'Precision server is unreachable.');
+      setIsLoadingPage(false);
+    }
+  }, [file]);
+
   useEffect(() => {
     let isCancelled = false;
-
-    file.arrayBuffer().then((buffer) => {
-      if (isCancelled) return;
-      extractedPagesRef.current.clear();
-      setElements([]);
-      setUndoStack([]);
-      setRedoStack([]);
-
-      loadPdfDocument(buffer).then((doc) => {
-        if (!isCancelled) {
-          setPdfDoc(doc);
-          setTotalPages(doc.numPages);
-          setIsLoadingPage(false);
-        }
-      }).catch((err) => {
-        console.error('Failed to load PDF document for editing:', err);
-        if (!isCancelled) setIsLoadingPage(false);
-      });
+    queueMicrotask(() => {
+      if (!isCancelled) {
+        loadDocumentFromServer();
+      }
     });
-
     return () => {
       isCancelled = true;
     };
-  }, [file]);
+  }, [loadDocumentFromServer]);
 
-  // 2. Render current page & extract existing text lines for click-to-edit
+  // 2. Render current page from server-rendered 144 DPI preview image & extract exact spans
   useEffect(() => {
-    if (!pdfDoc) return;
+    if (!serverPages || serverPages.length === 0) return;
+    const pageData = serverPages[currentPage - 1];
+    if (!pageData) return;
+
     let isCancelled = false;
     queueMicrotask(() => {
       if (!isCancelled) setIsLoadingPage(true);
     });
 
-    const scale = 1.5;
-
-    pdfDoc.getPage(currentPage).then(async (page) => {
-      const viewport = page.getViewport({ scale });
-      const renderedCanvas = await renderPageToCanvas(pdfDoc, currentPage, scale);
+    const img = new Image();
+    img.onload = () => {
       if (isCancelled) return;
-
       const targetCanvas = canvasRef.current;
       if (targetCanvas) {
-        targetCanvas.width = renderedCanvas.width;
-        targetCanvas.height = renderedCanvas.height;
+        targetCanvas.width = img.naturalWidth || Math.round(pageData.width * 2);
+        targetCanvas.height = img.naturalHeight || Math.round(pageData.height * 2);
         const ctx = targetCanvas.getContext('2d');
         ctx.clearRect(0, 0, targetCanvas.width, targetCanvas.height);
-        ctx.drawImage(renderedCanvas, 0, 0);
+        ctx.drawImage(img, 0, 0);
 
         setCanvasDimensions((prev) => ({
           ...prev,
           [currentPage]: {
-            width: renderedCanvas.width,
-            height: renderedCanvas.height,
+            width: targetCanvas.width,
+            height: targetCanvas.height,
           },
         }));
 
-        // If this page's text lines have already been extracted, do not re-extract.
-        // This guarantees all user edits, erased text, and custom annotations remain intact.
         if (extractedPagesRef.current.has(currentPage)) {
           setIsLoadingPage(false);
           return;
         }
 
-        // Sample 8 perimeter points around the outer edge of the bounding box and use median RGB
-        // for flawless background matching without hitting text ink.
         const samplePerimeterBgColor = (boxX, boxY, boxW, boxH) => {
           try {
             const pad = 3;
-            const cw = renderedCanvas.width;
-            const ch = renderedCanvas.height;
+            const cw = targetCanvas.width;
+            const ch = targetCanvas.height;
 
             const perimeterPoints = [
-              [boxX - pad, boxY - pad], // Top-Left
-              [boxX + boxW / 2, boxY - pad], // Top-Center
-              [boxX + boxW + pad, boxY - pad], // Top-Right
-              [boxX + boxW + pad, boxY + boxH / 2], // Right-Middle
-              [boxX + boxW + pad, boxY + boxH + pad], // Bottom-Right
-              [boxX + boxW / 2, boxY + boxH + pad], // Bottom-Center
-              [boxX - pad, boxY + boxH + pad], // Bottom-Left
-              [boxX - pad, boxY + boxH / 2], // Left-Middle
+              [boxX - pad, boxY - pad],
+              [boxX + boxW / 2, boxY - pad],
+              [boxX + boxW + pad, boxY - pad],
+              [boxX + boxW + pad, boxY + boxH / 2],
+              [boxX + boxW + pad, boxY + boxH + pad],
+              [boxX + boxW / 2, boxY + boxH + pad],
+              [boxX - pad, boxY + boxH + pad],
+              [boxX - pad, boxY + boxH / 2],
             ];
 
             const rVals = [];
@@ -277,159 +284,55 @@ export default function VisualPdfEditor({ file, onSave, onCancel, isProcessing }
           }
         };
 
-        // Extract text items from page
-        const textContent = await page.getTextContent();
-        const items = textContent.items || [];
+        const scale = targetCanvas.width / (pageData.width || 1);
 
-        // Group text items within ±3pt into horizontal baseline lines
-        const linesMap = [];
-        const fontFrequency = {};
-        const sizeFrequency = {};
+        const extractedElements = (pageData.spans || []).map((span) => {
+          const [x0, y0, x1, y1] = span.bbox;
+          const screenX = x0 * scale;
+          const screenY = y0 * scale;
+          const elementWidth = Math.max(16, (x1 - x0) * scale);
+          const elementHeight = Math.max(14, (y1 - y0) * scale);
+          const bgColor = samplePerimeterBgColor(screenX, screenY, elementWidth, elementHeight);
 
-        for (const item of items) {
-          if (!('str' in item) || !item.str) continue;
-          const str = item.str;
-          if (!str.trim()) continue;
-
-          const y = item.transform[5];
-          let line = linesMap.find((l) => Math.abs(l.y - y) <= 3);
-          if (!line) {
-            line = { y, items: [] };
-            linesMap.push(line);
-          }
-          line.items.push(item);
-        }
-
-        // Sort lines top-to-bottom
-        linesMap.sort((a, b) => b.y - a.y);
-
-        const extractedElements = [];
-
-        linesMap.forEach((line, lineIdx) => {
-          // Sort items left-to-right
-          line.items.sort((a, b) => a.transform[4] - b.transform[4]);
-
-          const firstItem = line.items[0];
-          const lastItem = line.items[line.items.length - 1];
-          const pdfX = firstItem.transform[4];
-          const pdfY = line.y;
-          const pdfWidth = (lastItem.transform[4] + (lastItem.width || 0)) - pdfX;
-
-          // Compute angle if original item was rotated
-          const itemAngle = Math.round((Math.atan2(firstItem.transform[1], firstItem.transform[0]) * 180) / Math.PI) || 0;
-
-          // Compute visual font point size via Euclidean norm
-          const maxFontPt = Math.max(
-            ...line.items.map((it) => Math.hypot(it.transform[2], it.transform[3]) || 12)
-          );
-          const snappedPt = Math.max(8, Math.round(maxFontPt));
-
-          // Font family lookup
-          let fontObj = null;
-          if (page.commonObjs && typeof page.commonObjs.has === 'function' && page.commonObjs.has(firstItem.fontName)) {
-            fontObj = page.commonObjs.get(firstItem.fontName);
-          } else if (page.objs && typeof page.objs.has === 'function' && page.objs.has(firstItem.fontName)) {
-            fontObj = page.objs.get(firstItem.fontName);
-          }
-          const rawName = ((fontObj?.name || fontObj?.loadedName || firstItem.fontName || '') + '').toLowerCase();
-          const mappedFont = mapFontFamily(rawName);
-
-          const isBold = rawName.includes('bold') || rawName.includes('black') || rawName.includes('heavy') || rawName.includes('700');
-          const isItalic = rawName.includes('italic') || rawName.includes('oblique');
-
-          // Track frequencies for document typography defaults
-          fontFrequency[mappedFont] = (fontFrequency[mappedFont] || 0) + 1;
-          sizeFrequency[snappedPt] = (sizeFrequency[snappedPt] || 0) + 1;
-
-          // Convert to viewport coordinates
-          const [screenStartX, screenBaselineY] = viewport.convertToViewportPoint(pdfX, pdfY);
-          const [screenEndX] = viewport.convertToViewportPoint(pdfX + pdfWidth, pdfY);
-
-          const screenFontSize = Math.round(maxFontPt * scale);
-          const screenX = screenStartX;
-          const screenY = screenBaselineY - screenFontSize * 0.9;
-          const elementWidth = Math.max(24, Math.abs(screenEndX - screenStartX));
-          const elementHeight = Math.max(16, screenFontSize * 1.3);
-
-          // Sample perimeter background color using 8 outer perimeter points
-          const bgColor = samplePerimeterBgColor(screenStartX, screenY, elementWidth, elementHeight);
-
-          // Merge line text with spaces where gaps exist
-          let lineText = '';
-          for (let i = 0; i < line.items.length; i++) {
-            const it = line.items[i];
-            if (i > 0) {
-              const prev = line.items[i - 1];
-              const prevEnd = prev.transform[4] + (prev.width || 0);
-              if (it.transform[4] - prevEnd > 2.5 && !lineText.endsWith(' ') && !it.str.startsWith(' ')) {
-                lineText += ' ';
-              }
-            }
-            lineText += it.str;
-          }
-
-          extractedElements.push({
-            id: `existing_${currentPage}_${lineIdx}`,
+          return {
+            id: `server_${currentPage}_${span.id}`,
             type: 'existing-text',
             pageNumber: currentPage,
-            originalText: lineText,
-            text: lineText,
+            originalText: span.text,
+            text: span.text,
             isModified: false,
             screenX,
             screenY,
             elementWidth,
             elementHeight,
-            pdfX,
-            pdfY,
-            pdfWidth,
-            pdfHeight: maxFontPt,
-            angle: itemAngle,
-            fontSize: snappedPt,
-            font: mappedFont,
-            isBold,
-            isItalic,
-            color: '#111827',
+            pdfX: x0,
+            pdfY: y0,
+            pdfWidth: x1 - x0,
+            pdfHeight: y1 - y0,
+            orig_bbox: span.bbox,
+            fontSize: span.size ? Math.round(span.size * scale) : 16,
+            font: mapFontFamily(span.font),
+            isBold: Boolean(span.flags & 2 || span.flags & 16),
+            isItalic: Boolean(span.flags & 1),
+            color: span.color || '#111827',
             bgColor,
-          });
+          };
         });
 
-        // Record that this page's text elements have been extracted
         extractedPagesRef.current.add(currentPage);
-
-        // Determine dominant typography
-        let dominantFont = 'Helvetica';
-        let maxFontCount = -1;
-        for (const [f, count] of Object.entries(fontFrequency)) {
-          if (count > maxFontCount) {
-            maxFontCount = count;
-            dominantFont = f;
-          }
-        }
-        setDocDefaultFont(dominantFont);
-
-        let dominantSize = 16;
-        let maxSizeCount = -1;
-        for (const [s, count] of Object.entries(sizeFrequency)) {
-          if (count > maxSizeCount) {
-            maxSizeCount = count;
-            dominantSize = Number(s);
-          }
-        }
-        setDocDefaultSize(dominantSize);
-
-        // Append freshly extracted elements to state
         setElements((prev) => [...prev, ...extractedElements]);
+        setIsLoadingPage(false);
       }
-      setIsLoadingPage(false);
-    }).catch((err) => {
-      console.error(`Failed to render page ${currentPage}:`, err);
+    };
+    img.onerror = () => {
       if (!isCancelled) setIsLoadingPage(false);
-    });
+    };
+    img.src = pageData.preview;
 
     return () => {
       isCancelled = true;
     };
-  }, [pdfDoc, currentPage]);
+  }, [currentPage, serverPages]);
 
   // Dragging logic for added text, images, and signatures
   const handlePointerDown = (e, item) => {
@@ -969,10 +872,27 @@ export default function VisualPdfEditor({ file, onSave, onCancel, isProcessing }
             }`}
           style={{ width: 'fit-content', transform: `scale(${zoom / 100})` }}
         >
-          {isLoadingPage && (
+          {serverError && (
+            <div className="absolute inset-0 bg-[#0B0E0D]/95 z-30 flex flex-col items-center justify-center p-6 text-center space-y-3">
+              <div className="w-12 h-12 rounded-2xl bg-red-500/10 border border-red-500/30 flex items-center justify-center text-red-400">
+                <AlertCircle className="w-6 h-6" />
+              </div>
+              <h3 className="text-base font-bold text-[#F9FAFB]">Precision Server Offline</h3>
+              <p className="text-xs text-[#9CA3AF] max-w-md">{serverError}</p>
+              <button
+                type="button"
+                onClick={loadDocumentFromServer}
+                className="mt-2 px-5 py-2.5 rounded-xl bg-[#10B981] hover:bg-[#059669] text-[#050807] font-bold text-xs transition-colors cursor-pointer"
+              >
+                Retry Connection
+              </button>
+            </div>
+          )}
+
+          {isLoadingPage && !serverError && (
             <div className="absolute inset-0 bg-[#0B0E0D]/80 z-20 flex flex-col items-center justify-center text-xs text-[#9CA3AF] space-y-2">
               <Loader2 className="w-7 h-7 animate-spin text-[#10B981]" />
-              <span className="font-semibold text-[#F9FAFB]">Rendering page and extracting text...</span>
+              <span className="font-semibold text-[#F9FAFB]">{statusMessage || 'Inspecting document on precision engine...'}</span>
             </div>
           )}
 

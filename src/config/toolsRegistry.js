@@ -196,7 +196,7 @@ export const TOOLS_REGISTRY = [
     faqs: [
       {
         question: "How does the direct text editor modify existing PDF text?",
-        answer: "When connected to our dedicated conversion engine, PyMuPDF performs high-precision vector redaction and reinsertion directly at original coordinates with font and color matching. If the server is offline, client-side PDF-lib canvas burning is used seamlessly."
+        answer: "The Direct PDF Editor executes exclusively on our dedicated PyMuPDF engine, performing high-precision vector redaction and reinsertion directly at original coordinates with font and color matching for pristine layout preservation."
       },
       {
         question: "Are my edited PDFs kept private and deleted immediately?",
@@ -391,8 +391,8 @@ export const TOOLS_REGISTRY = [
     ],
     faqs: [
       {
-        question: "How does hybrid conversion preserve complex PDF layouts?",
-        answer: "When connected to our dedicated conversion engine, DOOM PDF uses pdf2docx to reconstruct columns, tables, headers, footers, and font metrics. If the server is offline, it automatically falls back to client-side extraction in your browser."
+        question: "How does DOOM PDF preserve complex PDF layouts during Word conversion?",
+        answer: "Powered by our dedicated backend engine, DOOM PDF uses pdf2docx to reconstruct columns, tables, headers, footers, and font metrics with 99% fidelity matching Microsoft Word."
       },
       {
         question: "Are my converted files stored or retained?",
@@ -435,8 +435,8 @@ export const TOOLS_REGISTRY = [
         answer: "Yes. Powered by headless LibreOffice with Microsoft-compatible font metrics (Liberation, Carlito, Caladea), complex 2-column IEEE papers, mathematical equations, and headers/footers convert with 100% fidelity."
       },
       {
-        question: "What happens if the conversion server is unreachable?",
-        answer: "DOOM PDF automatically falls back to in-browser rendering via docx-preview and jsPDF, ensuring your conversion works seamlessly without leaving your browser."
+        question: "How does DOOM PDF ensure zero retention during conversion?",
+        answer: "Files sent to the LibreOffice conversion server exist in volatile memory only for the duration of the request, are deleted immediately after download, and any leftover temp directory is purged within 3 minutes. Nothing is logged or retained."
       }
     ]
   },

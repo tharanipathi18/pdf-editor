@@ -1,7 +1,7 @@
 import { mergePdfFiles } from './mergeEngine.js';
 import { splitPdf, organizePdf, getPdfThumbnails } from './organizeEngine.js';
 import { compressPdf } from './compressEngine.js';
-import { signPdf, watermarkPdf, editPdf, burnVisualElementsToPdf, applyPdfEditsHybrid } from './editSignEngine.js';
+import { signPdf, watermarkPdf, editPdf, burnVisualElementsToPdf, applyPdfEdits } from './editSignEngine.js';
 import { jpgToPdf, pdfToJpg } from './imageConvertEngine.js';
 import { pdfToWord, wordToPdf } from './wordConvertEngine.js';
 import { protectOrUnlockPdf } from './securityEngine.js';
@@ -55,14 +55,12 @@ export async function executeToolEngine(toolId, files, configState = {}, onProgr
     }
 
     case 'sign-pdf':
-    case 'edit-pdf':
-      // If elements are present from the Visual PDF Editor
+      // 100% Client-Side Digital Signature
       if (configState.elements && configState.elements.length > 0) {
-        return await applyPdfEditsHybrid(
+        return await burnVisualElementsToPdf(
           files[0],
           configState.elements,
-          configState.canvasDimensionsByPage || {},
-          onProgress
+          configState.canvasDimensionsByPage || {}
         );
       }
       if (configState.signatureDataUrl) {
@@ -71,6 +69,15 @@ export async function executeToolEngine(toolId, files, configState = {}, onProgr
       return await editPdf(files[0], configState.annotations || [
         { text: configState.customText || 'Approved via DOOM PDF' }
       ]);
+
+    case 'edit-pdf':
+      // Direct PDF Text Editor runs EXCLUSIVELY on backend /api/apply-pdf-edits
+      return await applyPdfEdits(
+        files[0],
+        configState.elements || [],
+        configState.canvasDimensionsByPage || {},
+        onProgress
+      );
 
     case 'watermark-pdf':
       return await watermarkPdf(files[0], {

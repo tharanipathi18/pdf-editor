@@ -28,7 +28,7 @@ export default function Home() {
         <div className="mb-6 flex justify-center">
           <div className="doomsday-top-badge">
             <span className="w-1.5 h-1.5 rounded-full bg-[#10B981]" />
-            <span>SOVEREIGN CLIENT-SIDE PRIVACY • ZERO SERVER UPLOADS</span>
+            <span>10 BROWSER TOOLS • 3 ZERO-RETENTION PRECISION ENGINES</span>
           </div>
         </div>
 

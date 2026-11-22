@@ -40,10 +40,7 @@ export function PrivacyPolicy() {
               • <strong>10 Client-Side Tools:</strong> Merge, Split, Compress, Organize, Rotate, Sign, Watermark, Protect/Unlock, Scan to PDF, and JPG/PDF conversion execute 100% locally inside your web browser sandbox. Zero bytes leave your device.
             </p>
             <p>
-              • <strong>3 Precision Tools:</strong> Word → PDF, PDF → Word, and the Direct PDF Text Editor connect over TLS/HTTPS to our dedicated conversion engine. Files exist only for the duration of the request, are deleted immediately afterwards, and any leftover temp directory is purged within 3 minutes. Files are never stored, logged, shared, or used for machine learning or AI training.
-            </p>
-            <p>
-              • <strong>Automatic In-Browser Fallback:</strong> If the processing server is unreachable, times out, or encounters an error, the application automatically falls back to in-browser processing so your workflow continues uninterrupted and no files leave your device.
+              • <strong>3 Precision Tools:</strong> Word → PDF, PDF → Word, and the Direct PDF Text Editor run exclusively on our encrypted, zero-retention LibreOffice & PyMuPDF backend. Files are processed in isolated memory and permanently deleted immediately after download (with a 3-minute max purge safety net). Files are never stored, logged, shared, or used for machine learning or AI training.
             </p>
           </div>
         </div>
