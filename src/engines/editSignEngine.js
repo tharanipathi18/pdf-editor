@@ -1,6 +1,91 @@
 import { PDFDocument, StandardFonts, rgb, degrees } from '@cantoo/pdf-lib';
 import fontkit from '@pdf-lib/fontkit';
 
+// Cached Unicode fallback font buffer
+let cachedUnicodeFontBytes = null;
+async function getUnicodeFontBytes() {
+  if (cachedUnicodeFontBytes) return cachedUnicodeFontBytes;
+  try {
+    if (typeof window !== 'undefined' && typeof fetch === 'function') {
+      const res = await fetch('/fonts/UnicodeFont.ttf');
+      if (res.ok) {
+        const ab = await res.arrayBuffer();
+        cachedUnicodeFontBytes = new Uint8Array(ab);
+        return cachedUnicodeFontBytes;
+      }
+    }
+  } catch (err) {
+    console.warn('Could not load /fonts/UnicodeFont.ttf via fetch:', err);
+  }
+  return null;
+}
+
+/**
+ * Maps screen coordinates (screenX, screenY) from the canvas to the exact PDF page coordinates (pdfX, pdfY),
+ * cleanly handling CropBox offsets and rotation angles (0, 90, 180, 270).
+ */
+function mapScreenToPdfPoint(screenX, screenY, canvasWidth, canvasHeight, cropBox, rotationAngle) {
+  const normX = Math.max(0, Math.min(1, screenX / (canvasWidth || 1)));
+  const normY = Math.max(0, Math.min(1, screenY / (canvasHeight || 1)));
+  const { x: cbX, y: cbY, width: cbW, height: cbH } = cropBox;
+
+  switch (rotationAngle) {
+    case 90:
+      return {
+        x: cbX + normY * cbW,
+        y: cbY + normX * cbH,
+      };
+    case 180:
+      return {
+        x: cbX + (1 - normX) * cbW,
+        y: cbY + normY * cbH,
+      };
+    case 270:
+      return {
+        x: cbX + (1 - normY) * cbW,
+        y: cbY + (1 - normX) * cbH,
+      };
+    case 0:
+    default:
+      return {
+        x: cbX + normX * cbW,
+        y: cbY + (1 - normY) * cbH,
+      };
+  }
+}
+
+/**
+ * Safely draws text on a PDF page, falling back to an embedded Unicode font
+ * if the standard WinAnsi font cannot encode special symbols, currency signs (like ₹), or accents.
+ */
+function drawTextSafely(targetPage, text, options, chosenFont, fallbackFont) {
+  if (!text) return;
+  try {
+    targetPage.drawText(text, {
+      ...options,
+      font: chosenFont,
+    });
+  } catch {
+    if (fallbackFont) {
+      try {
+        targetPage.drawText(text, {
+          ...options,
+          font: fallbackFont,
+        });
+        return;
+      } catch (fbErr) {
+        console.warn('Unicode fallback font error:', fbErr);
+      }
+    }
+    // Last-resort fallback: replace non-printable characters with safe space to avoid crashing
+    const sanitized = text.replace(/[^\x20-\x7E\u00A0-\u00FF]/g, '?');
+    targetPage.drawText(sanitized, {
+      ...options,
+      font: chosenFont,
+    });
+  }
+}
+
 /**
  * Parses hex color string like '#EF4444' or '#111827' into pdf-lib rgb(r, g, b)
  */
@@ -28,7 +113,7 @@ function parseColorToRgb(colorHex) {
  * newly added text boxes, signatures, and images) onto their respective PDF pages.
  * 
  * @param {File} file 
- * @param {Array<{ id: string, type: 'existing-text' | 'added-text' | 'text' | 'signature' | 'image', pageNumber: number, screenX: number, screenY: number, elementWidth: number, elementHeight: number, text?: string, fontSize?: number, font?: string, isBold?: boolean, isItalic?: boolean, isModified?: boolean, color?: string, bgColor?: string, pdfX?: number, pdfY?: number, pdfWidth?: number, pdfHeight?: number, dataUrl?: string }>} elements 
+ * @param {Array<{ id: string, type: 'existing-text' | 'added-text' | 'text' | 'signature' | 'image', pageNumber: number, screenX: number, screenY: number, elementWidth: number, elementHeight: number, text?: string, fontSize?: number, font?: string, isBold?: boolean, isItalic?: boolean, isModified?: boolean, color?: string, bgColor?: string, pdfX?: number, pdfY?: number, pdfWidth?: number, pdfHeight?: number, angle?: number, dataUrl?: string }>} elements 
  * @param {Record<number, { width: number, height: number }>} canvasDimensionsByPage 
  * @returns {Promise<{ blob: Blob, filename: string }>}
  */
@@ -36,6 +121,17 @@ export async function burnVisualElementsToPdf(file, elements, canvasDimensionsBy
   const arrayBuffer = await file.arrayBuffer();
   const pdfDoc = await PDFDocument.load(arrayBuffer, { ignoreEncryption: true });
   pdfDoc.registerFontkit(fontkit);
+
+  // Pre-load Unicode fallback font if available
+  let unicodeFont = null;
+  const unicodeFontBytes = await getUnicodeFontBytes();
+  if (unicodeFontBytes) {
+    try {
+      unicodeFont = await pdfDoc.embedFont(unicodeFontBytes, { subset: false });
+    } catch (uErr) {
+      console.warn('Failed to embed /fonts/UnicodeFont.ttf:', uErr);
+    }
+  }
   
   // Pre-embed standard fonts and their bold/italic variants
   const fonts = {
@@ -80,71 +176,115 @@ export async function burnVisualElementsToPdf(file, elements, canvasDimensionsBy
     if (pageIndex < 0 || pageIndex >= totalPages) continue;
 
     const page = pdfDoc.getPage(pageIndex);
-    const pdfPageWidth = page.getWidth();
-    const pdfPageHeight = page.getHeight();
+    const cropBox = page.getCropBox() || {
+      x: 0,
+      y: 0,
+      width: page.getWidth(),
+      height: page.getHeight(),
+    };
+    const rotationAngle = (page.getRotation().angle % 360 + 360) % 360;
 
     const canvasDim = canvasDimensionsByPage[el.pageNumber] || {
-      width: pdfPageWidth,
-      height: pdfPageHeight,
+      width: rotationAngle % 180 === 0 ? cropBox.width : cropBox.height,
+      height: rotationAngle % 180 === 0 ? cropBox.height : cropBox.width,
     };
 
-    const canvasWidth = canvasDim.width || pdfPageWidth;
-    const canvasHeight = canvasDim.height || pdfPageHeight;
+    const canvasWidth = canvasDim.width || (rotationAngle % 180 === 0 ? cropBox.width : cropBox.height);
+    const canvasHeight = canvasDim.height || (rotationAngle % 180 === 0 ? cropBox.height : cropBox.width);
 
     // 1. Click-to-Edit: Modified existing PDF text line
     if (el.type === 'existing-text') {
       if (!el.isModified) continue; // Unmodified existing text remains as original vector PDF text
 
-      const origPdfX = el.pdfX !== undefined ? el.pdfX : (el.screenX / canvasWidth) * pdfPageWidth;
-      const origPdfY = el.pdfY !== undefined ? el.pdfY : ((canvasHeight - el.screenY - el.elementHeight) / canvasHeight) * pdfPageHeight;
-      const origPdfW = el.pdfWidth !== undefined ? el.pdfWidth : (el.elementWidth / canvasWidth) * pdfPageWidth;
-      const origPdfH = el.pdfHeight !== undefined ? el.pdfHeight : (el.elementHeight / canvasHeight) * pdfPageHeight;
+      // If exact PDF coordinates were extracted, use them; otherwise map screen coordinates cleanly
+      let origPdfX = el.pdfX;
+      let origPdfY = el.pdfY;
+      if (origPdfX === undefined || origPdfY === undefined) {
+        const mapped = mapScreenToPdfPoint(el.screenX, el.screenY + el.elementHeight, canvasWidth, canvasHeight, cropBox, rotationAngle);
+        origPdfX = mapped.x;
+        origPdfY = mapped.y;
+      }
+
+      const fontSize = el.fontSize || 12;
+      const chosenFont = getFont(el.font, el.isBold, el.isItalic);
+
+      // Measure new text width to dynamically widen the redaction box if new text is longer
+      let newTextWidth = 0;
+      try {
+        newTextWidth = chosenFont.widthOfTextAtSize(el.text || '', fontSize);
+      } catch {
+        newTextWidth = (el.text || '').length * (fontSize * 0.55);
+      }
+
+      const origPdfW = el.pdfWidth !== undefined ? el.pdfWidth : (el.elementWidth / canvasWidth) * cropBox.width;
+      const redactionWidth = Math.max(origPdfW, newTextWidth) + 8;
+      // Extend the redaction rectangle below the baseline by fontSize * 0.25 (total height = fontSize * 1.25)
+      // to completely cover lowercase descenders (g, j, p, q, y)
+      const redactionHeight = Math.max(fontSize * 1.25, el.pdfHeight ? el.pdfHeight * 1.25 : 14);
+      const redactionX = origPdfX - 2;
+      const redactionY = origPdfY - (fontSize * 0.25);
 
       // Draw background-matched patch over original text coordinates
       const bgRgb = parseColorToRgb(el.bgColor || '#ffffff');
       page.drawRectangle({
-        x: origPdfX - 2,
-        y: origPdfY - 3,
-        width: Math.max(origPdfW + 6, 20),
-        height: Math.max(origPdfH * 1.35, 14),
+        x: redactionX,
+        y: redactionY,
+        width: redactionWidth,
+        height: redactionHeight,
         color: bgRgb,
+        rotate: degrees(el.angle || 0),
       });
 
-      // Redraw modified text in exact font, size, and color
+      // Redraw modified text with safe Unicode fallback
       if (el.text && el.text.trim()) {
-        const chosenFont = getFont(el.font, el.isBold, el.isItalic);
         const textColor = parseColorToRgb(el.color);
-        const fontSize = el.fontSize || 12;
-
-        page.drawText(el.text, {
-          x: origPdfX,
-          y: origPdfY,
-          size: fontSize,
-          font: chosenFont,
-          color: textColor,
-        });
+        drawTextSafely(
+          page,
+          el.text,
+          {
+            x: origPdfX,
+            y: origPdfY,
+            size: fontSize,
+            color: textColor,
+            rotate: degrees(el.angle || 0),
+          },
+          chosenFont,
+          unicodeFont
+        );
       }
       continue;
     }
 
     // 2. Newly added text element
     if (el.type === 'added-text' || el.type === 'text') {
-      const pdfX = (el.screenX / canvasWidth) * pdfPageWidth;
-      const fontScale = pdfPageWidth / canvasWidth;
+      const pt = mapScreenToPdfPoint(
+        el.screenX,
+        el.screenY + (el.elementHeight || 24),
+        canvasWidth,
+        canvasHeight,
+        cropBox,
+        rotationAngle
+      );
+      const fontScale = (rotationAngle % 180 === 0 ? cropBox.width : cropBox.height) / canvasWidth;
       const pdfFontSize = Math.max(8, (el.fontSize || 16) * fontScale);
-      const pdfY = ((canvasHeight - el.screenY - (el.elementHeight || 30)) / canvasHeight) * pdfPageHeight + (pdfFontSize * 0.2);
+      const chosenFont = getFont(el.font, el.isBold, el.isItalic);
+      const textColor = parseColorToRgb(el.color);
+      const textRotate = degrees((360 - rotationAngle) % 360);
 
       if (el.text && el.text.trim()) {
-        const chosenFont = getFont(el.font, el.isBold, el.isItalic);
-        const textColor = parseColorToRgb(el.color);
-
-        page.drawText(el.text, {
-          x: pdfX,
-          y: pdfY,
-          size: pdfFontSize,
-          font: chosenFont,
-          color: textColor,
-        });
+        drawTextSafely(
+          page,
+          el.text,
+          {
+            x: pt.x,
+            y: pt.y,
+            size: pdfFontSize,
+            color: textColor,
+            rotate: textRotate,
+          },
+          chosenFont,
+          unicodeFont
+        );
       }
       continue;
     }
@@ -152,10 +292,16 @@ export async function burnVisualElementsToPdf(file, elements, canvasDimensionsBy
     // 3. Signature or Image element
     if (el.type === 'signature' || el.type === 'image') {
       if (el.dataUrl) {
-        const pdfX = (el.screenX / canvasWidth) * pdfPageWidth;
-        const pdfW = (el.elementWidth / canvasWidth) * pdfPageWidth;
-        const pdfH = (el.elementHeight / canvasHeight) * pdfPageHeight;
-        const pdfY = ((canvasHeight - el.screenY - el.elementHeight) / canvasHeight) * pdfPageHeight;
+        const pt = mapScreenToPdfPoint(
+          el.screenX,
+          el.screenY + el.elementHeight,
+          canvasWidth,
+          canvasHeight,
+          cropBox,
+          rotationAngle
+        );
+        const pdfW = (el.elementWidth / canvasWidth) * (rotationAngle % 180 === 0 ? cropBox.width : cropBox.height);
+        const pdfH = (el.elementHeight / canvasHeight) * (rotationAngle % 180 === 0 ? cropBox.height : cropBox.width);
 
         try {
           let embeddedImage;
@@ -166,10 +312,11 @@ export async function burnVisualElementsToPdf(file, elements, canvasDimensionsBy
           }
 
           page.drawImage(embeddedImage, {
-            x: pdfX,
-            y: pdfY,
+            x: pt.x,
+            y: pt.y,
             width: pdfW,
             height: pdfH,
+            rotate: degrees((360 - rotationAngle) % 360),
           });
         } catch (imgErr) {
           console.warn('Could not embed image/signature overlay:', imgErr);

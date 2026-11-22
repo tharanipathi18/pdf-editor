@@ -80,6 +80,9 @@ export default function VisualPdfEditor({ file, onSave, onCancel, isProcessing }
   const [undoStack, setUndoStack] = useState([]);
   const [redoStack, setRedoStack] = useState([]);
 
+  // Track extracted page numbers to preserve multi-page edits across page switches
+  const extractedPagesRef = useRef(new Set());
+
   // Push element snapshot to undo stack before modifications
   const pushToUndo = useCallback((prevElements) => {
     setUndoStack((stack) => [...stack.slice(-25), prevElements]);
@@ -92,7 +95,16 @@ export default function VisualPdfEditor({ file, onSave, onCancel, isProcessing }
     setUndoStack((stack) => stack.slice(0, -1));
     setRedoStack((stack) => [...stack, elements]);
     setElements(previous);
-  }, [undoStack, elements]);
+
+    // If undone change belonged to a different page, auto-navigate to it
+    const changed = previous.find((pEl) => {
+      const curr = elements.find((e) => e.id === pEl.id);
+      return !curr || curr.text !== pEl.text || curr.isModified !== pEl.isModified;
+    });
+    if (changed && changed.pageNumber && changed.pageNumber !== currentPage) {
+      setCurrentPage(changed.pageNumber);
+    }
+  }, [undoStack, elements, currentPage]);
 
   const handleRedo = useCallback(() => {
     if (redoStack.length === 0) return;
@@ -100,7 +112,37 @@ export default function VisualPdfEditor({ file, onSave, onCancel, isProcessing }
     setRedoStack((stack) => stack.slice(0, -1));
     setUndoStack((stack) => [...stack, elements]);
     setElements(next);
-  }, [redoStack, elements]);
+
+    const changed = next.find((nEl) => {
+      const curr = elements.find((e) => e.id === nEl.id);
+      return !curr || curr.text !== nEl.text || curr.isModified !== nEl.isModified;
+    });
+    if (changed && changed.pageNumber && changed.pageNumber !== currentPage) {
+      setCurrentPage(changed.pageNumber);
+    }
+  }, [redoStack, elements, currentPage]);
+
+  // Global Keyboard shortcuts for Undo (Ctrl+Z) and Redo (Ctrl+Y / Ctrl+Shift+Z)
+  useEffect(() => {
+    const handleKeyDown = (e) => {
+      const activeTag = document.activeElement?.tagName?.toLowerCase();
+      if (activeTag === 'input' || activeTag === 'textarea') return;
+
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && (e.key === 'z' || e.key === 'Z')) {
+        e.preventDefault();
+        handleUndo();
+      } else if (
+        ((e.ctrlKey || e.metaKey) && (e.key === 'y' || e.key === 'Y')) ||
+        ((e.ctrlKey || e.metaKey) && e.shiftKey && (e.key === 'z' || e.key === 'Z'))
+      ) {
+        e.preventDefault();
+        handleRedo();
+      }
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [handleUndo, handleRedo]);
 
   // Dragging state
   const [dragItem, setDragItem] = useState(null);
@@ -122,6 +164,12 @@ export default function VisualPdfEditor({ file, onSave, onCancel, isProcessing }
     let isCancelled = false;
 
     file.arrayBuffer().then((buffer) => {
+      if (isCancelled) return;
+      extractedPagesRef.current.clear();
+      setElements([]);
+      setUndoStack([]);
+      setRedoStack([]);
+
       loadPdfDocument(buffer).then((doc) => {
         if (!isCancelled) {
           setPdfDoc(doc);
@@ -170,19 +218,63 @@ export default function VisualPdfEditor({ file, onSave, onCancel, isProcessing }
           },
         }));
 
-        // Sample background color helper
-        const sampleBgColor = (sx, sy) => {
+        // If this page's text lines have already been extracted, do not re-extract.
+        // This guarantees all user edits, erased text, and custom annotations remain intact.
+        if (extractedPagesRef.current.has(currentPage)) {
+          setIsLoadingPage(false);
+          return;
+        }
+
+        // Sample 8 perimeter points around the outer edge of the bounding box and use median RGB
+        // for flawless background matching without hitting text ink.
+        const samplePerimeterBgColor = (boxX, boxY, boxW, boxH) => {
           try {
-            const px = Math.min(renderedCanvas.width - 1, Math.max(0, Math.floor(sx)));
-            const py = Math.min(renderedCanvas.height - 1, Math.max(0, Math.floor(sy)));
-            const pixel = ctx.getImageData(px, py, 1, 1).data;
-            if (pixel[3] > 20) {
-              return `#${((1 << 24) + (pixel[0] << 16) + (pixel[1] << 8) + pixel[2]).toString(16).slice(1)}`;
+            const pad = 3;
+            const cw = renderedCanvas.width;
+            const ch = renderedCanvas.height;
+
+            const perimeterPoints = [
+              [boxX - pad, boxY - pad], // Top-Left
+              [boxX + boxW / 2, boxY - pad], // Top-Center
+              [boxX + boxW + pad, boxY - pad], // Top-Right
+              [boxX + boxW + pad, boxY + boxH / 2], // Right-Middle
+              [boxX + boxW + pad, boxY + boxH + pad], // Bottom-Right
+              [boxX + boxW / 2, boxY + boxH + pad], // Bottom-Center
+              [boxX - pad, boxY + boxH + pad], // Bottom-Left
+              [boxX - pad, boxY + boxH / 2], // Left-Middle
+            ];
+
+            const rVals = [];
+            const gVals = [];
+            const bVals = [];
+
+            for (const [pxRaw, pyRaw] of perimeterPoints) {
+              const px = Math.min(cw - 1, Math.max(0, Math.floor(pxRaw)));
+              const py = Math.min(ch - 1, Math.max(0, Math.floor(pyRaw)));
+              const pixel = ctx.getImageData(px, py, 1, 1).data;
+              if (pixel[3] > 20) {
+                rVals.push(pixel[0]);
+                gVals.push(pixel[1]);
+                bVals.push(pixel[2]);
+              }
             }
+
+            if (rVals.length === 0) return '#ffffff';
+
+            const median = (arr) => {
+              const sorted = [...arr].sort((a, b) => a - b);
+              const mid = Math.floor(sorted.length / 2);
+              return sorted.length % 2 !== 0 ? sorted[mid] : Math.round((sorted[mid - 1] + sorted[mid]) / 2);
+            };
+
+            const medR = median(rVals);
+            const medG = median(gVals);
+            const medB = median(bVals);
+
+            return `#${((1 << 24) + (medR << 16) + (medG << 8) + medB).toString(16).slice(1)}`;
           } catch {
-            // fallback to white
+            return '#ffffff';
           }
-          return '#ffffff';
         };
 
         // Extract text items from page
@@ -223,6 +315,9 @@ export default function VisualPdfEditor({ file, onSave, onCancel, isProcessing }
           const pdfY = line.y;
           const pdfWidth = (lastItem.transform[4] + (lastItem.width || 0)) - pdfX;
 
+          // Compute angle if original item was rotated
+          const itemAngle = Math.round((Math.atan2(firstItem.transform[1], firstItem.transform[0]) * 180) / Math.PI) || 0;
+
           // Compute visual font point size via Euclidean norm
           const maxFontPt = Math.max(
             ...line.items.map((it) => Math.hypot(it.transform[2], it.transform[3]) || 12)
@@ -253,11 +348,11 @@ export default function VisualPdfEditor({ file, onSave, onCancel, isProcessing }
           const screenFontSize = Math.round(maxFontPt * scale);
           const screenX = screenStartX;
           const screenY = screenBaselineY - screenFontSize * 0.9;
-          const elementWidth = Math.max(24, screenEndX - screenStartX);
+          const elementWidth = Math.max(24, Math.abs(screenEndX - screenStartX));
           const elementHeight = Math.max(16, screenFontSize * 1.3);
 
-          // Sample background color just above the text
-          const bgColor = sampleBgColor(screenStartX + 2, Math.max(0, screenY - 2));
+          // Sample perimeter background color using 8 outer perimeter points
+          const bgColor = samplePerimeterBgColor(screenStartX, screenY, elementWidth, elementHeight);
 
           // Merge line text with spaces where gaps exist
           let lineText = '';
@@ -288,6 +383,7 @@ export default function VisualPdfEditor({ file, onSave, onCancel, isProcessing }
             pdfY,
             pdfWidth,
             pdfHeight: maxFontPt,
+            angle: itemAngle,
             fontSize: snappedPt,
             font: mappedFont,
             isBold,
@@ -296,6 +392,9 @@ export default function VisualPdfEditor({ file, onSave, onCancel, isProcessing }
             bgColor,
           });
         });
+
+        // Record that this page's text elements have been extracted
+        extractedPagesRef.current.add(currentPage);
 
         // Determine dominant typography
         let dominantFont = 'Helvetica';
@@ -318,22 +417,8 @@ export default function VisualPdfEditor({ file, onSave, onCancel, isProcessing }
         }
         setDocDefaultSize(dominantSize);
 
-        // Merge existing text elements into element state without overriding already modified ones
-        setElements((prev) => {
-          const customElements = prev.filter(
-            (el) => el.type !== 'existing-text' || el.pageNumber !== currentPage
-          );
-          const previousModifiedForPage = prev.filter(
-            (el) => el.type === 'existing-text' && el.pageNumber === currentPage && el.isModified
-          );
-
-          const finalExtracted = extractedElements.map((ext) => {
-            const modifiedMatch = previousModifiedForPage.find((m) => m.id === ext.id);
-            return modifiedMatch || ext;
-          });
-
-          return [...customElements, ...finalExtracted];
-        });
+        // Append freshly extracted elements to state
+        setElements((prev) => [...prev, ...extractedElements]);
       }
       setIsLoadingPage(false);
     }).catch((err) => {
