@@ -1,7 +1,7 @@
 import { mergePdfFiles } from './mergeEngine.js';
 import { splitPdf, organizePdf, getPdfThumbnails } from './organizeEngine.js';
 import { compressPdf } from './compressEngine.js';
-import { signPdf, watermarkPdf, editPdf, burnVisualElementsToPdf } from './editSignEngine.js';
+import { signPdf, watermarkPdf, editPdf, burnVisualElementsToPdf, applyPdfEditsHybrid } from './editSignEngine.js';
 import { jpgToPdf, pdfToJpg } from './imageConvertEngine.js';
 import { pdfToWord, wordToPdf } from './wordConvertEngine.js';
 import { protectOrUnlockPdf } from './securityEngine.js';
@@ -58,10 +58,11 @@ export async function executeToolEngine(toolId, files, configState = {}, onProgr
     case 'edit-pdf':
       // If elements are present from the Visual PDF Editor
       if (configState.elements && configState.elements.length > 0) {
-        return await burnVisualElementsToPdf(
+        return await applyPdfEditsHybrid(
           files[0],
           configState.elements,
-          configState.canvasDimensionsByPage || {}
+          configState.canvasDimensionsByPage || {},
+          onProgress
         );
       }
       if (configState.signatureDataUrl) {

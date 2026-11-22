@@ -133,7 +133,11 @@ export default function Home() {
                     <div className="w-11 h-11 rounded-lg bg-[#10B981]/15 border border-[#10B981]/30 text-[#10B981] flex items-center justify-center transition-colors group-hover:bg-[#10B981] group-hover:text-[#050807]">
                       <ToolIcon name={tool.icon} className="w-5 h-5" />
                     </div>
-                    {tool.badge ? (
+                    {tool.serverPowered ? (
+                      <span className="text-[9px] font-mono font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-[#10B981]/15 text-[#34D399] border border-[#10B981]/30">
+                        Server-powered · files auto-deleted
+                      </span>
+                    ) : tool.badge ? (
                       <span className="text-[10px] font-mono font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-[#1C2421] text-[#34D399] border border-[#232D29]">
                         {tool.badge}
                       </span>

@@ -456,29 +456,41 @@ export async function pdfToWord(file, options = {}, onProgress) {
  * Preserves Word centering, headings, bold fonts, margins, tables, borders, images, and exact page breaks.
  * 
  * @param {File} file 
+ * @param {(status: string) => void} [onProgress]
  * @returns {Promise<{ blob: Blob, filename: string }>}
  */
-export async function wordToPdf(file) {
-  // 1. Check if High-Fidelity Conversion API is configured
-  if (APP_CONFIG?.conversionApiUrl) {
-    try {
-      const formData = new FormData();
-      formData.append('file', file);
-      const res = await fetch(`${APP_CONFIG.conversionApiUrl.replace(/\/$/, '')}/api/word-to-pdf`, {
-        method: 'POST',
-        body: formData,
-      });
-      if (res.ok) {
-        const blob = await res.blob();
-        const baseName = file.name.replace(/\.[^/.]+$/, '');
-        return { blob, filename: `DOOM_PDF_${baseName}_converted.pdf` };
-      }
-      console.warn('Backend Word-to-PDF API returned error status:', res.status);
-    } catch (apiErr) {
-      console.warn('Backend Word-to-PDF API unreachable, falling back to sovereign browser engine:', apiErr);
-    }
+export async function wordToPdf(file, onProgress) {
+  const apiUrl = APP_CONFIG?.apiUrl || APP_CONFIG?.conversionApiUrl || null;
+
+  async function browserWordToPdf() {
+    return _browserWordToPdfCore(file);
   }
 
+  if (apiUrl) {
+    if (onProgress) onProgress('Connecting to DOOM High-Fidelity Conversion Engine...');
+    const formData = new FormData();
+    formData.append('file', file);
+    const result = await withServerFallback(
+      apiUrl,
+      '/api/word-to-pdf',
+      formData,
+      browserWordToPdf,
+      (reason) => {
+        if (onProgress) onProgress(
+          reason === 'server-unavailable'
+            ? 'Server unavailable — using in-browser mode (lower fidelity)...'
+            : 'Server error — using in-browser mode (lower fidelity)...'
+        );
+      }
+    );
+    if (onProgress) onProgress('Conversion complete. Preparing download...');
+    return result;
+  }
+
+  return _browserWordToPdfCore(file);
+}
+
+async function _browserWordToPdfCore(file) {
   const arrayBuffer = await file.arrayBuffer();
 
   // Headless Node environment fallback for CLI tests

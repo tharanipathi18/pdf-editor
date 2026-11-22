@@ -1,64 +1,72 @@
-# DOOM PDF High-Fidelity Conversion Backend
+# DOOM PDF — Precision Hybrid Backend Server
 
-This dedicated, Dockerized microservice powers 99% layout-preserving document conversion for **DOOM PDF**:
-1. **PDF -> Word (`.docx`)**: Powered by `pdf2docx` (`Converter`), automatically detecting and reconstructing headers, footers, margins, tables, bold/italic styles, and embedded images.
-2. **Word (`.docx`) -> PDF**: Powered by native **LibreOffice Headless** (`soffice --headless --convert-to pdf`), matching Microsoft Word layout 1:1.
+Dedicated, Dockerized microservice providing high-fidelity conversion and layout-preserving direct editing for **DOOM PDF**:
+- **Word → PDF**: Native LibreOffice Headless with font substitution metrics (`fonts-liberation`, `carlito`, `caladea`).
+- **PDF → Word**: Layout and table reconstruction via `pdf2docx`.
+- **Direct PDF Text Editor**: PyMuPDF (`fitz`) high-resolution 144 DPI previews and vector redact-and-reinsert text manipulation.
+
+Zero-retention architecture:
+- Files reside in temporary server-generated directories `/tmp/doompdf_<uuid>/`.
+- Directories are deleted immediately upon request completion.
+- Background janitor sweeps and purges any orphaned directories older than 3 minutes every 60 seconds.
+- Files are never saved, logged, cached, or used for AI training.
 
 ---
 
 ## 🚀 1-Click Deployment Options
 
-### Option 1: Render (Recommended — Free / Low-Cost Docker)
-1. Fork or push this repository to GitHub.
-2. On [Render](https://render.com), click **New +** -> **Web Service**.
-3. Connect your GitHub repository.
-4. Set:
-   - **Root Directory**: `server`
-   - **Environment**: `Docker`
-   - **Instance Type**: Free or Starter
-5. Click **Create Web Service**.
-6. Copy your service URL (e.g. `https://doom-pdf-converter.onrender.com`).
-7. In your DOOM PDF frontend (`.env` or hosting settings), set:
+### Option 1: Hugging Face Spaces (Free Docker SDK)
+Hugging Face Spaces offers free 16 GB RAM containers with Docker support:
+1. Go to [Hugging Face Spaces](https://huggingface.co/spaces) -> **Create new Space**.
+2. Select **Space SDK: Docker** -> **Blank**.
+3. In your Space's repository, add the files from `server/` (`Dockerfile`, `app.py`, `requirements.txt`).
+4. Hugging Face Spaces uses non-root `UID 1000` and binds automatically to port `7860`, matching this `Dockerfile` directly with zero config changes.
+5. In your frontend repository, configure:
    ```bash
-   VITE_CONVERSION_API_URL=https://doom-pdf-converter.onrender.com
+   VITE_API_URL=https://<your-username>-<your-space-name>.hf.space
    ```
 
 ---
 
-### Option 2: Railway
-1. Go to [Railway.app](https://railway.app), click **New Project** -> **Deploy from GitHub repo**.
-2. Select this repository.
-3. In **Settings**:
-   - Set **Root Directory** to `/server`.
-4. Railway will automatically detect the `Dockerfile`, build LibreOffice and Python, and generate a live HTTPS endpoint.
-5. Set `VITE_CONVERSION_API_URL=https://your-railway-app.up.railway.app` in your frontend.
+### Option 2: Render (Web Service Docker)
+1. On [Render](https://render.com), select **New +** -> **Web Service**.
+2. Connect your repository.
+3. Configure settings:
+   - **Root Directory**: `server`
+   - **Environment**: `Docker`
+   - **Plan**: Free or Starter
+4. Render detects `Dockerfile` and binds port `7860` automatically.
+5. In your frontend configuration or hosting dashboard, set:
+   ```bash
+   VITE_API_URL=https://<your-service>.onrender.com
+   ```
 
 ---
 
-### Option 3: Hugging Face Spaces (Free Docker Space)
-1. Go to [Hugging Face Spaces](https://huggingface.co/spaces) -> **Create new Space**.
-2. Select **Space SDK: Docker** -> **Blank**.
-3. Clone the space repository locally or upload the contents of the `server/` directory (`Dockerfile`, `app.py`, `requirements.txt`).
-4. Hugging Face builds and exposes your API on port 8000 for free with 16GB RAM.
+## 💻 Local Development with Docker
 
----
-
-## 💻 Local Run with Docker
-
-To run the conversion server locally on port 8000:
-
+Run locally on port 7860:
 ```bash
 cd server
-docker build -t doom-pdf-converter .
-docker run -d -p 8000:8000 --name doom-converter doom-pdf-converter
+docker build -t doompdf-server .
+docker run -p 7860:7860 --rm doompdf-server
 ```
 
-Test the health endpoint:
+Verify health:
 ```bash
-curl http://localhost:8000/health
+curl http://localhost:7860/health
 ```
 
-Then in your frontend root `.env`:
-```bash
-VITE_CONVERSION_API_URL=http://localhost:8000
+Expected response:
+```json
+{
+  "status": "ok",
+  "service": "DOOM PDF Precision Hybrid Engine",
+  "version": "2.0.0",
+  "engines": {
+    "pdf_to_word": "pdf2docx layout engine",
+    "word_to_pdf": "LibreOffice Headless",
+    "pdf_editor": "PyMuPDF (fitz) redact-and-reinsert"
+  }
+}
 ```

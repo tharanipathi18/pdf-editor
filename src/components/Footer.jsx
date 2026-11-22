@@ -81,10 +81,10 @@ export default function Footer() {
 
         {/* Bottom Copyright Row */}
         <div className="pt-6 flex flex-col sm:flex-row items-center justify-between text-xs text-[#6B7280] gap-2">
-          <p>© {CURRENT_YEAR} DOOM PDF. All rights reserved. 100% Client-Side Privacy.</p>
+          <p>© {CURRENT_YEAR} DOOM PDF. All rights reserved. Sovereign Privacy & Zero Retention.</p>
           <div className="flex items-center gap-2">
             <span className="w-1.5 h-1.5 rounded-full bg-[#10B981]" />
-            <span className="text-[11px] font-mono text-[#9CA3AF]">Zero Server Logs • Client-Side Execution</span>
+            <span className="text-[11px] font-mono text-[#9CA3AF]">10 Browser-Native Tools • 3 Zero-Retention Server Tools</span>
           </div>
         </div>
       </div>

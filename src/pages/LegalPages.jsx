@@ -25,16 +25,27 @@ export function PrivacyPolicy() {
         </div>
 
         {/* Core Guarantee Callout */}
-        <div className="p-6 rounded-2xl bg-[#EFE6D5]/80 border border-[#E6DFD3] space-y-2.5">
-          <div className="flex items-center gap-2 text-[#1E3A8A]">
-            <Cpu className="w-5 h-5 text-[#1D4ED8]" />
+        <div className="p-6 rounded-2xl bg-[#131816] border border-[#232D29] space-y-2.5">
+          <div className="flex items-center gap-2 text-[#10B981]">
+            <Cpu className="w-5 h-5 text-[#10B981]" />
             <span className="text-sm font-black uppercase tracking-wider">
-              Zero AI Training Guarantee & Zero Server Storage
+              Hybrid Sovereign Privacy & Zero AI Training Guarantee
             </span>
           </div>
-          <p className="text-xs sm:text-sm text-[#1E3A8A] leading-relaxed">
-            At {APP_CONFIG.appName}, our foundational privacy principle is absolute client-side execution. Your PDF documents, signatures, scanned images, and Word files are processed locally inside your web browser sandbox using WebAssembly, HTML5 Canvas, and modern cryptographic engines. <strong>Your documents never leave your device, are never uploaded to any remote server, and are NEVER used to train machine learning or AI models under any circumstances.</strong>
-          </p>
+          <div className="text-xs sm:text-sm text-[#D1D5DB] leading-relaxed space-y-2">
+            <p>
+              At {APP_CONFIG.appName}, our foundational principle is strict data autonomy and zero retention:
+            </p>
+            <p>
+              • <strong>10 Client-Side Tools:</strong> Merge, Split, Compress, Organize, Rotate, Sign, Watermark, Protect/Unlock, Scan to PDF, and JPG/PDF conversion execute 100% locally inside your web browser sandbox. Zero bytes leave your device.
+            </p>
+            <p>
+              • <strong>3 Precision Tools:</strong> Word → PDF, PDF → Word, and the Direct PDF Text Editor connect over TLS/HTTPS to our dedicated conversion engine. Files exist only for the duration of the request, are deleted immediately afterwards, and any leftover temp directory is purged within 3 minutes. Files are never stored, logged, shared, or used for machine learning or AI training.
+            </p>
+            <p>
+              • <strong>Automatic In-Browser Fallback:</strong> If the processing server is unreachable, times out, or encounters an error, the application automatically falls back to in-browser processing so your workflow continues uninterrupted and no files leave your device.
+            </p>
+          </div>
         </div>
 
         {/* 10-Section Legal Body */}

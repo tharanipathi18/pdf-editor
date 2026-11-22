@@ -1,5 +1,7 @@
 import { PDFDocument, StandardFonts, rgb, degrees } from '@cantoo/pdf-lib';
 import fontkit from '@pdf-lib/fontkit';
+import { APP_CONFIG } from '../config/appConfig.js';
+import { withServerFallback } from '../services/serverApi.js';
 
 // Cached Unicode fallback font buffer
 let cachedUnicodeFontBytes = null;
@@ -454,4 +456,80 @@ export async function editPdf(file, annotations = []) {
   const blob = new Blob([pdfBytes], { type: 'application/pdf' });
   const baseName = file.name.replace(/\.[^/.]+$/, '');
   return { blob, filename: `DOOM_PDF_${baseName}_edited.pdf` };
+}
+
+/**
+ * Hybrid PDF Text Editor: uses the server API (/api/apply-pdf-edits) for precision vector
+ * redaction and reinsertion, with seamless fallback to client-side burnVisualElementsToPdf.
+ */
+export async function applyPdfEditsHybrid(file, elements, canvasDimensionsByPage, onProgress) {
+  const apiUrl = APP_CONFIG?.apiUrl || APP_CONFIG?.conversionApiUrl || null;
+
+  async function browserFallback() {
+    return burnVisualElementsToPdf(file, elements, canvasDimensionsByPage);
+  }
+
+  if (!apiUrl) {
+    return browserFallback();
+  }
+
+  // Format edits for server API
+  const editsList = [];
+  for (const el of elements) {
+    if (el.type === 'existing-text' && (el.isModified || el.text !== el.originalText)) {
+      const origBbox = [
+        el.pdfX || el.screenX,
+        el.pdfY || el.screenY,
+        (el.pdfX || el.screenX) + (el.pdfWidth || el.elementWidth),
+        (el.pdfY || el.screenY) + (el.pdfHeight || el.elementHeight),
+      ];
+      editsList.push({
+        page: Math.max(0, (el.pageNumber || 1) - 1),
+        orig_bbox: origBbox,
+        new_text: el.text,
+        fontsize: el.fontSize || 11,
+        color: el.color || '#111827',
+        bg_color: el.bgColor || '#FFFFFF',
+        font: el.font || 'Helvetica',
+        is_bold: Boolean(el.isBold),
+        is_italic: Boolean(el.isItalic),
+        is_new: false,
+      });
+    } else if (el.type === 'text') {
+      editsList.push({
+        page: Math.max(0, (el.pageNumber || 1) - 1),
+        is_new: true,
+        x: el.pdfX || el.screenX || 50,
+        y: el.pdfY || el.screenY || 100,
+        new_text: el.text,
+        fontsize: el.fontSize || 12,
+        color: el.color || '#111827',
+        font: el.font || 'Helvetica',
+      });
+    }
+  }
+
+  // If no modified elements exist, fallback to browser
+  if (editsList.length === 0) {
+    return browserFallback();
+  }
+
+  if (onProgress) onProgress('Connecting to DOOM PDF Precision Editing Engine...');
+  const formData = new FormData();
+  formData.append('file', file);
+  formData.append('edits', JSON.stringify(editsList));
+
+  return await withServerFallback(
+    apiUrl,
+    '/api/apply-pdf-edits',
+    formData,
+    browserFallback,
+    (reason) => {
+      if (onProgress) onProgress(
+        reason === 'server-unavailable'
+          ? 'Server unavailable — using in-browser mode (lower fidelity)...'
+          : 'Server error — using in-browser mode (lower fidelity)...'
+      );
+    }
+  );
 }

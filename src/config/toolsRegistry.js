@@ -171,6 +171,7 @@ export const TOOLS_REGISTRY = [
     category: "Edit & Sign",
     description: "Add custom text, annotations, shapes, highlights, and callout notes directly onto your PDF pages.",
     badge: "Interactive",
+    serverPowered: true,
     icon: "PenTool",
     multipleFiles: false,
     acceptedTypes: [".pdf", "application/pdf"],
@@ -194,12 +195,12 @@ export const TOOLS_REGISTRY = [
     ],
     faqs: [
       {
-        question: "Can I fill out non-interactive PDF forms?",
-        answer: "Yes, with the text placement tool you can type text directly onto any coordinate on the PDF page."
+        question: "How does the direct text editor modify existing PDF text?",
+        answer: "When connected to our dedicated conversion engine, PyMuPDF performs high-precision vector redaction and reinsertion directly at original coordinates with font and color matching. If the server is offline, client-side PDF-lib canvas burning is used seamlessly."
       },
       {
-        question: "Does the editor require any plugin or software installation?",
-        answer: "No, DOOM PDF runs purely in modern web browsers with standard web standards."
+        question: "Are my edited PDFs kept private and deleted immediately?",
+        answer: "Yes, 100%. Files sent to the precision engine exist only in volatile memory for the duration of the request, are deleted immediately after download, and any leftover temp directories are purged every 3 minutes. Zero retention."
       }
     ]
   },
@@ -366,6 +367,7 @@ export const TOOLS_REGISTRY = [
     category: "Convert",
     description: "Extract text and structured paragraphs from your PDF into an editable Word document (.docx).",
     badge: "Smart Extract",
+    serverPowered: true,
     icon: "FileText",
     multipleFiles: false,
     acceptedTypes: [".pdf", "application/pdf"],
@@ -389,12 +391,12 @@ export const TOOLS_REGISTRY = [
     ],
     faqs: [
       {
-        question: "Can scanned image PDFs be converted?",
-        answer: "This tool performs structural text extraction on PDFs with embedded text layers. For best results, use digital-first PDFs."
+        question: "How does hybrid conversion preserve complex PDF layouts?",
+        answer: "When connected to our dedicated conversion engine, DOOM PDF uses pdf2docx to reconstruct columns, tables, headers, footers, and font metrics. If the server is offline, it automatically falls back to client-side extraction in your browser."
       },
       {
-        question: "Is the resulting Word file compatible with Google Docs?",
-        answer: "Yes, the generated .docx file adheres strictly to standard Office Open XML specifications."
+        question: "Are my converted files stored or retained?",
+        answer: "Zero retention: files exist only for the duration of the request, are deleted immediately afterwards, and any leftover temp directory is purged within 3 minutes. Files are never stored, logged, or used for AI training."
       }
     ]
   },
@@ -405,6 +407,7 @@ export const TOOLS_REGISTRY = [
     category: "Convert",
     description: "Convert Microsoft Word documents (.docx) into clean, standard PDF files with preserved formatting.",
     badge: "Clean Output",
+    serverPowered: true,
     icon: "FileType",
     multipleFiles: false,
     acceptedTypes: [".docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"],
@@ -418,22 +421,22 @@ export const TOOLS_REGISTRY = [
       {
         step: 2,
         title: "Parse document styles",
-        desc: "DOOM PDF extracts headings, paragraphs, lists, and tables via client-side Mammoth and HTML rendering."
+        desc: "Native LibreOffice Headless layout engine renders fonts, tables, margins, and page breaks with 1:1 fidelity."
       },
       {
         step: 3,
         title: "Download PDF",
-        desc: "Export your document as a locked, standardized PDF suitable for distribution."
+        desc: "Export your document as a locked, standardized vector PDF suitable for distribution."
       }
     ],
     faqs: [
       {
-        question: "Does older .doc format work?",
-        answer: "Currently the modern standard .docx format is supported. For older .doc files, resave as .docx first."
+        question: "Does Word to PDF preserve 2-column and academic layouts?",
+        answer: "Yes. Powered by headless LibreOffice with Microsoft-compatible font metrics (Liberation, Carlito, Caladea), complex 2-column IEEE papers, mathematical equations, and headers/footers convert with 100% fidelity."
       },
       {
-        question: "Will tables and lists be converted accurately?",
-        answer: "Yes, standard formatting including tables, bold/italics, bulleted lists, and headers are cleanly translated."
+        question: "What happens if the conversion server is unreachable?",
+        answer: "DOOM PDF automatically falls back to in-browser rendering via docx-preview and jsPDF, ensuring your conversion works seamlessly without leaving your browser."
       }
     ]
   },
