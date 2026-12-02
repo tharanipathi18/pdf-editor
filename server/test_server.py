@@ -115,20 +115,88 @@ def test_apply_pdf_edits():
 def test_concurrency_queue():
     import concurrent.futures
     pdf_bytes = create_sample_pdf()
-    
-    def post_job(idx):
-        return client.post(
-            "/api/inspect-pdf",
-            files={"file": (f"sample_{idx}.pdf", io.BytesIO(pdf_bytes), "application/pdf")}
-        )
-    
-    with concurrent.futures.ThreadPoolExecutor(max_workers=4) as executor:
-        futures = [executor.submit(post_job, i) for i in range(4)]
-        results = [f.result() for f in futures]
-    
+
+    with TestClient(app) as shared_client:
+        def post_job(idx):
+            return shared_client.post(
+                "/api/inspect-pdf",
+                files={"file": (f"sample_{idx}.pdf", io.BytesIO(pdf_bytes), "application/pdf")}
+            )
+
+        with concurrent.futures.ThreadPoolExecutor(max_workers=4) as executor:
+            futures = [executor.submit(post_job, i) for i in range(4)]
+            results = [f.result() for f in futures]
+
     for r in results:
         assert r.status_code == 200
-    print("✓ 4 simultaneous requests successfully queued and processed via Semaphore(3)")
+    print("✓ 4 simultaneous requests successfully queued and processed via Semaphore(1)")
+
+def test_soffice_convert_flags_env_and_timeout():
+    import logging
+    import subprocess
+    import tempfile
+    from pathlib import Path
+    from unittest.mock import patch
+    from app import _run_soffice_convert, semaphore
+
+    assert semaphore._value == 1
+
+    captured = {}
+
+    class DummyProc:
+        def __init__(self, cmd, stdout, stderr, env, start_new_session):
+            captured["cmd"] = cmd
+            captured["env"] = env
+            self.returncode = 0
+
+        def communicate(self, timeout=None):
+            captured["timeout"] = timeout
+            Path(captured["outdir"], "input.pdf").write_bytes(b"%PDF-1.4 test")
+            return b"", b""
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        job_dir = Path(tmpdir)
+        in_path = job_dir / "input.docx"
+        in_path.write_bytes(b"PK\x03\x04dummy")
+        captured["outdir"] = job_dir
+
+        log_records = []
+
+        class ListHandler(logging.Handler):
+            def emit(self, record):
+                log_records.append(self.format(record))
+
+        logger = logging.getLogger("doompdf")
+        handler = ListHandler()
+        logger.addHandler(handler)
+        try:
+            with patch("app.subprocess.Popen", side_effect=DummyProc):
+                out_pdf = _run_soffice_convert("soffice", job_dir, in_path)
+        finally:
+            logger.removeHandler(handler)
+
+        assert out_pdf.name == "input.pdf"
+        cmd = captured["cmd"]
+        for flag in [
+            "--headless",
+            "--invisible",
+            "--nologo",
+            "--nodefault",
+            "--nofirststartwizard",
+            "--nolockcheck",
+            "--norestore",
+            "--convert-to",
+            "pdf",
+        ]:
+            assert flag in cmd, f"Missing flag {flag}"
+        assert any(arg.startswith("-env:UserInstallation=file://") and arg.endswith("/lo_profile") for arg in cmd)
+        assert captured["env"]["SAL_USE_VCLPLUGIN"] == "svp"
+        assert captured["env"]["SAL_DISABLESKIA"] == "1"
+        assert captured["timeout"] == 110
+        assert any("soffice started" in msg and "elapsed=" in msg for msg in log_records)
+        assert any("soffice finished" in msg and "elapsed=" in msg for msg in log_records)
+
+    print("✓ LibreOffice soffice flags, env vars, 110s timeout, and elapsed logging OK")
 
 if __name__ == "__main__":
     test_health_endpoint()
@@ -137,4 +205,5 @@ if __name__ == "__main__":
     test_inspect_pdf()
     test_apply_pdf_edits()
     test_concurrency_queue()
+    test_soffice_convert_flags_env_and_timeout()
     print("\nALL SERVER TESTS PASSED PERFECTLY!")

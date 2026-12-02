@@ -75,7 +75,7 @@ export async function ensureServerAwake(apiUrl, onProgress, maxAttempts = 3) {
 /**
  * Executes a direct API request to the precision backend with timeout and error handling.
  */
-export async function callPrecisionServer(endpoint, formData, onProgress, timeoutMs = 60000) {
+export async function callPrecisionServer(endpoint, formData, onProgress, timeoutMs = 120000) {
   const apiUrl = getApiUrl();
   await ensureServerAwake(apiUrl, onProgress);
 
@@ -95,7 +95,7 @@ export async function callPrecisionServer(endpoint, formData, onProgress, timeou
     });
   } catch (err) {
     if (err.name === 'AbortError') {
-      throw new Error('Operation timed out on the precision conversion server (60s limit).');
+      throw new Error(`Operation timed out on the precision conversion server (${Math.round(timeoutMs / 1000)}s limit).`);
     }
     throw new Error(`Network failure while contacting precision server: ${err.message || 'Connection failed'}`);
   } finally {
@@ -148,7 +148,7 @@ export async function convertWordToPdf(file, onProgress) {
   const formData = new FormData();
   formData.append('file', file);
 
-  const res = await callPrecisionServer('/api/word-to-pdf', formData, onProgress, 60000);
+  const res = await callPrecisionServer('/api/word-to-pdf', formData, onProgress, 120000);
   const blob = await res.blob();
   const filename = extractFilename(res, `DOOM_PDF_${file.name.replace(/\.[^/.]+$/, '')}.pdf`);
   return { blob, filename, serverPowered: true };
@@ -161,7 +161,7 @@ export async function convertPdfToWord(file, onProgress) {
   const formData = new FormData();
   formData.append('file', file);
 
-  const res = await callPrecisionServer('/api/pdf-to-word', formData, onProgress, 60000);
+  const res = await callPrecisionServer('/api/pdf-to-word', formData, onProgress, 120000);
   const blob = await res.blob();
   const filename = extractFilename(res, `DOOM_PDF_${file.name.replace(/\.[^/.]+$/, '')}.docx`);
   return { blob, filename, serverPowered: true };

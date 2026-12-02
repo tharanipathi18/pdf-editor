@@ -14,6 +14,7 @@ Features:
 import asyncio
 import base64
 import json
+import logging
 import os
 import shutil
 import subprocess
@@ -21,6 +22,12 @@ import time
 import uuid
 from pathlib import Path
 from typing import Any, Dict, List, Optional
+
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s [%(levelname)s] %(message)s",
+)
+logger = logging.getLogger("doompdf")
 
 import pymupdf as fitz
 from fastapi import BackgroundTasks, FastAPI, File, Form, HTTPException, UploadFile
@@ -32,7 +39,7 @@ MAX_UPLOAD = 50 * 1024 * 1024  # 50 MB
 MAX_SEMAPHORE_WAIT_S = 30
 MAX_PAGES_INSPECT = 100
 
-semaphore = asyncio.Semaphore(3)
+semaphore = asyncio.Semaphore(1)
 
 app = FastAPI(
     title="DOOM PDF Hybrid API",
@@ -105,7 +112,7 @@ def validate_magic_bytes(data: bytes, expected_type: str) -> None:
 
 
 async def acquire_semaphore_slot():
-    """Acquire one of 3 job slots within 30 seconds or return 503 Retry-After."""
+    """Acquire the single job slot within 30 seconds or return 503 Retry-After."""
     try:
         await asyncio.wait_for(semaphore.acquire(), timeout=MAX_SEMAPHORE_WAIT_S)
     except asyncio.TimeoutError:
@@ -221,27 +228,39 @@ async def health_check():
 
 def _run_soffice_convert(soffice_cmd: str, job_dir: Path, in_path: Path) -> Path:
     """Synchronous worker executed via asyncio.to_thread."""
-    profile_dir = job_dir / "profile"
-    profile_dir.mkdir(exist_ok=True)
-    profile_uri = profile_dir.as_uri()
+    user_install_uri = (
+        f"file://{job_dir}/lo_profile"
+        if os.name != "nt"
+        else (job_dir / "lo_profile").as_uri()
+    )
 
     cmd = [
         soffice_cmd,
         "--headless",
+        "--invisible",
         "--nologo",
+        "--nodefault",
         "--nofirststartwizard",
-        f"-env:UserInstallation={profile_uri}",
+        "--nolockcheck",
+        "--norestore",
+        f"-env:UserInstallation={user_install_uri}",
         "--convert-to",
-        "pdf:writer_pdf_Export",
+        "pdf",
         "--outdir",
         str(job_dir),
         str(in_path),
     ]
 
-    env = os.environ.copy()
-    env["HOME"] = str(job_dir)
+    env = {
+        **os.environ,
+        "SAL_USE_VCLPLUGIN": "svp",
+        "SAL_DISABLESKIA": "1",
+        "HOME": "/tmp" if os.name != "nt" else str(job_dir),
+    }
 
-    # Process execution with 45s timeout
+    # Process execution with 110s timeout
+    t0 = time.monotonic()
+    logger.info("soffice started: input=%s (elapsed=0.00s)", in_path.name)
     try:
         proc = subprocess.Popen(
             cmd,
@@ -251,11 +270,16 @@ def _run_soffice_convert(soffice_cmd: str, job_dir: Path, in_path: Path) -> Path
             start_new_session=True if os.name != "nt" else False
         )
         try:
-            stdout, stderr = proc.communicate(timeout=45)
+            stdout, stderr = proc.communicate(timeout=110)
         except subprocess.TimeoutExpired:
             proc.kill()
             proc.communicate()
-            raise TimeoutError("LibreOffice conversion timed out after 45 seconds.")
+            elapsed = time.monotonic() - t0
+            logger.error("soffice timed out after %.2fs (limit=110s)", elapsed)
+            raise TimeoutError("LibreOffice conversion timed out after 110 seconds.")
+
+        elapsed = time.monotonic() - t0
+        logger.info("soffice finished: returncode=%s elapsed=%.2fs", proc.returncode, elapsed)
 
         if proc.returncode != 0:
             err_msg = stderr.decode("utf-8", errors="ignore")
