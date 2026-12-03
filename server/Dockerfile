@@ -11,7 +11,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     fonts-dejavu-core \
     fonts-noto-core \
     fontconfig \
-    && fc-cache -f -v \
+    && fc-cache -fv \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
@@ -21,7 +21,13 @@ RUN pip install --no-cache-dir -r requirements.txt
 
 COPY app.py .
 
-RUN useradd -m -u 1000 doompdf
+RUN useradd -m -u 1000 doompdf \
+    && mkdir -p /opt/lo_template_profile \
+    && HOME=/tmp SAL_USE_VCLPLUGIN=svp SAL_DISABLESKIA=1 soffice --headless --nologo --nodefault --nofirststartwizard -env:UserInstallation=file:///opt/lo_template_profile --terminate_after_init \
+    && rm -f /opt/lo_template_profile/.parentlock \
+    && chown -R doompdf:doompdf /opt/lo_template_profile \
+    && chmod -R a+rX /opt/lo_template_profile
+
 ENV HOME=/home/doompdf
 USER doompdf
 

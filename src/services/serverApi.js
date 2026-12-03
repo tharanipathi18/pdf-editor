@@ -19,6 +19,38 @@ export function getApiUrl() {
   return url ? url.replace(/\/$/, '') : '';
 }
 
+const WAKE_STORAGE_KEY = 'doom_server_woken';
+
+/**
+ * Silent, non-blocking wake-up ping on initial site visit.
+ * Fires once per browser session (guarded via sessionStorage) with a 65s timeout
+ * so cold Render instances can finish booting without disrupting the UI.
+ */
+export async function wakePrecisionServer() {
+  try {
+    const apiUrl = getApiUrl();
+    if (!apiUrl) return;
+
+    if (typeof sessionStorage !== 'undefined') {
+      if (sessionStorage.getItem(WAKE_STORAGE_KEY)) return;
+      sessionStorage.setItem(WAKE_STORAGE_KEY, '1');
+    }
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 65000);
+    try {
+      await fetch(`${apiUrl}/health`, {
+        method: 'GET',
+        signal: controller.signal,
+      });
+    } finally {
+      clearTimeout(timer);
+    }
+  } catch {
+    // Swallow errors silently so UI is never disrupted
+  }
+}
+
 /**
  * Ping /health endpoint.
  * Returns true if server responds with status "ok" or "healthy".

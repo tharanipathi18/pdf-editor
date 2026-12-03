@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import { BrowserRouter as Router, Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import { AnimatePresence, motion } from 'motion/react';
 import Navbar from './components/Navbar';
@@ -7,6 +7,7 @@ import ScrollToTop from './components/common/ScrollToTop';
 import Home from './pages/Home';
 import DynamicToolPage from './pages/DynamicToolPage';
 import { PrivacyPolicy, TermsOfService, AboutPage } from './pages/LegalPages';
+import { wakePrecisionServer } from './services/serverApi';
 
 function AnimatedRoutes() {
   const location = useLocation();
@@ -41,6 +42,10 @@ function AnimatedRoutes() {
 }
 
 export default function App() {
+  useEffect(() => {
+    wakePrecisionServer();
+  }, []);
+
   return (
     <Router>
       <ScrollToTop />

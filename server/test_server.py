@@ -155,7 +155,13 @@ def test_soffice_convert_flags_env_and_timeout():
             return b"", b""
 
     with tempfile.TemporaryDirectory() as tmpdir:
-        job_dir = Path(tmpdir)
+        tmp_root = Path(tmpdir)
+        template_profile = tmp_root / "lo_template_profile"
+        (template_profile / "user").mkdir(parents=True)
+        (template_profile / "user" / "registrymodifications.xcu").write_text("<oor:items/>", encoding="utf-8")
+
+        job_dir = tmp_root / "job"
+        job_dir.mkdir()
         in_path = job_dir / "input.docx"
         in_path.write_bytes(b"PK\x03\x04dummy")
         captured["outdir"] = job_dir
@@ -170,11 +176,12 @@ def test_soffice_convert_flags_env_and_timeout():
         handler = ListHandler()
         logger.addHandler(handler)
         try:
-            with patch("app.subprocess.Popen", side_effect=DummyProc):
+            with patch("app.LO_TEMPLATE_PROFILE", template_profile), patch("app.subprocess.Popen", side_effect=DummyProc):
                 out_pdf = _run_soffice_convert("soffice", job_dir, in_path)
         finally:
             logger.removeHandler(handler)
 
+        assert (job_dir / "lo_profile" / "user" / "registrymodifications.xcu").exists()
         assert out_pdf.name == "input.pdf"
         cmd = captured["cmd"]
         for flag in [

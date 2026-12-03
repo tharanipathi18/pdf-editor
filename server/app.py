@@ -38,6 +38,7 @@ from pdf2docx import Converter
 MAX_UPLOAD = 50 * 1024 * 1024  # 50 MB
 MAX_SEMAPHORE_WAIT_S = 30
 MAX_PAGES_INSPECT = 100
+LO_TEMPLATE_PROFILE = Path("/opt/lo_template_profile")
 
 semaphore = asyncio.Semaphore(1)
 
@@ -228,10 +229,14 @@ async def health_check():
 
 def _run_soffice_convert(soffice_cmd: str, job_dir: Path, in_path: Path) -> Path:
     """Synchronous worker executed via asyncio.to_thread."""
+    lo_profile_dir = job_dir / "lo_profile"
+    if LO_TEMPLATE_PROFILE.exists():
+        shutil.copytree(LO_TEMPLATE_PROFILE, lo_profile_dir, dirs_exist_ok=True)
+
     user_install_uri = (
         f"file://{job_dir}/lo_profile"
         if os.name != "nt"
-        else (job_dir / "lo_profile").as_uri()
+        else lo_profile_dir.as_uri()
     )
 
     cmd = [
