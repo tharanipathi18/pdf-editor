@@ -24,6 +24,7 @@
   letter-spacing: -0.012em;
 }
 
+html,
 body {
   margin: 0;
   padding: 0;
@@ -40,9 +41,10 @@ body {
   display: flex;
   flex-direction: column;
   background-color: #0B0E0D;
+  overflow-x: hidden;
 }
 
-/* Sleek Doomsday obsidian scrollbars */
+/* Sleek obsidian scrollbars */
 ::-webkit-scrollbar {
   width: 7px;
   height: 7px;
@@ -64,17 +66,8 @@ body {
   color: #050807;
 }
 
-/* Subtle metallic grid */
-.ambient-emerald-glow {
-  background-image: 
-    linear-gradient(to right, rgba(35, 45, 41, 0.12) 1px, transparent 1px),
-    linear-gradient(to bottom, rgba(35, 45, 41, 0.12) 1px, transparent 1px);
-  background-size: 40px 40px, 40px 40px;
-}
-
-/* ================= AVENGERS DOOMSDAY TYPOGRAPHY & MCU LOGO STYLING ================= */
-
-.font-doomsday {
+/* Display typography preserving brand fonts */
+.font-brand {
   font-family: 'Orbitron', 'Cinzel', 'Russo One', sans-serif;
   letter-spacing: 0.04em;
 }
@@ -87,27 +80,24 @@ body {
   font-family: 'Orbitron', sans-serif;
 }
 
-/* Marvel Studios Style Framed Tag */
-.doomsday-top-badge {
+.brand-top-badge {
   font-family: 'Orbitron', -apple-system, sans-serif;
   font-size: 0.72rem;
-  font-weight: 800;
-  letter-spacing: 0.35em;
+  font-weight: 700;
+  letter-spacing: 0.22em;
   text-transform: uppercase;
-  color: #FFFFFF;
-  border: 1.5px solid rgba(255, 255, 255, 0.45);
-  background: rgba(11, 14, 13, 0.85);
-  backdrop-filter: blur(8px);
-  padding: 4px 18px;
-  border-radius: 2px;
+  color: #D1D5DB;
+  border: 1px solid #2E3B36;
+  background: #131816;
+  padding: 5px 16px;
+  border-radius: 9999px;
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  box-shadow: 0 0 12px rgba(0, 0, 0, 0.8);
 }
 
-/* Giant "DOOM" Avengers Style 3D Metallic Title (Zero green box, crisp specular sheen) */
-.doomsday-metal-title {
+/* Clean metallic hero wordmark (GPU-light, zero chained filters or infinite loops) */
+.brand-metal-title {
   font-family: 'Russo One', 'Orbitron', 'Cinzel', sans-serif;
   font-weight: 900;
   font-style: italic;
@@ -116,141 +106,49 @@ body {
   background: linear-gradient(
     180deg,
     #FFFFFF 0%,
-    #F3F4F6 14%,
-    #D1D5DB 28%,
-    #9CA3AF 46%,
-    #6B7280 64%,
-    #374151 82%,
-    #1F2937 100%
+    #E5E7EB 38%,
+    #9CA3AF 75%,
+    #6B7280 100%
   );
-  background-size: 100% 100%;
   -webkit-background-clip: text;
   -webkit-text-fill-color: transparent;
-  /* Multi-layered 3D metallic chiseled bevel with emerald rim lighting */
-  filter: 
-    drop-shadow(0 1px 0 #E2E8F0)
-    drop-shadow(0 2px 0 #94A3B8)
-    drop-shadow(0 3px 0 #475569)
-    drop-shadow(0 4px 0 #1E293B)
-    drop-shadow(0 5px 0 #064E3B)
-    drop-shadow(0 6px 0 #047857)
-    drop-shadow(0 7px 0 #10B981)
-    drop-shadow(0 10px 8px rgba(0, 0, 0, 0.95))
-    drop-shadow(0 0 20px rgba(16, 185, 129, 0.35));
   position: relative;
   display: inline-block;
-  transform: skewX(-5deg);
 }
 
-/* Metallic specular shine sweep animation */
-.doomsday-metal-title::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  background: linear-gradient(
-    115deg,
-    transparent 20%,
-    rgba(255, 255, 255, 0.4) 45%,
-    rgba(52, 211, 153, 0.6) 50%,
-    rgba(255, 255, 255, 0.4) 55%,
-    transparent 80%
-  );
-  background-size: 200% 100%;
-  -webkit-background-clip: text;
-  -webkit-text-fill-color: transparent;
-  animation: metallic-shine-sweep 6s ease-in-out infinite;
-  pointer-events: none;
-}
-
-@keyframes metallic-shine-sweep {
-  0% {
-    background-position: 200% 0;
-  }
-  35%, 100% {
-    background-position: -100% 0;
-  }
-}
-
-/* Avengers Doomsday Parallel Rails Container (Top Rail + Text + Bottom Rail) */
-.doomsday-rails-wrapper {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
+.brand-rail-bar {
   width: 100%;
-  max-width: 540px;
+  max-width: 360px;
+  height: 2px;
   margin: 0 auto;
-  position: relative;
-}
-
-.doomsday-rail-bar {
-  width: 100%;
-  height: 3px;
   background: linear-gradient(
     90deg,
     transparent 0%,
-    #047857 10%,
-    #10B981 30%,
-    #A7F3D0 50%,
-    #10B981 70%,
-    #047857 90%,
+    #047857 18%,
+    #10B981 50%,
+    #047857 82%,
     transparent 100%
   );
-  box-shadow: 
-    0 0 6px #10B981,
-    0 0 16px rgba(16, 185, 129, 0.6),
-    0 1px 2px rgba(0, 0, 0, 0.9);
   border-radius: 2px;
 }
 
-.doomsday-sub-text {
-  font-family: 'Russo One', 'Orbitron', 'Cinzel', sans-serif;
-  font-weight: 900;
-  font-style: italic;
-  letter-spacing: 0.36em;
-  text-transform: uppercase;
-  background: linear-gradient(
-    180deg,
-    #E6FFFA 0%,
-    #6EE7B7 20%,
-    #10B981 50%,
-    #059669 75%,
-    #064E3B 100%
-  );
-  -webkit-background-clip: text;
-  -webkit-text-fill-color: transparent;
-  filter: 
-    drop-shadow(0 1px 0 #6EE7B7)
-    drop-shadow(0 2px 0 #047857)
-    drop-shadow(0 3px 0 #064E3B)
-    drop-shadow(0 4px 6px rgba(0, 0, 0, 0.95))
-    drop-shadow(0 0 12px rgba(16, 185, 129, 0.65));
-  padding: 4px 12px;
-  display: inline-block;
-  transform: skewX(-4deg);
-}
-
 /* Navbar Brand Wordmark */
-.nav-doomsday-title {
+.nav-brand-title {
   font-family: 'Orbitron', 'Cinzel', sans-serif;
   font-weight: 900;
   font-style: italic;
-  letter-spacing: 0.08em;
+  letter-spacing: 0.07em;
   text-transform: uppercase;
-  background: linear-gradient(180deg, #FFFFFF 0%, #D1D5DB 40%, #9CA3AF 70%, #4B5563 100%);
-  -webkit-background-clip: text;
-  -webkit-text-fill-color: transparent;
-  filter: drop-shadow(0 1px 0 #10B981) drop-shadow(0 0 8px rgba(16, 185, 129, 0.4));
+  color: #F9FAFB;
 }
 
-.nav-doomsday-sub {
-  font-family: 'Orbitron', sans-serif;
-  font-weight: 800;
-  letter-spacing: 0.26em;
-  font-size: 0.68rem;
-  color: #10B981;
-  text-shadow: 0 0 8px rgba(16, 185, 129, 0.7);
-  border-top: 1px solid rgba(16, 185, 129, 0.6);
-  border-bottom: 1px solid rgba(16, 185, 129, 0.6);
-  padding: 0 4px;
+/* Crisp hardware-accelerated 150ms interactive transitions */
+.ui-interactive {
+  transition-property: transform, opacity;
+  transition-duration: 150ms;
+  transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.ui-interactive:active {
+  transform: scale(0.98);
 }

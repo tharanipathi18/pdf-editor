@@ -1,22 +1,21 @@
-import React, { useState, useRef, useEffect, useCallback } from 'react';
-import { 
-  Camera, 
-  Upload, 
-  RotateCw, 
-  Trash2, 
-  ArrowLeft, 
-  ArrowRight, 
-  Sliders, 
-  VideoOff, 
-  RefreshCw, 
-  FileText, 
-  Loader2, 
-  AlertCircle 
+import React, { useState, useRef, useEffect, useCallback, forwardRef, useImperativeHandle } from 'react';
+import {
+  Camera,
+  Upload,
+  RotateCw,
+  Trash2,
+  ArrowLeft,
+  ArrowRight,
+  Sliders,
+  VideoOff,
+  RefreshCw,
+  FileText,
+  Loader2,
+  AlertCircle
 } from 'lucide-react';
-import { motion, AnimatePresence } from 'motion/react';
 import { applyDocumentScanFilter, createPdfFromScannedPages } from '../../engines/scanEngine';
 
-export default function ScanToPdfWorkspace({ _tool, onComplete, initialFiles = [] }) {
+const ScanToPdfWorkspace = forwardRef(function ScanToPdfWorkspace({ _tool, onComplete, initialFiles = [] }, ref) {
   // Captured pages: array of { id, originalDataUrl, dataUrl, filter: 'none' | 'scan' | 'contrast', rotation: 0 }
   const [pages, setPages] = useState([]);
   const [isCameraActive, setIsCameraActive] = useState(false);
@@ -227,7 +226,7 @@ export default function ScanToPdfWorkspace({ _tool, onComplete, initialFiles = [
   };
 
   // Compile and Save PDF
-  const handleSaveScannedPdf = async () => {
+  const handleSaveScannedPdf = useCallback(async () => {
     if (pages.length === 0) return;
     setIsProcessing(true);
     try {
@@ -240,7 +239,13 @@ export default function ScanToPdfWorkspace({ _tool, onComplete, initialFiles = [
     } finally {
       setIsProcessing(false);
     }
-  };
+  }, [pages, onComplete]);
+
+  useImperativeHandle(ref, () => ({
+    save: handleSaveScannedPdf,
+    pageCount: pages.length,
+    openUpload: () => fileInputRef.current && fileInputRef.current.click(),
+  }), [handleSaveScannedPdf, pages.length]);
 
   return (
     <div className="w-full max-w-5xl mx-auto space-y-6">
@@ -259,13 +264,11 @@ export default function ScanToPdfWorkspace({ _tool, onComplete, initialFiles = [
         {/* Global Action buttons */}
         <div className="flex items-center gap-2.5 w-full sm:w-auto">
           {pages.length > 0 && (
-            <motion.button
-              whileHover={{ scale: 1.02 }}
-              whileTap={{ scale: 0.98 }}
+            <button
               type="button"
               disabled={isProcessing}
               onClick={handleSaveScannedPdf}
-              className="flex-1 sm:flex-none inline-flex items-center justify-center gap-2 h-11 px-6 rounded-xl font-bold text-sm bg-[#10B981] hover:bg-[#059669] text-[#050807] shadow-lg shadow-emerald-950/50 cursor-pointer disabled:opacity-50"
+              className="ui-interactive flex-1 sm:flex-none inline-flex items-center justify-center gap-2 min-h-[44px] h-11 px-6 rounded-xl font-bold text-sm bg-[#10B981] hover:bg-[#059669] text-[#050807] cursor-pointer disabled:opacity-50"
             >
               {isProcessing ? (
                 <>
@@ -278,7 +281,7 @@ export default function ScanToPdfWorkspace({ _tool, onComplete, initialFiles = [
                   <span>Save Scanned PDF ({pages.length})</span>
                 </>
               )}
-            </motion.button>
+            </button>
           )}
         </div>
       </div>
@@ -307,41 +310,39 @@ export default function ScanToPdfWorkspace({ _tool, onComplete, initialFiles = [
             />
 
             {/* Document Guide Overlay */}
-            <div className="absolute inset-8 sm:inset-12 border-2 border-dashed border-white/40 rounded-xl pointer-events-none flex items-center justify-center">
-              <span className="text-white/70 text-xs font-medium tracking-wide bg-black/60 px-3 py-1 rounded-full backdrop-blur-xs">
+            <div className="absolute inset-6 sm:inset-12 border-2 border-dashed border-white/40 rounded-xl pointer-events-none flex items-center justify-center">
+              <span className="text-white/80 text-xs font-medium tracking-wide bg-black/75 px-3 py-1 rounded-full">
                 Align document within guide
               </span>
             </div>
           </div>
 
           {/* Camera Controls Bar */}
-          <div className="p-4 bg-[#131816] border-t border-[#232D29] flex items-center justify-between">
+          <div className="p-4 bg-[#131816] border-t border-[#232D29] flex items-center justify-between gap-2">
             <button
               type="button"
               onClick={stopCamera}
-              className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#9CA3AF] hover:text-[#F9FAFB] px-3 py-2 rounded-lg bg-[#1C2421] hover:bg-[#232D29] transition-colors cursor-pointer"
+              className="min-h-[44px] inline-flex items-center gap-1.5 text-xs font-semibold text-[#9CA3AF] hover:text-[#F9FAFB] px-3 py-2 rounded-lg bg-[#1C2421] hover:bg-[#232D29] transition-colors duration-150 cursor-pointer"
             >
               <VideoOff className="w-4 h-4" />
-              <span>Close Camera</span>
+              <span>Close</span>
             </button>
 
             {/* Large Shutter Button */}
-            <motion.button
-              whileHover={{ scale: 1.05 }}
-              whileTap={{ scale: 0.95 }}
+            <button
               type="button"
               onClick={captureFrame}
-              className="inline-flex items-center justify-center gap-2.5 h-13 px-8 rounded-full bg-[#10B981] hover:bg-[#059669] text-[#050807] font-black text-sm sm:text-base shadow-xl shadow-emerald-950/50 cursor-pointer ring-4 ring-[#10B981]/20"
+              className="ui-interactive inline-flex items-center justify-center gap-2 min-h-[48px] h-12 px-6 sm:px-8 rounded-full bg-[#10B981] hover:bg-[#059669] text-[#050807] font-black text-sm sm:text-base cursor-pointer"
             >
               <Camera className="w-5 h-5 stroke-[2.5]" />
               <span>Capture Page</span>
-            </motion.button>
+            </button>
 
             {/* Flip Camera Switch */}
             <button
               type="button"
               onClick={toggleCameraFacing}
-              className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#9CA3AF] hover:text-[#F9FAFB] px-3 py-2 rounded-lg bg-[#1C2421] hover:bg-[#232D29] transition-colors cursor-pointer"
+              className="min-h-[44px] inline-flex items-center gap-1.5 text-xs font-semibold text-[#9CA3AF] hover:text-[#F9FAFB] px-3 py-2 rounded-lg bg-[#1C2421] hover:bg-[#232D29] transition-colors duration-150 cursor-pointer"
               title="Switch front/back camera"
             >
               <RefreshCw className="w-4 h-4" />
@@ -352,15 +353,12 @@ export default function ScanToPdfWorkspace({ _tool, onComplete, initialFiles = [
       ) : (
         /* Top Action Choices when Camera is Inactive */
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          {/* Choice 1: Open Camera */}
-          <motion.button
-            whileHover={{ y: -2 }}
-            whileTap={{ scale: 0.98 }}
+          <button
             type="button"
             onClick={() => startCamera()}
-            className="p-6 rounded-2xl bg-[#131816] border border-[#232D29] hover:border-[#10B981] flex flex-col items-center justify-center text-center gap-3 transition-all cursor-pointer group shadow-lg shadow-black/40"
+            className="ui-interactive p-6 rounded-2xl bg-[#131816] border border-[#232D29] hover:border-[#10B981] flex flex-col items-center justify-center text-center gap-3 transition-colors duration-150 cursor-pointer group"
           >
-            <div className="w-14 h-14 rounded-2xl bg-[#1C2421] text-[#10B981] flex items-center justify-center group-hover:bg-[#10B981] group-hover:text-[#050807] transition-colors">
+            <div className="w-14 h-14 rounded-2xl bg-[#1C2421] text-[#10B981] flex items-center justify-center group-hover:bg-[#10B981] group-hover:text-[#050807] transition-colors duration-150">
               <Camera className="w-7 h-7" />
             </div>
             <div>
@@ -371,17 +369,14 @@ export default function ScanToPdfWorkspace({ _tool, onComplete, initialFiles = [
                 Scan pages directly in real time using your device's camera
               </span>
             </div>
-          </motion.button>
+          </button>
 
-          {/* Choice 2: Upload / Snap from Phone */}
-          <motion.button
-            whileHover={{ y: -2 }}
-            whileTap={{ scale: 0.98 }}
+          <button
             type="button"
             onClick={() => fileInputRef.current && fileInputRef.current.click()}
-            className="p-6 rounded-2xl bg-[#131816] border border-[#232D29] hover:border-[#10B981] flex flex-col items-center justify-center text-center gap-3 transition-all cursor-pointer group shadow-lg shadow-black/40"
+            className="ui-interactive p-6 rounded-2xl bg-[#131816] border border-[#232D29] hover:border-[#10B981] flex flex-col items-center justify-center text-center gap-3 transition-colors duration-150 cursor-pointer group"
           >
-            <div className="w-14 h-14 rounded-2xl bg-[#1C2421] text-[#10B981] flex items-center justify-center group-hover:bg-[#10B981] group-hover:text-[#050807] transition-colors">
+            <div className="w-14 h-14 rounded-2xl bg-[#1C2421] text-[#10B981] flex items-center justify-center group-hover:bg-[#10B981] group-hover:text-[#050807] transition-colors duration-150">
               <Upload className="w-7 h-7" />
             </div>
             <div>
@@ -392,7 +387,7 @@ export default function ScanToPdfWorkspace({ _tool, onComplete, initialFiles = [
                 Pick photos or use mobile camera roll to add document pages
               </span>
             </div>
-          </motion.button>
+          </button>
 
           {/* Hidden File Input with camera capture option */}
           <input
@@ -468,15 +463,11 @@ export default function ScanToPdfWorkspace({ _tool, onComplete, initialFiles = [
 
           {/* Grid of Pages */}
           <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4">
-            <AnimatePresence>
-              {pages.map((pageItem, index) => (
-                <motion.div
-                  key={pageItem.id}
-                  initial={{ opacity: 0, scale: 0.95 }}
-                  animate={{ opacity: 1, scale: 1 }}
-                  exit={{ opacity: 0, scale: 0.95 }}
-                  className="rounded-xl bg-[#131816] border border-[#232D29] overflow-hidden flex flex-col shadow-md group"
-                >
+            {pages.map((pageItem, index) => (
+              <div
+                key={pageItem.id}
+                className="rounded-xl bg-[#131816] border border-[#232D29] overflow-hidden flex flex-col group"
+              >
                   {/* Top Bar with Page Number & Actions */}
                   <div className="px-3 py-2 bg-[#0B0E0D] border-b border-[#232D29] flex items-center justify-between text-xs">
                     <span className="font-bold text-[#F9FAFB]">
@@ -562,9 +553,8 @@ export default function ScanToPdfWorkspace({ _tool, onComplete, initialFiles = [
                       </button>
                     </div>
                   </div>
-                </motion.div>
-              ))}
-            </AnimatePresence>
+                </div>
+            ))}
 
             {/* "Add Another Page" Card */}
             <div className="rounded-xl border-2 border-dashed border-[#232D29] hover:border-[#10B981] bg-[#131816]/50 aspect-[3/4] flex flex-col items-center justify-center gap-2.5 p-4 text-center transition-colors">
@@ -595,4 +585,6 @@ export default function ScanToPdfWorkspace({ _tool, onComplete, initialFiles = [
       )}
     </div>
   );
-}
+});
+
+export default ScanToPdfWorkspace;

@@ -15,7 +15,6 @@ import {
   FileText,
   FileImage
 } from 'lucide-react';
-import { motion } from 'motion/react';
 import { formatBytes } from '../../utils/formatters';
 import { getPdfThumbnails } from '../../engines';
 
@@ -222,32 +221,31 @@ export default function ToolConfigPanel({ tool, files, onFilesChange, configStat
               <span className="font-semibold text-[#F9FAFB]">Rendering PDF page thumbnails...</span>
             </div>
           ) : (
-            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-6 max-h-[560px] overflow-y-auto p-1">
+            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3 sm:gap-5 max-h-[560px] overflow-y-auto p-1">
               {(configState.pagesConfig || []).map((pageConfig, idx) => {
                 const thumb = thumbnails[pageConfig.originalIndex];
                 if (!thumb) return null;
                 return (
-                  <motion.div
+                  <div
                     key={idx}
-                    whileHover={{ y: -3 }}
-                    className="min-w-[170px] relative rounded-2xl border border-[#232D29] bg-[#131816] p-3.5 flex flex-col items-center text-center space-y-3 shadow-md hover:border-[#10B981] transition-all"
+                    className="min-w-0 relative rounded-xl border border-[#232D29] bg-[#131816] p-3 flex flex-col items-center text-center space-y-2.5 hover:border-[#10B981] transition-colors duration-150"
                   >
-                    <div className="relative w-full aspect-[1/1.4] bg-[#0B0E0D] rounded-xl flex items-center justify-center overflow-hidden border border-[#232D29]">
+                    <div className="relative w-full aspect-[1/1.4] bg-[#0B0E0D] rounded-lg flex items-center justify-center overflow-hidden border border-[#232D29]">
                       <img
                         src={thumb.dataUrl}
                         alt={`Page ${pageConfig.originalIndex + 1}`}
-                        className="max-h-full max-w-full object-contain transition-transform"
+                        className="max-h-full max-w-full object-contain transition-transform duration-150"
                         style={{ transform: `rotate(${pageConfig.rotation}deg)` }}
                       />
                     </div>
 
-                    <div className="flex items-center justify-between w-full text-xs text-[#9CA3AF] px-1 pt-1 border-t border-[#232D29]">
-                      <span className="font-mono font-bold text-[#10B981]">Page {pageConfig.originalIndex + 1}</span>
-                      <div className="flex items-center gap-1.5">
+                    <div className="flex items-center justify-between w-full text-xs text-[#9CA3AF] px-0.5 pt-1 border-t border-[#232D29]">
+                      <span className="font-mono font-bold text-[#10B981]">P.{pageConfig.originalIndex + 1}</span>
+                      <div className="flex items-center gap-1">
                         <button
                           type="button"
                           onClick={() => rotateOrganizePage(idx)}
-                          className="p-1.5 rounded-lg hover:bg-[#1C2421] text-[#9CA3AF] hover:text-[#10B981] transition-colors cursor-pointer"
+                          className="min-h-[36px] min-w-[36px] p-1.5 rounded-lg hover:bg-[#1C2421] text-[#9CA3AF] hover:text-[#10B981] transition-colors duration-150 cursor-pointer flex items-center justify-center"
                           title="Rotate 90° Clockwise"
                         >
                           <RotateCw className="w-3.5 h-3.5" />
@@ -255,14 +253,14 @@ export default function ToolConfigPanel({ tool, files, onFilesChange, configStat
                         <button
                           type="button"
                           onClick={() => deleteOrganizePage(idx)}
-                          className="p-1.5 rounded-lg hover:bg-red-950/40 text-gray-400 hover:text-red-400 transition-colors cursor-pointer"
+                          className="min-h-[36px] min-w-[36px] p-1.5 rounded-lg hover:bg-red-950/40 text-gray-400 hover:text-red-400 transition-colors duration-150 cursor-pointer flex items-center justify-center"
                           title="Delete Page"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
                         </button>
                       </div>
                     </div>
-                  </motion.div>
+                  </div>
                 );
               })}
             </div>
@@ -283,11 +281,11 @@ export default function ToolConfigPanel({ tool, files, onFilesChange, configStat
             <button
               type="button"
               onClick={() => setConfigState({ ...configState, splitMode: 'range' })}
-              className={`p-5 rounded-2xl border text-left transition-all cursor-pointer ${
-                (configState.splitMode || 'range') === 'range'
-                  ? 'border-[#10B981] bg-[#1C2421] shadow-lg shadow-emerald-950/40 ring-2 ring-[#10B981]/40'
-                  : 'border-[#232D29] bg-[#131816] text-[#9CA3AF] hover:border-[#10B981]'
-              }`}
+                className={`p-4 sm:p-5 rounded-xl border text-left transition-colors duration-150 cursor-pointer ${
+                  (configState.splitMode || 'range') === 'range'
+                    ? 'border-[#10B981] bg-[#1C2421]'
+                    : 'border-[#232D29] bg-[#131816] text-[#9CA3AF] hover:border-[#10B981]'
+                }`}
             >
               <span className="font-black text-sm text-[#F9FAFB] block mb-1">Custom Page Range</span>
               <span className="text-xs text-[#9CA3AF]">Extract specified pages (e.g. 1-3, 5)</span>
@@ -296,11 +294,11 @@ export default function ToolConfigPanel({ tool, files, onFilesChange, configStat
             <button
               type="button"
               onClick={() => setConfigState({ ...configState, splitMode: 'all' })}
-              className={`p-5 rounded-2xl border text-left transition-all cursor-pointer ${
-                configState.splitMode === 'all'
-                  ? 'border-[#10B981] bg-[#1C2421] shadow-lg shadow-emerald-950/40 ring-2 ring-[#10B981]/40'
-                  : 'border-[#232D29] bg-[#131816] text-[#9CA3AF] hover:border-[#10B981]'
-              }`}
+                className={`p-4 sm:p-5 rounded-xl border text-left transition-colors duration-150 cursor-pointer ${
+                  configState.splitMode === 'all'
+                    ? 'border-[#10B981] bg-[#1C2421]'
+                    : 'border-[#232D29] bg-[#131816] text-[#9CA3AF] hover:border-[#10B981]'
+                }`}
             >
               <span className="font-black text-sm text-[#F9FAFB] block mb-1">Extract Every Page</span>
               <span className="text-xs text-[#9CA3AF]">Split into individual pages bundled as ZIP</span>
@@ -343,9 +341,9 @@ export default function ToolConfigPanel({ tool, files, onFilesChange, configStat
               <div
                 key={tier.id}
                 onClick={() => setConfigState({ ...configState, level: tier.id })}
-                className={`cursor-pointer p-5 rounded-2xl border text-left transition-all ${
+                className={`cursor-pointer p-4 sm:p-5 rounded-xl border text-left transition-colors duration-150 ${
                   (configState.level || 'recommended') === tier.id
-                    ? 'border-[#10B981] bg-[#1C2421] shadow-lg shadow-emerald-950/40 ring-2 ring-[#10B981]/40'
+                    ? 'border-[#10B981] bg-[#1C2421]'
                     : 'border-[#232D29] bg-[#131816] hover:border-[#10B981]'
                 }`}
               >

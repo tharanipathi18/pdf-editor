@@ -8,12 +8,9 @@ export default function Footer() {
     <footer className="mt-auto border-t border-[#232D29] bg-[#0B0E0D] py-10 text-[#9CA3AF]">
       <div className="max-w-7xl mx-auto px-4 sm:px-6">
         <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-6 pb-8 border-b border-[#232D29]">
-          
-          {/* Brand Logo & Description on the Left */}
           <div className="space-y-2 max-w-md">
             <Link to="/" className="flex items-center space-x-2.5 group">
-              {/* Sharp Geometric D Shield Monogram */}
-              <div className="w-8 h-8 rounded-lg bg-[#131816] border border-[#232D29] group-hover:border-[#10B981] flex items-center justify-center transition-colors">
+              <div className="w-8 h-8 rounded-lg bg-[#131816] border border-[#232D29] group-hover:border-[#10B981] flex items-center justify-center transition-colors duration-150">
                 <svg
                   width="18"
                   height="18"
@@ -39,52 +36,49 @@ export default function Footer() {
                   />
                 </svg>
               </div>
-              <span className="font-doomsday font-black text-lg tracking-wider text-[#F9FAFB] group-hover:text-[#10B981] transition-colors">
+              <span className="font-brand font-black text-lg tracking-wider text-[#F9FAFB] group-hover:text-[#10B981] transition-colors duration-150">
                 DOOM <span className="text-[#10B981]">PDF</span>
               </span>
             </Link>
             <p className="text-xs text-[#9CA3AF] leading-relaxed">
-              Your Private PDF & Document Fortress. 100% client-side WebAssembly execution running strictly in your browser with zero server uploads.
+              Your private PDF and document suite. Built for speed, precision layout fidelity, and zero data retention.
             </p>
           </div>
 
-          {/* Clean Tool & Legal Links on the Right */}
           <div className="flex flex-wrap items-center gap-x-6 gap-y-2 text-xs font-medium">
-            <Link to="/merge-pdf" className="text-[#9CA3AF] hover:text-[#10B981] transition-colors">
+            <Link to="/merge-pdf" className="text-[#9CA3AF] hover:text-[#10B981] transition-colors duration-150">
               Merge PDF
             </Link>
-            <Link to="/split-pdf" className="text-[#9CA3AF] hover:text-[#10B981] transition-colors">
+            <Link to="/split-pdf" className="text-[#9CA3AF] hover:text-[#10B981] transition-colors duration-150">
               Split PDF
             </Link>
-            <Link to="/compress-pdf" className="text-[#9CA3AF] hover:text-[#10B981] transition-colors">
+            <Link to="/compress-pdf" className="text-[#9CA3AF] hover:text-[#10B981] transition-colors duration-150">
               Compress PDF
             </Link>
-            <Link to="/pdf-to-word" className="text-[#9CA3AF] hover:text-[#10B981] transition-colors">
+            <Link to="/pdf-to-word" className="text-[#9CA3AF] hover:text-[#10B981] transition-colors duration-150">
               PDF to Word
             </Link>
-            <Link to="/word-to-pdf" className="text-[#9CA3AF] hover:text-[#10B981] transition-colors">
+            <Link to="/word-to-pdf" className="text-[#9CA3AF] hover:text-[#10B981] transition-colors duration-150">
               Word to PDF
             </Link>
             <span className="text-[#232D29] hidden sm:inline">|</span>
-            <Link to="/privacy-policy" className="text-[#D1D5DB] hover:text-[#10B981] font-semibold transition-colors">
+            <Link to="/privacy-policy" className="text-[#D1D5DB] hover:text-[#10B981] font-semibold transition-colors duration-150">
               Privacy Policy
             </Link>
-            <Link to="/terms" className="text-[#D1D5DB] hover:text-[#10B981] font-semibold transition-colors">
+            <Link to="/terms" className="text-[#D1D5DB] hover:text-[#10B981] font-semibold transition-colors duration-150">
               Terms & Conditions
             </Link>
-            <Link to="/about" className="text-[#9CA3AF] hover:text-[#10B981] transition-colors">
+            <Link to="/about" className="text-[#9CA3AF] hover:text-[#10B981] transition-colors duration-150">
               About
             </Link>
           </div>
-
         </div>
 
-        {/* Bottom Copyright Row */}
         <div className="pt-6 flex flex-col sm:flex-row items-center justify-between text-xs text-[#6B7280] gap-2">
-          <p>© {CURRENT_YEAR} DOOM PDF. All rights reserved. Sovereign Privacy & Zero Retention.</p>
+          <p>© {CURRENT_YEAR} DOOM PDF. All rights reserved.</p>
           <div className="flex items-center gap-2">
             <span className="w-1.5 h-1.5 rounded-full bg-[#10B981]" />
-            <span className="text-[11px] font-mono text-[#9CA3AF]">10 Browser-Native Tools • 3 Zero-Retention Server Tools</span>
+            <span className="text-[11px] font-mono text-[#9CA3AF]">10 Browser-Native Tools • 3 Zero-Retention Precision Engines</span>
           </div>
         </div>
       </div>

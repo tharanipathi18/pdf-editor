@@ -1,6 +1,5 @@
 import React, { useState, useRef } from 'react';
 import { UploadCloud, File, X, AlertCircle, Plus, Check } from 'lucide-react';
-import { motion } from 'motion/react';
 import { APP_CONFIG } from '../config/appConfig';
 import { formatBytes } from '../utils/formatters';
 
@@ -142,20 +141,17 @@ export default function DropZone({
             </p>
           </div>
 
-          {/* Primary Solid Black CTA Button with Medium Proportions (h-12 px-7 text-base) */}
-          <motion.button
-            whileHover={{ y: -2 }}
-            whileTap={{ scale: 0.98 }}
+          <button
             type="button"
             onClick={(e) => {
               e.stopPropagation();
               openFileDialog();
             }}
-            className="inline-flex items-center gap-2.5 h-12 px-7 rounded-xl font-bold text-sm sm:text-base bg-[#0A0A0A] text-white hover:bg-[#BDEB7F] hover:text-[#0A0A0A] transition-all shadow-sm"
+            className="ui-interactive inline-flex items-center gap-2.5 h-12 px-7 rounded-xl font-bold text-sm sm:text-base bg-[#0A0A0A] text-white hover:bg-[#BDEB7F] hover:text-[#0A0A0A] transition-colors duration-150"
           >
             <Plus className="w-4 h-4" />
             <span>Select {multiple ? 'Files' : 'File'}</span>
-          </motion.button>
+          </button>
         </div>
       </div>
 

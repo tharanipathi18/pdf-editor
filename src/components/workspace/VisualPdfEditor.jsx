@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useCallback } from 'react';
+import React, { useState, useEffect, useRef, useCallback, useImperativeHandle, forwardRef } from 'react';
 import {
   Type,
   PenTool,
@@ -22,7 +22,6 @@ import {
   Redo2,
   AlertCircle
 } from 'lucide-react';
-import { motion, AnimatePresence } from 'motion/react';
 import { inspectPdfOnServer } from '../../services/serverApi.js';
 
 const FONT_FAMILIES = [
@@ -52,7 +51,10 @@ function mapFontFamily(rawName) {
   return 'Helvetica';
 }
 
-export default function VisualPdfEditor({ file, onSave, onCancel, isProcessing }) {
+const VisualPdfEditor = forwardRef(function VisualPdfEditor(
+  { file, onSave, onCancel, isProcessing, hideActionButtons = false, onStateChange },
+  ref
+) {
   const [serverPages, setServerPages] = useState([]);
   const [serverError, setServerError] = useState(null);
   const [statusMessage, setStatusMessage] = useState('Connecting to precision backend...');
@@ -60,33 +62,22 @@ export default function VisualPdfEditor({ file, onSave, onCancel, isProcessing }
   const [totalPages, setTotalPages] = useState(1);
   const [isLoadingPage, setIsLoadingPage] = useState(true);
 
-  // Document default typography detected from the page
   const docDefaultFont = 'Helvetica';
   const docDefaultSize = 16;
 
-  // Canvas and viewport refs
   const canvasRef = useRef(null);
   const canvasContainerRef = useRef(null);
   const [canvasDimensions, setCanvasDimensions] = useState({});
 
-  // Overlay elements (both extracted existing PDF lines and newly added text/signatures/images)
   const [elements, setElements] = useState([]);
   const [selectedId, setSelectedId] = useState(null);
-
-  // Active Tool: 'select' | 'add-text'
   const [activeTool, setActiveTool] = useState('select');
-
-  // Zoom control (50% to 200%)
   const [zoom, setZoom] = useState(100);
 
-  // Undo / Redo history state
   const [undoStack, setUndoStack] = useState([]);
   const [redoStack, setRedoStack] = useState([]);
-
-  // Track extracted page numbers to preserve multi-page edits across page switches
   const extractedPagesRef = useRef(new Set());
 
-  // Push element snapshot to undo stack before modifications
   const pushToUndo = useCallback((prevElements) => {
     setUndoStack((stack) => [...stack.slice(-25), prevElements]);
     setRedoStack([]);
@@ -99,7 +90,6 @@ export default function VisualPdfEditor({ file, onSave, onCancel, isProcessing }
     setRedoStack((stack) => [...stack, elements]);
     setElements(previous);
 
-    // If undone change belonged to a different page, auto-navigate to it
     const changed = previous.find((pEl) => {
       const curr = elements.find((e) => e.id === pEl.id);
       return !curr || curr.text !== pEl.text || curr.isModified !== pEl.isModified;
@@ -125,7 +115,6 @@ export default function VisualPdfEditor({ file, onSave, onCancel, isProcessing }
     }
   }, [redoStack, elements, currentPage]);
 
-  // Global Keyboard shortcuts for Undo (Ctrl+Z) and Redo (Ctrl+Y / Ctrl+Shift+Z)
   useEffect(() => {
     const handleKeyDown = (e) => {
       const activeTag = document.activeElement?.tagName?.toLowerCase();
@@ -147,11 +136,9 @@ export default function VisualPdfEditor({ file, onSave, onCancel, isProcessing }
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [handleUndo, handleRedo]);
 
-  // Dragging state
   const [dragItem, setDragItem] = useState(null);
   const dragOffsetRef = useRef({ x: 0, y: 0 });
 
-  // Signature modal state
   const [isSigModalOpen, setIsSigModalOpen] = useState(false);
   const [sigMode, setSigMode] = useState('draw');
   const [typedSigName, setTypedSigName] = useState('John Doe');
@@ -159,10 +146,8 @@ export default function VisualPdfEditor({ file, onSave, onCancel, isProcessing }
   const [isSigDrawing, setIsSigDrawing] = useState(false);
   const [hasDrawnSig, setHasDrawnSig] = useState(false);
 
-  // Hidden image input
   const imageInputRef = useRef(null);
 
-  // 1. Load document inspection directly from precision server
   const loadDocumentFromServer = useCallback(async () => {
     setIsLoadingPage(true);
     setServerError(null);
@@ -199,7 +184,6 @@ export default function VisualPdfEditor({ file, onSave, onCancel, isProcessing }
     };
   }, [loadDocumentFromServer]);
 
-  // 2. Render current page from server-rendered 144 DPI preview image & extract exact spans
   useEffect(() => {
     if (!serverPages || serverPages.length === 0) return;
     const pageData = serverPages[currentPage - 1];
@@ -217,7 +201,7 @@ export default function VisualPdfEditor({ file, onSave, onCancel, isProcessing }
       if (targetCanvas) {
         targetCanvas.width = img.naturalWidth || Math.round(pageData.width * 2);
         targetCanvas.height = img.naturalHeight || Math.round(pageData.height * 2);
-        const ctx = targetCanvas.getContext('2d');
+        const ctx = targetCanvas.getContext('2d', { willReadFrequently: true });
         ctx.clearRect(0, 0, targetCanvas.width, targetCanvas.height);
         ctx.drawImage(img, 0, 0);
 
@@ -331,10 +315,11 @@ export default function VisualPdfEditor({ file, onSave, onCancel, isProcessing }
 
     return () => {
       isCancelled = true;
+      img.onload = null;
+      img.onerror = null;
     };
   }, [currentPage, serverPages]);
 
-  // Dragging logic for added text, images, and signatures
   const handlePointerDown = (e, item) => {
     e.stopPropagation();
     setSelectedId(item.id);
@@ -371,7 +356,7 @@ export default function VisualPdfEditor({ file, onSave, onCancel, isProcessing }
     if (dragItem) {
       window.addEventListener('mousemove', handlePointerMove);
       window.addEventListener('mouseup', handlePointerUp);
-      window.addEventListener('touchmove', handlePointerMove);
+      window.addEventListener('touchmove', handlePointerMove, { passive: true });
       window.addEventListener('touchend', handlePointerUp);
     }
 
@@ -383,7 +368,6 @@ export default function VisualPdfEditor({ file, onSave, onCancel, isProcessing }
     };
   }, [dragItem]);
 
-  // Spawn new editable text box matching document's default font & size
   const handleAddTextAtPosition = useCallback((screenX, screenY) => {
     pushToUndo(elements);
     const newElement = {
@@ -406,7 +390,6 @@ export default function VisualPdfEditor({ file, onSave, onCancel, isProcessing }
     setActiveTool('select');
   }, [currentPage, docDefaultFont, docDefaultSize, elements, pushToUndo]);
 
-  // Canvas Click: add text at clicked spot if in 'add-text' mode, else deselect
   const handleCanvasClick = (e) => {
     if (!canvasContainerRef.current) return;
     const rect = canvasContainerRef.current.getBoundingClientRect();
@@ -422,7 +405,6 @@ export default function VisualPdfEditor({ file, onSave, onCancel, isProcessing }
     }
   };
 
-  // Add image element from file upload
   const handleImageUpload = (e) => {
     const imgFile = e.target.files && e.target.files[0];
     if (!imgFile) return;
@@ -447,7 +429,6 @@ export default function VisualPdfEditor({ file, onSave, onCancel, isProcessing }
     e.target.value = '';
   };
 
-  // Signature drawing handlers
   const startSigDrawing = (e) => {
     const canvas = sigCanvasRef.current;
     if (!canvas) return;
@@ -529,14 +510,12 @@ export default function VisualPdfEditor({ file, onSave, onCancel, isProcessing }
     }
   };
 
-  // Delete element or reset existing text
-  const handleDeleteElement = (id) => {
+  const handleDeleteElement = useCallback((id) => {
     pushToUndo(elements);
     setElements((prev) =>
       prev.map((el) => {
         if (el.id === id) {
           if (el.type === 'existing-text') {
-            // Mark existing text as erased with background patch
             return { ...el, text: '', isModified: true };
           }
           return null;
@@ -545,10 +524,9 @@ export default function VisualPdfEditor({ file, onSave, onCancel, isProcessing }
       }).filter(Boolean)
     );
     if (selectedId === id) setSelectedId(null);
-  };
+  }, [elements, pushToUndo, selectedId]);
 
-  // Update selected element
-  const updateSelectedElement = (updates) => {
+  const updateSelectedElement = useCallback((updates) => {
     if (!selectedId) return;
     pushToUndo(elements);
     setElements((prev) =>
@@ -558,23 +536,56 @@ export default function VisualPdfEditor({ file, onSave, onCancel, isProcessing }
           return {
             ...el,
             ...updates,
-            isModified: el.type === 'existing-text' ? (el.isModified || isTextChange || Boolean(updates.font || updates.fontSize || updates.isBold || updates.isItalic || updates.color)) : true,
+            isModified: el.type === 'existing-text'
+              ? (el.isModified || isTextChange || Boolean(updates.font || updates.fontSize || updates.isBold || updates.isItalic || updates.color))
+              : true,
           };
         }
         return el;
       })
     );
-  };
+  }, [selectedId, elements, pushToUndo]);
 
-  const selectedElement = elements.find((el) => el.id === selectedId);
+  const selectedElement = elements.find((el) => el.id === selectedId) || null;
   const currentPageElements = elements.filter((el) => el.pageNumber === currentPage);
 
-  const handleSaveDocument = () => {
+  const handleSaveDocument = useCallback(() => {
     onSave({
       elements,
       canvasDimensionsByPage: canvasDimensions,
     });
-  };
+  }, [onSave, elements, canvasDimensions]);
+
+  useImperativeHandle(ref, () => ({
+    save: handleSaveDocument,
+    undo: handleUndo,
+    redo: handleRedo,
+    setActiveTool,
+    openSignatureModal: () => setIsSigModalOpen(true),
+    triggerImageUpload: () => imageInputRef.current && imageInputRef.current.click(),
+    zoomIn: () => setZoom((z) => Math.min(200, z + 15)),
+    zoomOut: () => setZoom((z) => Math.max(50, z - 15)),
+    resetZoom: () => setZoom(100),
+    prevPage: () => setCurrentPage((p) => Math.max(1, p - 1)),
+    nextPage: () => setCurrentPage((p) => Math.min(totalPages, p + 1)),
+    setPage: (p) => setCurrentPage(Math.max(1, Math.min(totalPages, p))),
+    updateSelectedElement,
+    deleteSelectedElement: () => selectedId && handleDeleteElement(selectedId),
+  }), [handleSaveDocument, handleUndo, handleRedo, totalPages, updateSelectedElement, handleDeleteElement, selectedId]);
+
+  useEffect(() => {
+    if (onStateChange) {
+      onStateChange({
+        currentPage,
+        totalPages,
+        zoom,
+        activeTool,
+        canUndo: undoStack.length > 0,
+        canRedo: redoStack.length > 0,
+        selectedElement,
+      });
+    }
+  }, [onStateChange, currentPage, totalPages, zoom, activeTool, undoStack.length, redoStack.length, selectedElement]);
 
   const getFontCss = (fontValue) => {
     const f = FONT_FAMILIES.find((item) => item.value === fontValue);
@@ -582,23 +593,25 @@ export default function VisualPdfEditor({ file, onSave, onCancel, isProcessing }
   };
 
   return (
-    <div className="w-full flex flex-col items-center space-y-5">
+    <div className="w-full flex flex-col items-center space-y-4">
+      <input
+        ref={imageInputRef}
+        type="file"
+        accept="image/png,image/jpeg,image/webp"
+        onChange={handleImageUpload}
+        className="hidden"
+      />
 
-      {/* 1. Main Action Toolbar */}
-      <div className="w-full max-w-5xl bg-[#131816] border border-[#232D29] rounded-2xl p-3 shadow-lg shadow-black/40 space-y-3">
-
-        {/* Top Controls Row */}
+      {/* Desktop Action & Formatting Toolbar (hidden on mobile; mobile uses dedicated bottom sheet) */}
+      <div className="hidden md:block w-full max-w-5xl bg-[#131816] border border-[#232D29] rounded-xl p-3 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-3">
-
-          {/* Tool Buttons: Undo/Redo, Select, Add Text, Add Signature, Add Image */}
           <div className="flex items-center flex-wrap gap-2">
-            {/* Undo / Redo */}
             <div className="flex items-center gap-1 border-r border-[#232D29] pr-2">
               <button
                 type="button"
                 disabled={undoStack.length === 0}
                 onClick={handleUndo}
-                className="h-10 w-10 rounded-xl bg-[#0B0E0D] border border-[#232D29] hover:border-[#10B981] text-[#9CA3AF] hover:text-[#10B981] flex items-center justify-center disabled:opacity-25 disabled:pointer-events-none cursor-pointer transition-colors"
+                className="h-9 w-9 rounded-lg bg-[#0B0E0D] border border-[#232D29] hover:border-[#10B981] text-[#9CA3AF] hover:text-[#10B981] flex items-center justify-center disabled:opacity-25 disabled:pointer-events-none cursor-pointer transition-colors duration-150"
                 title="Undo (Ctrl+Z)"
               >
                 <Undo2 className="w-4 h-4" />
@@ -607,7 +620,7 @@ export default function VisualPdfEditor({ file, onSave, onCancel, isProcessing }
                 type="button"
                 disabled={redoStack.length === 0}
                 onClick={handleRedo}
-                className="h-10 w-10 rounded-xl bg-[#0B0E0D] border border-[#232D29] hover:border-[#10B981] text-[#9CA3AF] hover:text-[#10B981] flex items-center justify-center disabled:opacity-25 disabled:pointer-events-none cursor-pointer transition-colors"
+                className="h-9 w-9 rounded-lg bg-[#0B0E0D] border border-[#232D29] hover:border-[#10B981] text-[#9CA3AF] hover:text-[#10B981] flex items-center justify-center disabled:opacity-25 disabled:pointer-events-none cursor-pointer transition-colors duration-150"
                 title="Redo (Ctrl+Y)"
               >
                 <Redo2 className="w-4 h-4" />
@@ -617,65 +630,55 @@ export default function VisualPdfEditor({ file, onSave, onCancel, isProcessing }
             <button
               type="button"
               onClick={() => setActiveTool('select')}
-              className={`h-11 px-3.5 rounded-xl border text-xs sm:text-sm font-bold flex items-center gap-1.5 transition-colors cursor-pointer ${activeTool === 'select'
-                ? 'bg-[#1C2421] text-[#10B981] border-[#10B981] ring-2 ring-[#10B981]/20 shadow-xs'
-                : 'bg-[#0B0E0D] border-[#232D29] text-[#9CA3AF] hover:text-[#F9FAFB] hover:border-[#10B981]'
-                }`}
+              className={`h-9 px-3 rounded-lg border text-xs font-bold flex items-center gap-1.5 transition-colors duration-150 cursor-pointer ${
+                activeTool === 'select'
+                  ? 'bg-[#1C2421] text-[#10B981] border-[#10B981]'
+                  : 'bg-[#0B0E0D] border-[#232D29] text-[#9CA3AF] hover:text-[#F9FAFB] hover:border-[#10B981]'
+              }`}
             >
-              <MousePointer className="w-4 h-4" />
+              <MousePointer className="w-3.5 h-3.5" />
               <span>Edit / Select</span>
             </button>
 
             <button
               type="button"
-              onClick={() => {
-                setActiveTool(activeTool === 'add-text' ? 'select' : 'add-text');
-              }}
-              className={`h-11 px-4 rounded-xl border text-xs sm:text-sm font-bold flex items-center gap-2 transition-colors cursor-pointer ${activeTool === 'add-text'
-                ? 'bg-[#10B981] text-[#050807] border-[#10B981] shadow-lg shadow-emerald-950/40'
-                : 'bg-[#0B0E0D] border-[#232D29] text-[#D1D5DB] hover:border-[#10B981] hover:text-[#10B981]'
-                }`}
+              onClick={() => setActiveTool(activeTool === 'add-text' ? 'select' : 'add-text')}
+              className={`h-9 px-3 rounded-lg border text-xs font-bold flex items-center gap-1.5 transition-colors duration-150 cursor-pointer ${
+                activeTool === 'add-text'
+                  ? 'bg-[#10B981] text-[#050807] border-[#10B981]'
+                  : 'bg-[#0B0E0D] border-[#232D29] text-[#D1D5DB] hover:border-[#10B981] hover:text-[#10B981]'
+              }`}
             >
-              <Type className="w-4 h-4" />
-              <span>{activeTool === 'add-text' ? 'Click Canvas to Place' : 'Add Text'}</span>
+              <Type className="w-3.5 h-3.5" />
+              <span>{activeTool === 'add-text' ? 'Click Canvas' : 'Add Text'}</span>
             </button>
 
             <button
               type="button"
               onClick={() => setIsSigModalOpen(true)}
-              className="h-11 px-4 rounded-xl bg-[#0B0E0D] border border-[#232D29] hover:border-[#10B981] hover:text-[#10B981] text-xs sm:text-sm font-bold text-[#D1D5DB] flex items-center gap-2 transition-colors cursor-pointer"
+              className="h-9 px-3 rounded-lg bg-[#0B0E0D] border border-[#232D29] hover:border-[#10B981] hover:text-[#10B981] text-xs font-bold text-[#D1D5DB] flex items-center gap-1.5 transition-colors duration-150 cursor-pointer"
             >
-              <PenTool className="w-4 h-4 text-[#10B981]" />
-              <span>Add Signature</span>
+              <PenTool className="w-3.5 h-3.5 text-[#10B981]" />
+              <span>Signature</span>
             </button>
 
             <button
               type="button"
               onClick={() => imageInputRef.current && imageInputRef.current.click()}
-              className="h-11 px-4 rounded-xl bg-[#0B0E0D] border border-[#232D29] hover:border-[#10B981] hover:text-[#10B981] text-xs sm:text-sm font-bold text-[#D1D5DB] flex items-center gap-2 transition-colors cursor-pointer"
+              className="h-9 px-3 rounded-lg bg-[#0B0E0D] border border-[#232D29] hover:border-[#10B981] hover:text-[#10B981] text-xs font-bold text-[#D1D5DB] flex items-center gap-1.5 transition-colors duration-150 cursor-pointer"
             >
-              <ImageIcon className="w-4 h-4 text-[#10B981]" />
-              <span>Add Image</span>
+              <ImageIcon className="w-3.5 h-3.5 text-[#10B981]" />
+              <span>Image</span>
             </button>
-
-            <input
-              ref={imageInputRef}
-              type="file"
-              accept="image/png,image/jpeg,image/webp"
-              onChange={handleImageUpload}
-              className="hidden"
-            />
           </div>
 
-          {/* Right Toolbar Items: Zoom Controls + Page Navigator + Save CTA */}
-          <div className="flex items-center flex-wrap gap-2 sm:gap-3">
-            {/* Zoom Controls (50% - 200%) */}
-            <div className="flex items-center gap-1 text-xs font-bold text-[#D1D5DB] px-2 py-1.5 bg-[#0B0E0D] border border-[#232D29] rounded-xl">
+          <div className="flex items-center gap-2">
+            <div className="flex items-center gap-1 text-xs font-bold text-[#D1D5DB] px-2 py-1 bg-[#0B0E0D] border border-[#232D29] rounded-lg">
               <button
                 type="button"
                 disabled={zoom <= 50}
                 onClick={() => setZoom((z) => Math.max(50, z - 15))}
-                className="p-1 rounded hover:bg-[#1C2421] text-[#9CA3AF] hover:text-[#10B981] disabled:opacity-30 cursor-pointer transition-colors"
+                className="p-1 rounded hover:bg-[#1C2421] text-[#9CA3AF] hover:text-[#10B981] disabled:opacity-30 cursor-pointer transition-colors duration-150"
                 title="Zoom Out"
               >
                 <ZoomOut className="w-3.5 h-3.5" />
@@ -684,7 +687,7 @@ export default function VisualPdfEditor({ file, onSave, onCancel, isProcessing }
                 type="button"
                 onClick={() => setZoom(100)}
                 className="font-mono text-[11px] px-1 hover:text-[#10B981] cursor-pointer"
-                title="Click to reset zoom to 100%"
+                title="Reset zoom to 100%"
               >
                 {zoom}%
               </button>
@@ -692,7 +695,7 @@ export default function VisualPdfEditor({ file, onSave, onCancel, isProcessing }
                 type="button"
                 disabled={zoom >= 200}
                 onClick={() => setZoom((z) => Math.min(200, z + 15))}
-                className="p-1 rounded hover:bg-[#1C2421] text-[#9CA3AF] hover:text-[#10B981] disabled:opacity-30 cursor-pointer transition-colors"
+                className="p-1 rounded hover:bg-[#1C2421] text-[#9CA3AF] hover:text-[#10B981] disabled:opacity-30 cursor-pointer transition-colors duration-150"
                 title="Zoom In"
               >
                 <ZoomIn className="w-3.5 h-3.5" />
@@ -700,7 +703,7 @@ export default function VisualPdfEditor({ file, onSave, onCancel, isProcessing }
             </div>
 
             {totalPages > 1 && (
-              <div className="flex items-center gap-1.5 text-xs font-bold text-[#D1D5DB] px-3 py-1.5 bg-[#0B0E0D] border border-[#232D29] rounded-xl">
+              <div className="flex items-center gap-1.5 text-xs font-bold text-[#D1D5DB] px-2.5 py-1 bg-[#0B0E0D] border border-[#232D29] rounded-lg">
                 <button
                   type="button"
                   disabled={currentPage <= 1}
@@ -725,53 +728,52 @@ export default function VisualPdfEditor({ file, onSave, onCancel, isProcessing }
               </div>
             )}
 
-            {onCancel && (
+            {!hideActionButtons && onCancel && (
               <button
                 type="button"
                 disabled={isProcessing}
                 onClick={onCancel}
-                className="h-11 px-3.5 rounded-xl text-xs font-bold text-[#9CA3AF] hover:text-[#F9FAFB] hover:bg-[#1C2421] transition-colors cursor-pointer"
+                className="h-9 px-3 rounded-lg text-xs font-bold text-[#9CA3AF] hover:text-[#F9FAFB] hover:bg-[#1C2421] transition-colors duration-150 cursor-pointer"
               >
                 Cancel
               </button>
             )}
 
-            <motion.button
-              whileHover={{ scale: 1.02 }}
-              whileTap={{ scale: 0.98 }}
-              type="button"
-              disabled={isProcessing}
-              onClick={handleSaveDocument}
-              className="h-11 px-6 rounded-xl font-bold text-xs sm:text-sm bg-[#10B981] hover:bg-[#059669] text-[#050807] transition-all flex items-center gap-2 shadow-lg shadow-emerald-950/50 disabled:opacity-50 cursor-pointer"
-            >
-              {isProcessing ? (
-                <>
-                  <Loader2 className="w-4 h-4 animate-spin text-[#050807]" />
-                  <span>Saving PDF...</span>
-                </>
-              ) : (
-                <>
-                  <Download className="w-4 h-4" />
-                  <span>Save & Download PDF</span>
-                </>
-              )}
-            </motion.button>
+            {!hideActionButtons && (
+              <button
+                type="button"
+                disabled={isProcessing}
+                onClick={handleSaveDocument}
+                className="ui-interactive h-9 px-4 rounded-lg font-bold text-xs bg-[#10B981] hover:bg-[#059669] text-[#050807] flex items-center gap-1.5 disabled:opacity-50 cursor-pointer"
+              >
+                {isProcessing ? (
+                  <>
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    <span>Saving...</span>
+                  </>
+                ) : (
+                  <>
+                    <Download className="w-3.5 h-3.5" />
+                    <span>Save PDF</span>
+                  </>
+                )}
+              </button>
+            )}
           </div>
         </div>
 
-        {/* 2. Live Text Formatting Controls Bar */}
+        {/* Live Text Formatting Bar */}
         {selectedElement && (selectedElement.type === 'existing-text' || selectedElement.type === 'added-text') && (
-          <div className="pt-3 border-t border-[#232D29] flex flex-wrap items-center gap-3 bg-[#0B0E0D] p-2.5 rounded-xl animate-in fade-in duration-150">
+          <div className="pt-2.5 border-t border-[#232D29] flex flex-wrap items-center gap-2.5 bg-[#0B0E0D] p-2.5 rounded-lg">
             <span className="text-xs font-bold text-[#F9FAFB] flex items-center gap-1.5 shrink-0">
               <Type className="w-3.5 h-3.5 text-[#10B981]" />
-              {selectedElement.type === 'existing-text' ? 'Edit PDF Text:' : 'Text Formatting:'}
+              {selectedElement.type === 'existing-text' ? 'Edit Text:' : 'Format:'}
             </span>
 
-            {/* Font Family Selector */}
             <select
               value={selectedElement.font || 'Helvetica'}
               onChange={(e) => updateSelectedElement({ font: e.target.value })}
-              className="h-9 px-3 rounded-lg border border-[#232D29] text-xs bg-[#131816] text-[#F9FAFB] font-medium focus:outline-none focus:border-[#10B981] cursor-pointer"
+              className="h-8 px-2.5 rounded-lg border border-[#232D29] text-xs bg-[#131816] text-[#F9FAFB] font-medium focus:outline-none focus:border-[#10B981] cursor-pointer"
             >
               {FONT_FAMILIES.map((f) => (
                 <option key={f.value} value={f.value}>
@@ -780,11 +782,10 @@ export default function VisualPdfEditor({ file, onSave, onCancel, isProcessing }
               ))}
             </select>
 
-            {/* Font Size Selector */}
             <select
               value={selectedElement.fontSize || 16}
               onChange={(e) => updateSelectedElement({ fontSize: Number(e.target.value) })}
-              className="h-9 px-3 rounded-lg border border-[#232D29] text-xs bg-[#131816] text-[#F9FAFB] font-medium focus:outline-none focus:border-[#10B981] cursor-pointer"
+              className="h-8 px-2.5 rounded-lg border border-[#232D29] text-xs bg-[#131816] text-[#F9FAFB] font-medium focus:outline-none focus:border-[#10B981] cursor-pointer"
             >
               {FONT_SIZES.map((size) => (
                 <option key={size} value={size}>
@@ -793,15 +794,15 @@ export default function VisualPdfEditor({ file, onSave, onCancel, isProcessing }
               ))}
             </select>
 
-            {/* Bold / Italic Toggles */}
             <div className="flex items-center gap-1 pl-2 border-l border-[#232D29]">
               <button
                 type="button"
                 onClick={() => updateSelectedElement({ isBold: !selectedElement.isBold })}
-                className={`p-1.5 rounded-lg border transition-colors cursor-pointer ${selectedElement.isBold
-                  ? 'bg-[#10B981] text-[#050807] border-[#10B981]'
-                  : 'bg-[#131816] border-[#232D29] text-[#9CA3AF] hover:text-[#F9FAFB]'
-                  }`}
+                className={`p-1.5 rounded-lg border transition-colors duration-150 cursor-pointer ${
+                  selectedElement.isBold
+                    ? 'bg-[#10B981] text-[#050807] border-[#10B981]'
+                    : 'bg-[#131816] border-[#232D29] text-[#9CA3AF] hover:text-[#F9FAFB]'
+                }`}
                 title="Bold"
               >
                 <Bold className="w-3.5 h-3.5" />
@@ -810,33 +811,33 @@ export default function VisualPdfEditor({ file, onSave, onCancel, isProcessing }
               <button
                 type="button"
                 onClick={() => updateSelectedElement({ isItalic: !selectedElement.isItalic })}
-                className={`p-1.5 rounded-lg border transition-colors cursor-pointer ${selectedElement.isItalic
-                  ? 'bg-[#10B981] text-[#050807] border-[#10B981]'
-                  : 'bg-[#131816] border-[#232D29] text-[#9CA3AF] hover:text-[#F9FAFB]'
-                  }`}
+                className={`p-1.5 rounded-lg border transition-colors duration-150 cursor-pointer ${
+                  selectedElement.isItalic
+                    ? 'bg-[#10B981] text-[#050807] border-[#10B981]'
+                    : 'bg-[#131816] border-[#232D29] text-[#9CA3AF] hover:text-[#F9FAFB]'
+                }`}
                 title="Italic"
               >
                 <Italic className="w-3.5 h-3.5" />
               </button>
             </div>
 
-            {/* Font Color Swatches */}
             <div className="flex items-center gap-1.5 pl-2 border-l border-[#232D29]">
               {TEXT_COLORS.map((c) => (
                 <button
                   key={c.value}
                   type="button"
                   onClick={() => updateSelectedElement({ color: c.value })}
-                  className={`w-6 h-6 rounded-full border transition-transform cursor-pointer ${selectedElement.color === c.value ? 'scale-110 ring-2 ring-[#10B981]' : 'border-[#232D29]'
-                    }`}
+                  className={`w-5 h-5 rounded-full border transition-transform duration-150 cursor-pointer ${
+                    selectedElement.color === c.value ? 'scale-110 ring-2 ring-[#10B981]' : 'border-[#232D29]'
+                  }`}
                   style={{ backgroundColor: c.value }}
                   title={c.name}
                 />
               ))}
 
-              {/* Custom Hex Color Picker */}
               <label
-                className="relative flex items-center justify-center w-6 h-6 rounded-full border border-[#232D29] bg-[#131816] cursor-pointer overflow-hidden shadow-2xs hover:scale-105"
+                className="relative flex items-center justify-center w-5 h-5 rounded-full border border-[#232D29] bg-[#131816] cursor-pointer overflow-hidden"
                 title="Custom Color"
               >
                 <input
@@ -845,31 +846,76 @@ export default function VisualPdfEditor({ file, onSave, onCancel, isProcessing }
                   onChange={(e) => updateSelectedElement({ color: e.target.value })}
                   className="opacity-0 absolute inset-0 w-full h-full cursor-pointer"
                 />
-                <Pipette className="w-3.5 h-3.5 text-[#9CA3AF]" />
+                <Pipette className="w-3 h-3 text-[#9CA3AF]" />
               </label>
             </div>
 
-            {/* Delete / Clear button */}
             <button
               type="button"
               onClick={() => handleDeleteElement(selectedElement.id)}
-              className="ml-auto inline-flex items-center gap-1 text-xs font-semibold text-red-400 hover:text-red-300 p-1.5 rounded-lg hover:bg-red-950/30 transition-colors cursor-pointer"
+              className="ml-auto inline-flex items-center gap-1 text-xs font-semibold text-red-400 hover:text-red-300 px-2 py-1 rounded-lg hover:bg-red-950/30 transition-colors duration-150 cursor-pointer"
               title="Delete or erase text"
             >
               <Trash2 className="w-3.5 h-3.5" />
-              <span>{selectedElement.type === 'existing-text' ? 'Erase Text' : 'Remove'}</span>
+              <span>{selectedElement.type === 'existing-text' ? 'Erase' : 'Remove'}</span>
             </button>
           </div>
         )}
       </div>
 
-      {/* 2. Interactive PDF Canvas Workspace */}
-      <div className="w-full flex justify-center overflow-auto p-4 bg-[#0B0E0D] rounded-3xl border border-[#232D29] min-h-[500px]">
+      {/* Mobile Tap-to-Edit Inline Formatting Pill (only when a text span is selected on mobile) */}
+      {selectedElement && (selectedElement.type === 'existing-text' || selectedElement.type === 'added-text') && (
+        <div className="md:hidden w-full bg-[#131816] border border-[#232D29] rounded-xl p-2 flex items-center justify-between gap-2 overflow-x-auto">
+          <div className="flex items-center gap-1.5 shrink-0">
+            <select
+              value={selectedElement.fontSize || 16}
+              onChange={(e) => updateSelectedElement({ fontSize: Number(e.target.value) })}
+              className="min-h-[38px] px-2 rounded-lg border border-[#232D29] text-xs bg-[#0B0E0D] text-[#F9FAFB]"
+            >
+              {FONT_SIZES.map((size) => (
+                <option key={size} value={size}>{size}px</option>
+              ))}
+            </select>
+            <button
+              type="button"
+              onClick={() => updateSelectedElement({ isBold: !selectedElement.isBold })}
+              className={`min-h-[38px] min-w-[38px] rounded-lg border flex items-center justify-center ${
+                selectedElement.isBold ? 'bg-[#10B981] text-[#050807] border-[#10B981]' : 'bg-[#0B0E0D] border-[#232D29] text-[#9CA3AF]'
+              }`}
+              aria-label="Bold"
+            >
+              <Bold className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              onClick={() => updateSelectedElement({ isItalic: !selectedElement.isItalic })}
+              className={`min-h-[38px] min-w-[38px] rounded-lg border flex items-center justify-center ${
+                selectedElement.isItalic ? 'bg-[#10B981] text-[#050807] border-[#10B981]' : 'bg-[#0B0E0D] border-[#232D29] text-[#9CA3AF]'
+              }`}
+              aria-label="Italic"
+            >
+              <Italic className="w-4 h-4" />
+            </button>
+          </div>
+          <button
+            type="button"
+            onClick={() => handleDeleteElement(selectedElement.id)}
+            className="min-h-[38px] px-2.5 rounded-lg bg-red-950/40 text-red-300 text-xs font-bold flex items-center gap-1 shrink-0"
+          >
+            <Trash2 className="w-3.5 h-3.5" />
+            <span>{selectedElement.type === 'existing-text' ? 'Erase' : 'Delete'}</span>
+          </button>
+        </div>
+      )}
+
+      {/* Interactive PDF Canvas Workspace */}
+      <div className="w-full flex justify-center overflow-auto touch-pan-x touch-pan-y overscroll-contain p-2 sm:p-5 bg-[#0B0E0D] rounded-2xl border border-[#232D29] min-h-[420px] sm:min-h-[540px]">
         <div
           ref={canvasContainerRef}
           onClick={handleCanvasClick}
-          className={`relative bg-white shadow-2xl rounded-xl border border-[#232D29] overflow-hidden select-none origin-top transition-transform duration-100 ${activeTool === 'add-text' ? 'cursor-crosshair' : 'cursor-default'
-            }`}
+          className={`relative bg-white shadow-sm rounded-lg border border-[#232D29] overflow-hidden select-none origin-top ${
+            activeTool === 'add-text' ? 'cursor-crosshair' : 'cursor-default'
+          }`}
           style={{ width: 'fit-content', transform: `scale(${zoom / 100})` }}
         >
           {serverError && (
@@ -882,7 +928,7 @@ export default function VisualPdfEditor({ file, onSave, onCancel, isProcessing }
               <button
                 type="button"
                 onClick={loadDocumentFromServer}
-                className="mt-2 px-5 py-2.5 rounded-xl bg-[#10B981] hover:bg-[#059669] text-[#050807] font-bold text-xs transition-colors cursor-pointer"
+                className="min-h-[44px] mt-2 px-5 py-2.5 rounded-xl bg-[#10B981] hover:bg-[#059669] text-[#050807] font-bold text-xs transition-colors duration-150 cursor-pointer"
               >
                 Retry Connection
               </button>
@@ -890,23 +936,17 @@ export default function VisualPdfEditor({ file, onSave, onCancel, isProcessing }
           )}
 
           {isLoadingPage && !serverError && (
-            <div className="absolute inset-0 bg-[#0B0E0D]/80 z-20 flex flex-col items-center justify-center text-xs text-[#9CA3AF] space-y-2">
+            <div className="absolute inset-0 bg-[#0B0E0D]/85 z-20 flex flex-col items-center justify-center text-xs text-[#9CA3AF] space-y-2">
               <Loader2 className="w-7 h-7 animate-spin text-[#10B981]" />
-              <span className="font-semibold text-[#F9FAFB]">{statusMessage || 'Inspecting document on precision engine...'}</span>
+              <span className="font-semibold text-[#F9FAFB] px-4 text-center">{statusMessage || 'Loading document...'}</span>
             </div>
           )}
 
-          {/* Rendered PDF Page Canvas */}
-          <canvas
-            ref={canvasRef}
-            className="w-full block"
-          />
+          <canvas ref={canvasRef} className="w-full block max-w-full h-auto" />
 
-          {/* Interactive Text & Elements Layer */}
           {currentPageElements.map((el) => {
             const isSelected = selectedId === el.id;
 
-            // 1. Existing PDF Text Line: Click-to-Edit
             if (el.type === 'existing-text') {
               const isEditing = isSelected;
               const hasBeenModified = el.isModified;
@@ -926,12 +966,13 @@ export default function VisualPdfEditor({ file, onSave, onCancel, isProcessing }
                     height: `${el.elementHeight}px`,
                     zIndex: isEditing ? 35 : (hasBeenModified ? 25 : 15),
                   }}
-                  className={`group transition-all ${isEditing
-                    ? 'ring-2 ring-[#10B981] bg-white rounded-xs'
-                    : hasBeenModified
-                      ? 'rounded-xs shadow-2xs'
-                      : 'hover:outline hover:outline-1 hover:outline-[#10B981] cursor-text rounded-xs'
-                    }`}
+                  className={`group ${
+                    isEditing
+                      ? 'ring-2 ring-[#10B981] bg-white rounded-xs'
+                      : hasBeenModified
+                        ? 'rounded-xs'
+                        : 'hover:outline hover:outline-1 hover:outline-[#10B981] cursor-text rounded-xs'
+                  }`}
                 >
                   {isEditing ? (
                     <input
@@ -951,7 +992,6 @@ export default function VisualPdfEditor({ file, onSave, onCancel, isProcessing }
                       className="w-full h-full border-none outline-none px-1 font-medium cursor-text"
                     />
                   ) : hasBeenModified ? (
-                    // Display preview over clean background patch covering original text
                     <div
                       style={{
                         backgroundColor: el.bgColor || '#ffffff',
@@ -970,7 +1010,6 @@ export default function VisualPdfEditor({ file, onSave, onCancel, isProcessing }
               );
             }
 
-            // 2. Newly Added Text or Overlay Element
             return (
               <div
                 key={el.id}
@@ -985,10 +1024,10 @@ export default function VisualPdfEditor({ file, onSave, onCancel, isProcessing }
                   cursor: 'move',
                   zIndex: isSelected ? 40 : 20,
                 }}
-                className={`group flex items-center justify-center transition-shadow ${isSelected ? 'ring-2 ring-[#10B981] bg-emerald-500/10 rounded-xs' : 'hover:ring-1 hover:ring-emerald-400/50 rounded-xs'
-                  }`}
+                className={`group flex items-center justify-center ${
+                  isSelected ? 'ring-2 ring-[#10B981] bg-emerald-500/10 rounded-xs' : 'hover:ring-1 hover:ring-emerald-400/50 rounded-xs'
+                }`}
               >
-                {/* Delete handle */}
                 {isSelected && (
                   <button
                     type="button"
@@ -996,21 +1035,19 @@ export default function VisualPdfEditor({ file, onSave, onCancel, isProcessing }
                       e.stopPropagation();
                       handleDeleteElement(el.id);
                     }}
-                    className="absolute -top-3 -right-3 w-6 h-6 rounded-full bg-[#10B981] text-[#050807] flex items-center justify-center shadow-md hover:bg-red-600 hover:text-white transition-colors z-50 cursor-pointer"
+                    className="absolute -top-3 -right-3 w-7 h-7 rounded-full bg-[#10B981] text-[#050807] flex items-center justify-center hover:bg-red-600 hover:text-white transition-colors duration-150 z-50 cursor-pointer"
                     title="Remove item"
                   >
                     <X className="w-3.5 h-3.5" />
                   </button>
                 )}
 
-                {/* Move handle */}
                 {isSelected && (
-                  <div className="absolute -top-3 -left-3 w-6 h-6 rounded-full bg-[#131816] border border-[#232D29] text-[#10B981] flex items-center justify-center shadow-xs">
+                  <div className="absolute -top-3 -left-3 w-6 h-6 rounded-full bg-[#131816] border border-[#232D29] text-[#10B981] flex items-center justify-center">
                     <Move className="w-3 h-3" />
                   </div>
                 )}
 
-                {/* Render Content */}
                 {el.type === 'added-text' && (
                   <input
                     type="text"
@@ -1049,126 +1086,119 @@ export default function VisualPdfEditor({ file, onSave, onCancel, isProcessing }
         </div>
       </div>
 
-      {/* 3. Signature Creation Modal */}
-      <AnimatePresence>
-        {isSigModalOpen && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-xs">
-            <motion.div
-              initial={{ opacity: 0, scale: 0.95 }}
-              animate={{ opacity: 1, scale: 1 }}
-              exit={{ opacity: 0, scale: 0.95 }}
-              transition={{ duration: 0.2 }}
-              className="w-full max-w-lg bg-[#131816] rounded-3xl border border-[#232D29] p-6 sm:p-8 shadow-2xl space-y-5"
-            >
-              <div className="flex items-center justify-between border-b border-[#232D29] pb-4">
-                <h3 className="text-lg font-black text-[#F9FAFB]">Create Signature</h3>
-                <button
-                  type="button"
-                  onClick={() => setIsSigModalOpen(false)}
-                  className="p-1 rounded-lg text-[#9CA3AF] hover:text-[#F9FAFB] hover:bg-[#1C2421] cursor-pointer"
-                >
-                  <X className="w-5 h-5" />
-                </button>
-              </div>
+      {/* Signature Creation Modal */}
+      {isSigModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80">
+          <div className="w-full max-w-lg max-h-[90vh] overflow-y-auto bg-[#131816] rounded-2xl border border-[#232D29] p-5 sm:p-7 space-y-5">
+            <div className="flex items-center justify-between border-b border-[#232D29] pb-3.5">
+              <h3 className="text-base sm:text-lg font-black text-[#F9FAFB]">Create Signature</h3>
+              <button
+                type="button"
+                onClick={() => setIsSigModalOpen(false)}
+                className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-lg text-[#9CA3AF] hover:text-[#F9FAFB] hover:bg-[#1C2421] cursor-pointer"
+                aria-label="Close modal"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
 
-              {/* Mode Toggle */}
-              <div className="grid grid-cols-2 gap-2 p-1 bg-[#0B0E0D] rounded-xl border border-[#232D29]">
-                <button
-                  type="button"
-                  onClick={() => setSigMode('draw')}
-                  className={`py-2 text-xs font-bold rounded-lg transition-colors cursor-pointer ${sigMode === 'draw' ? 'bg-[#10B981] text-[#050807] shadow-xs' : 'text-[#9CA3AF] hover:text-[#F9FAFB]'
-                    }`}
-                >
-                  Draw Signature
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setSigMode('type')}
-                  className={`py-2 text-xs font-bold rounded-lg transition-colors cursor-pointer ${sigMode === 'type' ? 'bg-[#10B981] text-[#050807] shadow-xs' : 'text-[#9CA3AF] hover:text-[#F9FAFB]'
-                    }`}
-                >
-                  Type Signature
-                </button>
-              </div>
+            <div className="grid grid-cols-2 gap-2 p-1 bg-[#0B0E0D] rounded-xl border border-[#232D29]">
+              <button
+                type="button"
+                onClick={() => setSigMode('draw')}
+                className={`min-h-[44px] py-2 text-xs font-bold rounded-lg transition-colors duration-150 cursor-pointer ${
+                  sigMode === 'draw' ? 'bg-[#10B981] text-[#050807]' : 'text-[#9CA3AF] hover:text-[#F9FAFB]'
+                }`}
+              >
+                Draw Signature
+              </button>
+              <button
+                type="button"
+                onClick={() => setSigMode('type')}
+                className={`min-h-[44px] py-2 text-xs font-bold rounded-lg transition-colors duration-150 cursor-pointer ${
+                  sigMode === 'type' ? 'bg-[#10B981] text-[#050807]' : 'text-[#9CA3AF] hover:text-[#F9FAFB]'
+                }`}
+              >
+                Type Signature
+              </button>
+            </div>
 
-              {/* Drawing Area */}
-              {sigMode === 'draw' ? (
-                <div className="space-y-2">
-                  <div className="relative border-2 border-dashed border-[#232D29] rounded-2xl bg-white h-44 overflow-hidden touch-none">
-                    <canvas
-                      ref={sigCanvasRef}
-                      width={480}
-                      height={176}
-                      onMouseDown={startSigDrawing}
-                      onMouseMove={drawSig}
-                      onMouseUp={stopSigDrawing}
-                      onMouseLeave={stopSigDrawing}
-                      onTouchStart={startSigDrawing}
-                      onTouchMove={drawSig}
-                      onTouchEnd={stopSigDrawing}
-                      className="w-full h-full block cursor-crosshair"
-                    />
-                    {!hasDrawnSig && (
-                      <div className="absolute inset-0 flex items-center justify-center pointer-events-none text-xs text-gray-400">
-                        Sign here using mouse, stylus or touch
-                      </div>
-                    )}
-                  </div>
-                  <div className="flex justify-end">
-                    <button
-                      type="button"
-                      onClick={clearSigCanvas}
-                      className="text-xs font-bold text-[#9CA3AF] hover:text-red-400 flex items-center gap-1 cursor-pointer"
-                    >
-                      <Eraser className="w-3.5 h-3.5" />
-                      <span>Clear Pad</span>
-                    </button>
-                  </div>
+            {sigMode === 'draw' ? (
+              <div className="space-y-2">
+                <div className="relative border-2 border-dashed border-[#232D29] rounded-xl bg-white h-44 overflow-hidden touch-none">
+                  <canvas
+                    ref={sigCanvasRef}
+                    width={480}
+                    height={176}
+                    onMouseDown={startSigDrawing}
+                    onMouseMove={drawSig}
+                    onMouseUp={stopSigDrawing}
+                    onMouseLeave={stopSigDrawing}
+                    onTouchStart={startSigDrawing}
+                    onTouchMove={drawSig}
+                    onTouchEnd={stopSigDrawing}
+                    className="w-full h-full block cursor-crosshair"
+                  />
+                  {!hasDrawnSig && (
+                    <div className="absolute inset-0 flex items-center justify-center pointer-events-none text-xs text-gray-400">
+                      Sign here using mouse, stylus or touch
+                    </div>
+                  )}
                 </div>
-              ) : (
-                /* Typing Area */
-                <div className="space-y-4">
-                  <div>
-                    <label className="text-xs font-bold text-[#D1D5DB] block mb-1">Your Full Name:</label>
-                    <input
-                      type="text"
-                      value={typedSigName}
-                      onChange={(e) => setTypedSigName(e.target.value)}
-                      placeholder="e.g. Jane Doe"
-                      className="w-full h-11 px-3 rounded-xl border border-[#232D29] text-sm bg-[#0B0E0D] text-[#F9FAFB] focus:outline-none focus:border-[#10B981]"
-                    />
-                  </div>
-
-                  <div className="p-6 rounded-2xl bg-white border border-[#232D29] flex items-center justify-center min-h-[110px]">
-                    <span className="font-serif italic text-3xl text-gray-900 tracking-wide font-normal">
-                      {typedSigName || 'Signature Preview'}
-                    </span>
-                  </div>
+                <div className="flex justify-end">
+                  <button
+                    type="button"
+                    onClick={clearSigCanvas}
+                    className="min-h-[40px] px-2 text-xs font-bold text-[#9CA3AF] hover:text-red-400 flex items-center gap-1 cursor-pointer"
+                  >
+                    <Eraser className="w-3.5 h-3.5" />
+                    <span>Clear Pad</span>
+                  </button>
                 </div>
-              )}
-
-              {/* Modal Actions */}
-              <div className="flex items-center justify-end gap-3 pt-3 border-t border-[#232D29]">
-                <button
-                  type="button"
-                  onClick={() => setIsSigModalOpen(false)}
-                  className="px-4 py-2.5 rounded-xl text-xs font-bold text-[#9CA3AF] hover:bg-[#1C2421] hover:text-[#F9FAFB] cursor-pointer"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="button"
-                  onClick={handleInsertSignature}
-                  className="px-5 py-2.5 rounded-xl font-bold text-xs bg-[#10B981] hover:bg-[#059669] text-[#050807] flex items-center gap-1.5 shadow-lg shadow-emerald-950/50 cursor-pointer"
-                >
-                  <Check className="w-4 h-4" />
-                  <span>Insert Signature</span>
-                </button>
               </div>
-            </motion.div>
+            ) : (
+              <div className="space-y-4">
+                <div>
+                  <label className="text-xs font-bold text-[#D1D5DB] block mb-1">Your Full Name:</label>
+                  <input
+                    type="text"
+                    value={typedSigName}
+                    onChange={(e) => setTypedSigName(e.target.value)}
+                    placeholder="e.g. Jane Doe"
+                    className="w-full h-11 px-3 rounded-xl border border-[#232D29] text-sm bg-[#0B0E0D] text-[#F9FAFB] focus:outline-none focus:border-[#10B981]"
+                  />
+                </div>
+
+                <div className="p-6 rounded-xl bg-white border border-[#232D29] flex items-center justify-center min-h-[110px]">
+                  <span className="font-serif italic text-3xl text-gray-900 tracking-wide font-normal">
+                    {typedSigName || 'Signature Preview'}
+                  </span>
+                </div>
+              </div>
+            )}
+
+            <div className="flex items-center justify-end gap-3 pt-3 border-t border-[#232D29]">
+              <button
+                type="button"
+                onClick={() => setIsSigModalOpen(false)}
+                className="min-h-[44px] px-4 py-2.5 rounded-xl text-xs font-bold text-[#9CA3AF] hover:bg-[#1C2421] hover:text-[#F9FAFB] cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={handleInsertSignature}
+                className="ui-interactive min-h-[44px] px-5 py-2.5 rounded-xl font-bold text-xs bg-[#10B981] hover:bg-[#059669] text-[#050807] flex items-center gap-1.5 cursor-pointer"
+              >
+                <Check className="w-4 h-4" />
+                <span>Insert Signature</span>
+              </button>
+            </div>
           </div>
-        )}
-      </AnimatePresence>
+        </div>
+      )}
     </div>
   );
-}
+});
+
+export default VisualPdfEditor;
