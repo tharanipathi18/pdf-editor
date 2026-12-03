@@ -232,6 +232,8 @@ def _run_soffice_convert(soffice_cmd: str, job_dir: Path, in_path: Path) -> Path
     lo_profile_dir = job_dir / "lo_profile"
     if LO_TEMPLATE_PROFILE.exists():
         shutil.copytree(LO_TEMPLATE_PROFILE, lo_profile_dir, dirs_exist_ok=True)
+    else:
+        lo_profile_dir.mkdir(parents=True, exist_ok=True)
 
     user_install_uri = (
         f"file://{job_dir}/lo_profile"
