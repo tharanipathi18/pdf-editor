@@ -17,6 +17,7 @@ import json
 import logging
 import os
 import shutil
+import socket
 import subprocess
 import time
 import uuid
@@ -30,7 +31,7 @@ logging.basicConfig(
 logger = logging.getLogger("doompdf")
 
 import pymupdf as fitz
-from fastapi import BackgroundTasks, FastAPI, File, Form, HTTPException, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, Response
 from pdf2docx import Converter
@@ -39,6 +40,9 @@ MAX_UPLOAD = 50 * 1024 * 1024  # 50 MB
 MAX_SEMAPHORE_WAIT_S = 30
 MAX_PAGES_INSPECT = 100
 LO_TEMPLATE_PROFILE = Path("/opt/lo_template_profile")
+UNO_HOST = "127.0.0.1"
+UNO_PORT = 2002
+UNO_CONVERT_SCRIPT = Path(__file__).resolve().parent / "uno_convert.py"
 
 semaphore = asyncio.Semaphore(1)
 
@@ -61,11 +65,20 @@ app.add_middleware(
 # Zero-retention helpers
 # ---------------------------------------------------------------------------
 
+def get_temp_base() -> Path:
+    """Use /dev/shm on Linux to avoid disk I/O, falling back to /tmp or %TEMP%."""
+    if os.name == "nt":
+        return Path(os.environ.get("TEMP", "C:\\temp"))
+    shm = Path("/dev/shm")
+    if shm.is_dir() and os.access(shm, os.W_OK):
+        return shm
+    return Path("/tmp")
+
+
 def make_job_dir() -> Path:
-    """Create isolated temp directory in /tmp/doompdf_<uuid4>/."""
+    """Create isolated temp directory in /dev/shm/doompdf_<uuid4>/ (or /tmp fallback)."""
     job_id = uuid.uuid4().hex
-    temp_base = Path("/tmp") if os.name != "nt" else Path(os.environ.get("TEMP", "C:\\temp"))
-    job_dir = temp_base / f"doompdf_{job_id}"
+    job_dir = get_temp_base() / f"doompdf_{job_id}"
     job_dir.mkdir(parents=True, exist_ok=True)
     return job_dir
 
@@ -124,12 +137,12 @@ async def acquire_semaphore_slot():
         )
 
 
-# Background Janitor: purge /tmp/doompdf_* older than 3 minutes
+# Background Janitor: purge doompdf_* dirs older than 3 minutes
 async def janitor_task():
     while True:
         await asyncio.sleep(60)
         try:
-            temp_base = Path("/tmp") if os.name != "nt" else Path(os.environ.get("TEMP", "C:\\temp"))
+            temp_base = get_temp_base()
             threshold = time.time() - 180  # 3 minutes
             for d in temp_base.glob("doompdf_*"):
                 try:
@@ -211,24 +224,89 @@ def map_to_standard_font(orig_font: str, is_bold: bool, is_italic: bool) -> str:
 async def health_check():
     """Client pre-flight check and HF Spaces wakeup probe."""
     soffice_path = shutil.which("soffice")
+    uno_warm = _is_uno_listener_ready()
+    if uno_warm:
+        word_engine = "LibreOffice UNO Listener (warm)"
+    elif soffice_path:
+        word_engine = "LibreOffice Headless"
+    else:
+        word_engine = "LibreOffice binary not found"
     return JSONResponse({
         "status": "ok",
         "service": "DOOM PDF Precision Hybrid Engine",
         "version": "2.0.0",
         "engines": {
             "pdf_to_word": "pdf2docx layout engine",
-            "word_to_pdf": "LibreOffice Headless" if soffice_path else "LibreOffice binary not found",
+            "word_to_pdf": word_engine,
             "pdf_editor": "PyMuPDF (fitz) redact-and-reinsert"
         }
     })
 
 
 # ---------------------------------------------------------------------------
-# Route 1: Word to PDF (LibreOffice Headless)
+# Route 1: Word to PDF (Persistent LibreOffice UNO Listener + Headless Fallback)
 # ---------------------------------------------------------------------------
+
+def _is_uno_listener_ready(host: str = UNO_HOST, port: int = UNO_PORT, timeout: float = 0.25) -> bool:
+    """Return True when the background soffice UNO listener is accepting connections."""
+    try:
+        with socket.create_connection((host, port), timeout=timeout):
+            return True
+    except OSError:
+        return False
+
+
+def _find_uno_python() -> Optional[str]:
+    """Locate Python interpreter with python3-uno (system python3 on Debian/Ubuntu)."""
+    for candidate in ("/usr/bin/python3", shutil.which("python3")):
+        if candidate and os.path.exists(candidate):
+            return candidate
+    return None
+
+
+def _try_uno_convert(in_path: Path, out_pdf: Path, timeout: int = 110) -> bool:
+    """Convert via the persistent LibreOffice listener on 127.0.0.1:2002."""
+    if not UNO_CONVERT_SCRIPT.exists() or not _is_uno_listener_ready():
+        return False
+    uno_python = _find_uno_python()
+    if not uno_python:
+        return False
+
+    t0 = time.monotonic()
+    logger.info("uno_convert started: input=%s (elapsed=0.00s)", in_path.name)
+    try:
+        res = subprocess.run(
+            [uno_python, str(UNO_CONVERT_SCRIPT), str(in_path), str(out_pdf)],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            timeout=timeout,
+        )
+    except subprocess.TimeoutExpired:
+        elapsed = time.monotonic() - t0
+        logger.error("uno_convert timed out after %.2fs (limit=%ss)", elapsed, timeout)
+        raise TimeoutError(f"LibreOffice conversion timed out after {timeout} seconds.")
+
+    elapsed = time.monotonic() - t0
+    if res.returncode == 0 and out_pdf.exists() and out_pdf.stat().st_size > 0:
+        logger.info("uno_convert finished: returncode=0 elapsed=%.2fs", elapsed)
+        return True
+
+    err_msg = res.stderr.decode("utf-8", errors="ignore").strip()
+    logger.warning(
+        "uno_convert failed (code=%s, elapsed=%.2fs): %s; falling back to direct soffice",
+        res.returncode,
+        elapsed,
+        err_msg[:300],
+    )
+    return False
+
 
 def _run_soffice_convert(soffice_cmd: str, job_dir: Path, in_path: Path) -> Path:
     """Synchronous worker executed via asyncio.to_thread."""
+    out_pdf = job_dir / f"{in_path.stem}.pdf"
+    if _try_uno_convert(in_path, out_pdf, timeout=110):
+        return out_pdf
+
     lo_profile_dir = job_dir / "lo_profile"
     if LO_TEMPLATE_PROFILE.exists():
         shutil.copytree(LO_TEMPLATE_PROFILE, lo_profile_dir, dirs_exist_ok=True)
@@ -309,7 +387,6 @@ def _run_soffice_convert(soffice_cmd: str, job_dir: Path, in_path: Path) -> Path
 
 @app.post("/api/word-to-pdf")
 async def convert_word_to_pdf(
-    background_tasks: BackgroundTasks,
     file: UploadFile = File(...)
 ):
     lower_filename = (file.filename or "").lower()
@@ -350,9 +427,6 @@ async def convert_word_to_pdf(
         out_pdf_path = await asyncio.to_thread(_run_soffice_convert, soffice_path, job_dir, in_path)
 
         pdf_bytes = out_pdf_path.read_bytes()
-        background_tasks.add_task(cleanup, job_dir)
-        semaphore.release()
-
         stem = Path(file.filename or "document").stem
         return Response(
             content=pdf_bytes,
@@ -361,17 +435,15 @@ async def convert_word_to_pdf(
         )
 
     except TimeoutError as te:
-        cleanup(job_dir)
-        semaphore.release()
         raise HTTPException(status_code=504, detail=str(te))
     except HTTPException:
-        cleanup(job_dir)
-        semaphore.release()
         raise
     except Exception as exc:
-        cleanup(job_dir)
-        semaphore.release()
         raise HTTPException(status_code=500, detail=f"Word to PDF conversion failed: {str(exc)}")
+    finally:
+        if job_dir and job_dir.exists():
+            shutil.rmtree(job_dir, ignore_errors=True)
+        semaphore.release()
 
 
 # ---------------------------------------------------------------------------
@@ -389,7 +461,6 @@ def _run_pdf2docx_convert(in_pdf: Path, out_docx: Path):
 
 @app.post("/api/pdf-to-word")
 async def convert_pdf_to_word(
-    background_tasks: BackgroundTasks,
     file: UploadFile = File(...)
 ):
     lower_filename = (file.filename or "").lower()
@@ -424,9 +495,6 @@ async def convert_pdf_to_word(
             raise HTTPException(status_code=500, detail="Conversion generated an empty Word document.")
 
         docx_bytes = out_docx.read_bytes()
-        background_tasks.add_task(cleanup, job_dir)
-        semaphore.release()
-
         stem = Path(file.filename or "document").stem
         return Response(
             content=docx_bytes,
@@ -435,13 +503,13 @@ async def convert_pdf_to_word(
         )
 
     except HTTPException:
-        cleanup(job_dir)
-        semaphore.release()
         raise
     except Exception as exc:
-        cleanup(job_dir)
-        semaphore.release()
         raise HTTPException(status_code=500, detail=f"PDF to Word conversion failed: {str(exc)}")
+    finally:
+        if job_dir and job_dir.exists():
+            shutil.rmtree(job_dir, ignore_errors=True)
+        semaphore.release()
 
 
 # ---------------------------------------------------------------------------
@@ -523,19 +591,16 @@ async def inspect_pdf(file: UploadFile = File(...)):
         in_pdf.write_bytes(content)
 
         pages_data = await asyncio.to_thread(_run_inspect_pdf, in_pdf)
-
-        cleanup(job_dir)
-        semaphore.release()
         return JSONResponse({"pages": pages_data})
 
     except HTTPException:
-        cleanup(job_dir)
-        semaphore.release()
         raise
     except Exception as exc:
-        cleanup(job_dir)
-        semaphore.release()
         raise HTTPException(status_code=500, detail=f"PDF inspection failed: {str(exc)}")
+    finally:
+        if job_dir and job_dir.exists():
+            shutil.rmtree(job_dir, ignore_errors=True)
+        semaphore.release()
 
 
 # ---------------------------------------------------------------------------
@@ -634,7 +699,6 @@ def _run_apply_edits(in_pdf: Path, out_pdf: Path, edits_list: List[Dict[str, Any
 
 @app.post("/api/apply-pdf-edits")
 async def apply_pdf_edits(
-    background_tasks: BackgroundTasks,
     file: UploadFile = File(...),
     edits: str = Form(...)
 ):
@@ -666,9 +730,6 @@ async def apply_pdf_edits(
             raise HTTPException(status_code=500, detail="Edited PDF generation failed.")
 
         pdf_bytes = out_pdf.read_bytes()
-        background_tasks.add_task(cleanup, job_dir)
-        semaphore.release()
-
         stem = Path(file.filename or "document").stem
         return Response(
             content=pdf_bytes,
@@ -677,13 +738,13 @@ async def apply_pdf_edits(
         )
 
     except HTTPException:
-        cleanup(job_dir)
-        semaphore.release()
         raise
     except Exception as exc:
-        cleanup(job_dir)
-        semaphore.release()
         raise HTTPException(status_code=500, detail=f"Applying PDF edits failed: {str(exc)}")
+    finally:
+        if job_dir and job_dir.exists():
+            shutil.rmtree(job_dir, ignore_errors=True)
+        semaphore.release()
 
 
 if __name__ == "__main__":
