@@ -66,17 +66,14 @@ app.add_middleware(
 # ---------------------------------------------------------------------------
 
 def get_temp_base() -> Path:
-    """Use /dev/shm on Linux to avoid disk I/O, falling back to /tmp or %TEMP%."""
+    """Use /tmp on Linux to avoid consuming /dev/shm RAM, or %TEMP% on Windows."""
     if os.name == "nt":
         return Path(os.environ.get("TEMP", "C:\\temp"))
-    shm = Path("/dev/shm")
-    if shm.is_dir() and os.access(shm, os.W_OK):
-        return shm
     return Path("/tmp")
 
 
 def make_job_dir() -> Path:
-    """Create isolated temp directory in /dev/shm/doompdf_<uuid4>/ (or /tmp fallback)."""
+    """Create isolated temp directory in /tmp/doompdf_<uuid4>/."""
     job_id = uuid.uuid4().hex
     job_dir = get_temp_base() / f"doompdf_{job_id}"
     job_dir.mkdir(parents=True, exist_ok=True)
@@ -222,22 +219,15 @@ def map_to_standard_font(orig_font: str, is_bold: bool, is_italic: bool) -> str:
 @app.get("/")
 @app.get("/health")
 async def health_check():
-    """Client pre-flight check and HF Spaces wakeup probe."""
+    """Client pre-flight check and Render wakeup probe (must not block on UNO socket)."""
     soffice_path = shutil.which("soffice")
-    uno_warm = _is_uno_listener_ready()
-    if uno_warm:
-        word_engine = "LibreOffice UNO Listener (warm)"
-    elif soffice_path:
-        word_engine = "LibreOffice Headless"
-    else:
-        word_engine = "LibreOffice binary not found"
     return JSONResponse({
         "status": "ok",
         "service": "DOOM PDF Precision Hybrid Engine",
         "version": "2.0.0",
         "engines": {
             "pdf_to_word": "pdf2docx layout engine",
-            "word_to_pdf": word_engine,
+            "word_to_pdf": "LibreOffice Headless" if soffice_path else "LibreOffice binary not found",
             "pdf_editor": "PyMuPDF (fitz) redact-and-reinsert"
         }
     })

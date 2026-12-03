@@ -1,0 +1,1 @@
+ignore-missing-imports = ["pymupdf", "pdf2docx", "uno", "com.sun.star.*"]
