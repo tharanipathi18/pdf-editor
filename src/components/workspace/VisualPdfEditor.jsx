@@ -27,6 +27,8 @@ import {
 } from 'lucide-react';
 import { getPdfLayoutOnServer } from '../../services/serverApi.js';
 import { loadPdfDocument } from '../../engines/pdfjsSetup.js';
+import { resolveOutputFilename, splitFilename } from '../../utils/formatters.js';
+import EditableFileName from '../common/EditableFileName.jsx';
 
 const BASE_PDF_SCALE = 1.35;
 
@@ -132,7 +134,17 @@ const InlineParagraphTextarea = ({
 };
 
 const VisualPdfEditor = forwardRef(function VisualPdfEditor(
-  { file, toolId = 'edit-pdf', onSave, onCancel, isProcessing, hideActionButtons = false, onStateChange },
+  {
+    file,
+    toolId = 'edit-pdf',
+    onSave,
+    onCancel,
+    isProcessing,
+    hideActionButtons = false,
+    onStateChange,
+    outputFileStem,
+    onOutputFileStemChange,
+  },
   ref
 ) {
   const isEditTextTool = toolId === 'edit-pdf';
@@ -161,6 +173,27 @@ const VisualPdfEditor = forwardRef(function VisualPdfEditor(
   const [redoStack, setRedoStack] = useState([]);
   const lastTypingUndoAtRef = useRef(0);
   const lastTypingTargetRef = useRef(null);
+
+  const [localFileState, setLocalFileState] = useState(() => ({
+    sourceName: file?.name,
+    stem: splitFilename(file?.name, '.pdf').stem,
+  }));
+
+  const derivedLocalStem =
+    localFileState.sourceName === file?.name
+      ? localFileState.stem
+      : splitFilename(file?.name, '.pdf').stem;
+
+  const effectiveFileStem = outputFileStem !== undefined ? outputFileStem : derivedLocalStem;
+  const handleFileStemChange = useCallback(
+    (nextStem) => {
+      setLocalFileState({ sourceName: file?.name, stem: nextStem });
+      if (onOutputFileStemChange) {
+        onOutputFileStemChange(nextStem);
+      }
+    },
+    [file?.name, onOutputFileStemChange]
+  );
 
   useEffect(() => {
     if (zoom === renderedZoom) return undefined;
@@ -792,8 +825,9 @@ const VisualPdfEditor = forwardRef(function VisualPdfEditor(
     onSave({
       elements: scaledElements,
       canvasDimensionsByPage: canvasDimensions,
+      outputFilename: resolveOutputFilename(effectiveFileStem, '.pdf'),
     });
-  }, [onSave, elements, canvasDimensions, effectiveScale]);
+  }, [onSave, elements, canvasDimensions, effectiveScale, effectiveFileStem]);
 
   useImperativeHandle(ref, () => ({
     save: handleSaveDocument,
@@ -960,6 +994,16 @@ const VisualPdfEditor = forwardRef(function VisualPdfEditor(
                   <ChevronRight className="w-4 h-4" />
                 </button>
               </div>
+            )}
+
+            {!hideActionButtons && (
+              <EditableFileName
+                stem={effectiveFileStem}
+                extension=".pdf"
+                onChange={handleFileStemChange}
+                compact
+                inputWidthClass="w-24 sm:w-36"
+              />
             )}
 
             {!hideActionButtons && onCancel && (

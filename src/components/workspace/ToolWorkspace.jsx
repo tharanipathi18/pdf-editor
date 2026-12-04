@@ -6,7 +6,6 @@ import {
   Download,
   Check,
   ArrowRight,
-  FileCheck,
   Loader2,
   AlertCircle,
   Plus,
@@ -35,8 +34,9 @@ import ProcessedDocumentPreview from './ProcessedDocumentPreview';
 import ToolIcon from '../common/ToolIcon';
 import { TOOLS_REGISTRY } from '../../config/toolsRegistry';
 import { executeToolEngine } from '../../engines';
-import { formatBytes } from '../../utils/formatters';
+import { formatBytes, resolveOutputFilename, splitFilename } from '../../utils/formatters';
 import { APP_CONFIG } from '../../config/appConfig';
+import EditableFileName from '../common/EditableFileName.jsx';
 
 const VISUAL_STUDIO_TOOLS = ['edit-pdf', 'sign-pdf'];
 
@@ -108,6 +108,10 @@ export default function ToolWorkspace({ tool, activePdfFile = null, onActivePdfC
   // Stage state machine: 'upload' | 'editor' | 'configure' | 'download'
   const [stage, setStage] = useState(() => (shouldAutoOpenTransferred ? 'editor' : 'upload'));
   const [files, setFiles] = useState(() => (shouldAutoOpenTransferred ? [activePdfFile] : []));
+  const [customFileStem, setCustomFileStem] = useState(() =>
+    shouldAutoOpenTransferred ? splitFilename(activePdfFile?.name, '.pdf').stem : ''
+  );
+  const [outputExt, setOutputExt] = useState('.pdf');
   const [isProcessing, setIsProcessing] = useState(false);
   const [processingStatus, setProcessingStatus] = useState(null);
   const [errorMsg, setErrorMsg] = useState(null);
@@ -210,6 +214,9 @@ export default function ToolWorkspace({ tool, activePdfFile = null, onActivePdfC
 
     const finalFileList = tool.multipleFiles ? [...files, ...newFiles] : [newFiles[0]];
     setFiles(finalFileList);
+    if (finalFileList.length === 1 && finalFileList[0]?.name) {
+      setCustomFileStem(splitFilename(finalFileList[0].name, '.pdf').stem);
+    }
     if (onActivePdfChange && finalFileList[0] && isPdfBlobOrName(finalFileList[0], finalFileList[0].name)) {
       onActivePdfChange(finalFileList[0]);
     }
@@ -292,16 +299,26 @@ export default function ToolWorkspace({ tool, activePdfFile = null, onActivePdfC
       }
 
       const url = URL.createObjectURL(result.blob);
-      const outputPdfFile = !result.isZip && isPdfBlobOrName(result.blob, result.filename)
-        ? toPdfFile(result.blob, result.filename)
+      const resolvedExt = result.isZip ? '.zip' : splitFilename(result.filename, '.pdf').ext;
+      const initialStem = extraConfig?.outputFilename
+        ? splitFilename(extraConfig.outputFilename, resolvedExt).stem
+        : (files.length === 1 && files[0]?.name
+            ? splitFilename(files[0].name, resolvedExt).stem
+            : splitFilename(result.filename, resolvedExt).stem);
+      const initialFullName = resolveOutputFilename(initialStem, resolvedExt);
+
+      const outputPdfFile = !result.isZip && isPdfBlobOrName(result.blob, initialFullName)
+        ? toPdfFile(result.blob, initialFullName)
         : null;
       if (outputPdfFile && onActivePdfChange) {
         onActivePdfChange(outputPdfFile);
       }
 
+      setCustomFileStem(initialStem);
+      setOutputExt(resolvedExt);
       setDownloadUrl(url);
       setDownloadInfo({
-        filename: result.filename,
+        filename: initialFullName,
         size: result.blob.size,
         stats: result.stats || null,
         isZip: result.isZip || false,
@@ -325,15 +342,21 @@ export default function ToolWorkspace({ tool, activePdfFile = null, onActivePdfC
       URL.revokeObjectURL(downloadUrlRef.current);
     }
     const url = URL.createObjectURL(result.blob);
-    const outputPdfFile = isPdfBlobOrName(result.blob, result.filename)
-      ? toPdfFile(result.blob, result.filename)
+    const resolvedExt = splitFilename(result.filename, '.pdf').ext;
+    const initialStem = splitFilename(result.filename, resolvedExt).stem;
+    const initialFullName = resolveOutputFilename(initialStem, resolvedExt);
+
+    const outputPdfFile = isPdfBlobOrName(result.blob, initialFullName)
+      ? toPdfFile(result.blob, initialFullName)
       : null;
     if (outputPdfFile && onActivePdfChange) {
       onActivePdfChange(outputPdfFile);
     }
+    setCustomFileStem(initialStem);
+    setOutputExt(resolvedExt);
     setDownloadUrl(url);
     setDownloadInfo({
-      filename: result.filename,
+      filename: initialFullName,
       size: result.blob.size,
       stats: null,
       isZip: false,
@@ -344,26 +367,33 @@ export default function ToolWorkspace({ tool, activePdfFile = null, onActivePdfC
     setMobileSheetTab(null);
   }, [onActivePdfChange]);
 
-  const handleVisualEditorSave = useCallback(async ({ elements, canvasDimensionsByPage }) => {
+  const handleVisualEditorSave = useCallback(async ({ elements, canvasDimensionsByPage, outputFilename }) => {
     await handleStartProcess({
       elements,
       canvasDimensionsByPage,
+      outputFilename,
     });
   }, [files, configState, downloadUrl]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const resolvedDownloadFilename = downloadInfo
+    ? resolveOutputFilename(customFileStem, outputExt)
+    : '';
 
   const isPdfOutput = Boolean(
     stage === 'download' &&
       downloadInfo &&
       !downloadInfo.isZip &&
-      isPdfBlobOrName(downloadInfo.blob, downloadInfo.filename)
+      isPdfBlobOrName(downloadInfo.blob, resolvedDownloadFilename || downloadInfo.filename)
   );
 
   const handleEditOutputPdf = useCallback(() => {
     if (!downloadInfo?.blob) return;
-    const targetFile = downloadInfo.pdfFile || toPdfFile(downloadInfo.blob, downloadInfo.filename);
+    const targetName = resolvedDownloadFilename || downloadInfo.filename;
+    const targetFile = toPdfFile(downloadInfo.blob, targetName);
     if (onActivePdfChange) {
       onActivePdfChange(targetFile);
     }
+    setCustomFileStem(splitFilename(targetName, '.pdf').stem);
     if (tool.id === 'edit-pdf') {
       if (downloadUrlRef.current) {
         URL.revokeObjectURL(downloadUrlRef.current);
@@ -375,7 +405,7 @@ export default function ToolWorkspace({ tool, activePdfFile = null, onActivePdfC
       return;
     }
     navigate('/edit-pdf', { state: { autoOpenEditor: true } });
-  }, [downloadInfo, onActivePdfChange, tool.id, navigate]);
+  }, [downloadInfo, resolvedDownloadFilename, onActivePdfChange, tool.id, navigate]);
 
   const handleReset = () => {
     if (downloadUrl) {
@@ -384,6 +414,8 @@ export default function ToolWorkspace({ tool, activePdfFile = null, onActivePdfC
     }
     setDownloadInfo(null);
     setFiles([]);
+    setCustomFileStem('');
+    setOutputExt('.pdf');
     if (onActivePdfChange) {
       onActivePdfChange(null);
     }
@@ -427,7 +459,7 @@ export default function ToolWorkspace({ tool, activePdfFile = null, onActivePdfC
   };
 
   const activeDocLabel = (() => {
-    if (stage === 'download' && downloadInfo?.filename) return downloadInfo.filename;
+    if (stage === 'download' && resolvedDownloadFilename) return resolvedDownloadFilename;
     if (files.length === 1) return files[0].name;
     if (files.length > 1) return `${files.length} files loaded`;
     return tool.title;
@@ -564,6 +596,8 @@ export default function ToolWorkspace({ tool, activePdfFile = null, onActivePdfC
             isProcessing={isProcessing}
             hideActionButtons
             onStateChange={setEditorState}
+            outputFileStem={customFileStem}
+            onOutputFileStemChange={setCustomFileStem}
           />
         </div>
       )}
@@ -670,7 +704,7 @@ export default function ToolWorkspace({ tool, activePdfFile = null, onActivePdfC
               <ProcessedDocumentPreview
                 ref={previewRef}
                 blob={downloadInfo.blob}
-                filename={downloadInfo.filename}
+                filename={resolvedDownloadFilename}
                 downloadUrl={downloadUrl}
                 isZip={downloadInfo.isZip}
                 password={configState?.password || null}
@@ -716,19 +750,23 @@ export default function ToolWorkspace({ tool, activePdfFile = null, onActivePdfC
                   </div>
                 )}
 
-                <div className="p-3 rounded-xl border border-[#232D29] bg-[#0B0E0D] flex items-center justify-between text-xs text-[#F9FAFB] text-left">
-                  <div className="flex items-center gap-2 min-w-0 pr-2">
-                    <FileCheck className="w-4 h-4 text-[#10B981] shrink-0" />
-                    <span className="font-mono font-semibold truncate">{downloadInfo.filename}</span>
+                <div className="space-y-1.5 text-left">
+                  <div className="flex items-center justify-between text-[11px] font-mono text-[#9CA3AF] px-0.5">
+                    <span>Output filename</span>
+                    <span>{formatBytes(downloadInfo.size)}</span>
                   </div>
-                  <span className="text-xs text-[#9CA3AF] shrink-0">{formatBytes(downloadInfo.size)}</span>
+                  <EditableFileName
+                    stem={customFileStem}
+                    extension={outputExt}
+                    onChange={setCustomFileStem}
+                  />
                 </div>
 
                 <div className="space-y-2.5">
                   <div className={isPdfOutput ? 'grid grid-cols-1 sm:grid-cols-2 gap-2.5' : ''}>
                     <a
                       href={downloadUrl}
-                      download={downloadInfo.filename}
+                      download={resolvedDownloadFilename}
                       className="ui-interactive w-full min-h-[48px] inline-flex items-center justify-center gap-2 px-4 rounded-xl font-brand font-black text-xs sm:text-sm tracking-wider bg-[#10B981] hover:bg-[#059669] text-[#050807] transition-colors duration-150 cursor-pointer"
                     >
                       <Download className="w-4 h-4 stroke-[2.5]" />
@@ -864,7 +902,7 @@ export default function ToolWorkspace({ tool, activePdfFile = null, onActivePdfC
               )}
               <a
                 href={downloadUrl}
-                download={downloadInfo.filename}
+                download={resolvedDownloadFilename}
                 className="ui-interactive h-9 px-4 rounded-lg bg-[#10B981] hover:bg-[#059669] text-[#050807] text-xs font-black inline-flex items-center gap-1.5 transition-colors duration-150 cursor-pointer"
               >
                 <Download className="w-3.5 h-3.5" />
@@ -872,15 +910,26 @@ export default function ToolWorkspace({ tool, activePdfFile = null, onActivePdfC
               </a>
             </div>
           ) : (
-            <button
-              type="button"
-              disabled={isProcessing}
-              onClick={handlePrimaryExport}
-              className="ui-interactive h-9 px-4 rounded-lg bg-[#10B981] hover:bg-[#059669] text-[#050807] text-xs font-black inline-flex items-center gap-1.5 transition-colors duration-150 disabled:opacity-50 cursor-pointer"
-            >
-              {isProcessing ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Download className="w-3.5 h-3.5" />}
-              <span>{getPrimaryActionLabel()}</span>
-            </button>
+            <div className="flex items-center gap-2">
+              {stage === 'editor' && (
+                <EditableFileName
+                  stem={customFileStem}
+                  extension=".pdf"
+                  onChange={setCustomFileStem}
+                  compact
+                  inputWidthClass="w-28 lg:w-40"
+                />
+              )}
+              <button
+                type="button"
+                disabled={isProcessing}
+                onClick={handlePrimaryExport}
+                className="ui-interactive h-9 px-4 rounded-lg bg-[#10B981] hover:bg-[#059669] text-[#050807] text-xs font-black inline-flex items-center gap-1.5 transition-colors duration-150 disabled:opacity-50 cursor-pointer"
+              >
+                {isProcessing ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Download className="w-3.5 h-3.5" />}
+                <span>{getPrimaryActionLabel()}</span>
+              </button>
+            </div>
           )}
         </div>
       </header>
@@ -966,7 +1015,7 @@ export default function ToolWorkspace({ tool, activePdfFile = null, onActivePdfC
               )}
               <a
                 href={downloadUrl}
-                download={downloadInfo.filename}
+                download={resolvedDownloadFilename}
                 className="ui-interactive min-h-[40px] px-3.5 rounded-lg bg-[#10B981] text-[#050807] text-xs font-black inline-flex items-center gap-1.5"
               >
                 <Download className="w-3.5 h-3.5" />
@@ -1175,14 +1224,22 @@ export default function ToolWorkspace({ tool, activePdfFile = null, onActivePdfC
                     </button>
                   </div>
 
+                  {(stage === 'editor' || (stage === 'download' && downloadInfo)) && (
+                    <EditableFileName
+                      stem={customFileStem}
+                      extension={stage === 'download' ? outputExt : '.pdf'}
+                      onChange={setCustomFileStem}
+                    />
+                  )}
+
                   {stage === 'download' && downloadUrl && downloadInfo ? (
                     <a
                       href={downloadUrl}
-                      download={downloadInfo.filename}
+                      download={resolvedDownloadFilename}
                       className="ui-interactive w-full min-h-[48px] rounded-xl bg-[#10B981] text-[#050807] text-sm font-black flex items-center justify-center gap-2"
                     >
                       <Download className="w-4 h-4" />
-                      <span>Download {downloadInfo.filename}</span>
+                      <span className="truncate">Download {resolvedDownloadFilename}</span>
                     </a>
                   ) : (
                     <button
