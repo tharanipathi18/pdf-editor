@@ -11,8 +11,15 @@ Verifies:
 
 import io
 import json
+import sys
+from pathlib import Path
 from fastapi.testclient import TestClient
 import pymupdf as fitz
+
+SERVER_DIR = str(Path(__file__).resolve().parent)
+if SERVER_DIR not in sys.path:
+    sys.path.insert(0, SERVER_DIR)
+
 from app import app, MAX_UPLOAD
 
 client = TestClient(app)
@@ -133,26 +140,16 @@ def test_concurrency_queue():
 
 def test_soffice_convert_flags_env_and_timeout():
     import logging
-    import subprocess
     import tempfile
-    from pathlib import Path
+    from typing import Any, Dict, List, Optional
     from unittest.mock import patch
     from app import _run_soffice_convert, semaphore
 
     assert semaphore._value == 1
 
-    captured = {}
-
-    class DummyProc:
-        def __init__(self, cmd, stdout, stderr, env, start_new_session):
-            captured["cmd"] = cmd
-            captured["env"] = env
-            self.returncode = 0
-
-        def communicate(self, timeout=None):
-            captured["timeout"] = timeout
-            Path(captured["outdir"], "input.pdf").write_bytes(b"%PDF-1.4 test")
-            return b"", b""
+    captured_cmd: List[str] = []
+    captured_env: Dict[str, str] = {}
+    captured_timeout: Optional[float] = None
 
     with tempfile.TemporaryDirectory() as tmpdir:
         tmp_root = Path(tmpdir)
@@ -164,12 +161,30 @@ def test_soffice_convert_flags_env_and_timeout():
         job_dir.mkdir()
         in_path = job_dir / "input.docx"
         in_path.write_bytes(b"PK\x03\x04dummy")
-        captured["outdir"] = job_dir
 
-        log_records = []
+        class DummyProc:
+            def __init__(
+                self,
+                cmd: List[str],
+                stdout: Any,
+                stderr: Any,
+                env: Dict[str, str],
+                start_new_session: bool,
+            ) -> None:
+                captured_cmd.extend(cmd)
+                captured_env.update(env)
+                self.returncode = 0
+
+            def communicate(self, timeout: Optional[float] = None) -> tuple[bytes, bytes]:
+                nonlocal captured_timeout
+                captured_timeout = timeout
+                (job_dir / "input.pdf").write_bytes(b"%PDF-1.4 test")
+                return b"", b""
+
+        log_records: List[str] = []
 
         class ListHandler(logging.Handler):
-            def emit(self, record):
+            def emit(self, record: logging.LogRecord) -> None:
                 log_records.append(self.format(record))
 
         logger = logging.getLogger("doompdf")
@@ -183,7 +198,6 @@ def test_soffice_convert_flags_env_and_timeout():
 
         assert (job_dir / "lo_profile" / "user" / "registrymodifications.xcu").exists()
         assert out_pdf.name == "input.pdf"
-        cmd = captured["cmd"]
         for flag in [
             "--headless",
             "--invisible",
@@ -195,11 +209,11 @@ def test_soffice_convert_flags_env_and_timeout():
             "--convert-to",
             "pdf",
         ]:
-            assert flag in cmd, f"Missing flag {flag}"
-        assert any(arg.startswith("-env:UserInstallation=file://") and arg.endswith("/lo_profile") for arg in cmd)
-        assert captured["env"]["SAL_USE_VCLPLUGIN"] == "svp"
-        assert captured["env"]["SAL_DISABLESKIA"] == "1"
-        assert captured["timeout"] == 300
+            assert flag in captured_cmd, f"Missing flag {flag}"
+        assert any(arg.startswith("-env:UserInstallation=file://") and arg.endswith("/lo_profile") for arg in captured_cmd)
+        assert captured_env["SAL_USE_VCLPLUGIN"] == "svp"
+        assert captured_env["SAL_DISABLESKIA"] == "1"
+        assert captured_timeout == 300
         assert any("soffice started" in msg and "elapsed=" in msg for msg in log_records)
         assert any("soffice finished" in msg and "elapsed=" in msg for msg in log_records)
 
@@ -245,6 +259,7 @@ def test_async_jobs_and_chunked_pdf_to_word():
 
         assert status_data is not None and status_data["status"] == "done", status_data
         job_dir = JOBS[job_id]["job_dir"]
+        assert isinstance(job_dir, Path)
 
         dl_res = c.get(f"/api/jobs/{job_id}/download")
         assert dl_res.status_code == 200
@@ -254,7 +269,7 @@ def test_async_jobs_and_chunked_pdf_to_word():
         assert job_id not in JOBS
 
         # 3. Enqueue Word -> PDF async job (mocked soffice execution)
-        def fake_soffice_convert(soffice_cmd, jdir, in_path):
+        def fake_soffice_convert(soffice_cmd: str, jdir: Path, in_path: Path) -> Path:
             out_pdf = jdir / "input.pdf"
             out_pdf.write_bytes(b"%PDF-1.4\n%%EOF\n")
             return out_pdf
@@ -267,14 +282,15 @@ def test_async_jobs_and_chunked_pdf_to_word():
             assert w2p_res.status_code == 202
             w2p_job_id = w2p_res.json()["job_id"]
 
+            w2p_poll_res = None
             for _ in range(50):
-                poll_res = c.get(f"/api/jobs/{w2p_job_id}")
-                assert poll_res.status_code == 200
-                if poll_res.json()["status"] != "processing":
+                w2p_poll_res = c.get(f"/api/jobs/{w2p_job_id}")
+                assert w2p_poll_res.status_code == 200
+                if w2p_poll_res.json()["status"] != "processing":
                     break
                 time.sleep(0.05)
 
-            assert poll_res.json()["status"] == "done"
+            assert w2p_poll_res is not None and w2p_poll_res.json()["status"] == "done"
             w2p_dl = c.get(f"/api/jobs/{w2p_job_id}/download")
             assert w2p_dl.status_code == 200
             assert w2p_dl.content.startswith(b"%PDF-")

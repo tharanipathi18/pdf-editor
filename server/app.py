@@ -16,6 +16,7 @@ Features:
 import asyncio
 import base64
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import asynccontextmanager
 import gc
 import json
 import logging
@@ -57,10 +58,25 @@ CONVERSION_EXECUTOR = ThreadPoolExecutor(max_workers=1, thread_name_prefix="doom
 JOBS: dict[str, dict] = {}
 JOBS_LOCK = threading.Lock()
 
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    """Manage background janitor lifecycle without deprecated on_event hooks."""
+    janitor = asyncio.create_task(janitor_task())
+    try:
+        yield
+    finally:
+        janitor.cancel()
+        try:
+            await janitor
+        except asyncio.CancelledError:
+            pass
+
+
 app = FastAPI(
     title="DOOM PDF Hybrid API",
     description="High-fidelity document conversion and editing engine with zero retention",
     version="2.0.0",
+    lifespan=lifespan,
 )
 
 app.add_middleware(
@@ -192,11 +208,6 @@ async def janitor_task():
                     pass
         except Exception:
             pass
-
-
-@app.on_event("startup")
-async def on_startup():
-    asyncio.create_task(janitor_task())
 
 
 # ---------------------------------------------------------------------------
