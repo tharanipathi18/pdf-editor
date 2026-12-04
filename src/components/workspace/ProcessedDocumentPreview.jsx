@@ -39,6 +39,7 @@ const ProcessedDocumentPreview = forwardRef(function ProcessedDocumentPreview({
   const [numPages, setNumPages] = useState(1);
   const [currentPage, setCurrentPage] = useState(1);
   const [zoomScale, setZoomScale] = useState(1.0);
+  const [renderedZoomScale, setRenderedZoomScale] = useState(1.0);
   const [isLoading, setIsLoading] = useState(true);
   const [renderError, setRenderError] = useState(null);
   const [isFullscreen, setIsFullscreen] = useState(false);
@@ -143,6 +144,14 @@ const ProcessedDocumentPreview = forwardRef(function ProcessedDocumentPreview({
   }, [fileType, blob, loadPdf]);
 
   useEffect(() => {
+    if (zoomScale === renderedZoomScale) return undefined;
+    const timer = setTimeout(() => {
+      setRenderedZoomScale(zoomScale);
+    }, 120);
+    return () => clearTimeout(timer);
+  }, [zoomScale, renderedZoomScale]);
+
+  useEffect(() => {
     if (fileType !== 'pdf' || !pdfDocInstance || isEncrypted) return;
     let isCancelled = false;
 
@@ -159,18 +168,26 @@ const ProcessedDocumentPreview = forwardRef(function ProcessedDocumentPreview({
 
         const page = await pdfDocInstance.getPage(currentPage);
         if (isCancelled) return;
-        const viewport = page.getViewport({ scale: zoomScale });
+        const viewport = page.getViewport({ scale: renderedZoomScale });
         const canvas = canvasRef.current;
         if (!canvas) return;
 
-        canvas.width = viewport.width;
-        canvas.height = viewport.height;
+        const outputScale = Math.min(Math.max(window.devicePixelRatio || 1, 2), 3);
+        canvas.width = Math.max(1, Math.floor(viewport.width * outputScale));
+        canvas.height = Math.max(1, Math.floor(viewport.height * outputScale));
+        canvas.style.width = `${Math.floor(viewport.width)}px`;
+        canvas.style.height = `${Math.floor(viewport.height)}px`;
+
         const ctx = canvas.getContext('2d');
+        if (!ctx) return;
+        ctx.setTransform(1, 0, 0, 1, 0, 0);
         ctx.clearRect(0, 0, canvas.width, canvas.height);
 
+        const transform = outputScale !== 1 ? [outputScale, 0, 0, outputScale, 0, 0] : null;
         const task = page.render({
           canvasContext: ctx,
           viewport,
+          transform,
         });
         renderTaskRef.current = task;
         await task.promise;
@@ -195,7 +212,7 @@ const ProcessedDocumentPreview = forwardRef(function ProcessedDocumentPreview({
         renderTaskRef.current = null;
       }
     };
-  }, [fileType, pdfDocInstance, currentPage, zoomScale, isEncrypted]);
+  }, [fileType, pdfDocInstance, currentPage, renderedZoomScale, isEncrypted]);
 
   useEffect(() => {
     if (fileType !== 'docx' || !blob) return;
@@ -423,7 +440,7 @@ const ProcessedDocumentPreview = forwardRef(function ProcessedDocumentPreview({
       {/* Preview Canvas */}
       <div
         ref={previewScrollContainerRef}
-        className="flex-1 min-h-[380px] sm:min-h-[440px] max-h-[640px] overflow-auto touch-pan-x touch-pan-y overscroll-contain bg-[#0B0E0D] p-3 sm:p-6 flex items-center justify-center relative select-none"
+        className="flex-1 min-h-[380px] sm:min-h-[440px] max-h-[640px] overflow-auto touch-pan-x touch-pan-y overscroll-contain bg-[#0B0E0D] p-3 sm:p-6 flex relative select-none"
       >
         {isLoading && (
           <div className="absolute inset-0 bg-[#0B0E0D]/90 flex flex-col items-center justify-center gap-3 z-20">
@@ -485,10 +502,10 @@ const ProcessedDocumentPreview = forwardRef(function ProcessedDocumentPreview({
         )}
 
         {fileType === 'pdf' && !isEncrypted && !renderError && (
-          <div className="relative inline-block">
+          <div className="relative inline-block m-auto shrink-0">
             <canvas
               ref={canvasRef}
-              className="bg-white rounded-lg shadow-sm border border-stone-300 max-w-full h-auto block mx-auto"
+              className="bg-white rounded-lg shadow-sm border border-stone-300 block mx-auto"
             />
           </div>
         )}
@@ -520,10 +537,12 @@ const ProcessedDocumentPreview = forwardRef(function ProcessedDocumentPreview({
                   className="max-h-[440px] max-w-full object-contain rounded-lg border border-stone-300 bg-white"
                 />
               ) : zipFiles[activeZipFileIndex]?.type === 'pdf' ? (
-                <canvas
-                  ref={canvasRef}
-                  className="bg-white rounded-lg border border-stone-300 max-w-full h-auto block mx-auto"
-                />
+                <div className="overflow-auto max-w-full">
+                  <canvas
+                    ref={canvasRef}
+                    className="bg-white rounded-lg border border-stone-300 block mx-auto"
+                  />
+                </div>
               ) : (
                 <div className="text-center p-8 space-y-2">
                   <FileText className="w-12 h-12 text-[#10B981] mx-auto" />

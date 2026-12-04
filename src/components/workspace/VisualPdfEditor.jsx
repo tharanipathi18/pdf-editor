@@ -155,13 +155,22 @@ const VisualPdfEditor = forwardRef(function VisualPdfEditor(
   const [selectedId, setSelectedId] = useState(null);
   const [activeTool, setActiveTool] = useState('select');
   const [zoom, setZoom] = useState(100);
+  const [renderedZoom, setRenderedZoom] = useState(100);
 
   const [undoStack, setUndoStack] = useState([]);
   const [redoStack, setRedoStack] = useState([]);
   const lastTypingUndoAtRef = useRef(0);
   const lastTypingTargetRef = useRef(null);
 
-  const effectiveScale = BASE_PDF_SCALE * (zoom / 100);
+  useEffect(() => {
+    if (zoom === renderedZoom) return undefined;
+    const timer = setTimeout(() => {
+      setRenderedZoom(zoom);
+    }, 120);
+    return () => clearTimeout(timer);
+  }, [zoom, renderedZoom]);
+
+  const effectiveScale = BASE_PDF_SCALE * (renderedZoom / 100);
 
   const pushToUndo = useCallback((prevElements) => {
     setUndoStack((stack) => [...stack.slice(-25), prevElements]);
@@ -417,33 +426,36 @@ const VisualPdfEditor = forwardRef(function VisualPdfEditor(
           } catch {
             // ignore cancellation
           }
+          renderTaskRef.current = null;
         }
 
         const page = await pdfDoc.getPage(currentPage);
         if (isCancelled) return;
 
         const viewport = page.getViewport({ scale: effectiveScale });
-        const dpr = Math.min(window.devicePixelRatio || 1, 2);
-        canvas.width = Math.max(1, Math.round(viewport.width * dpr));
-        canvas.height = Math.max(1, Math.round(viewport.height * dpr));
-        canvas.style.width = `${viewport.width}px`;
-        canvas.style.height = `${viewport.height}px`;
+        const outputScale = Math.min(Math.max(window.devicePixelRatio || 1, 2), 3);
+        canvas.width = Math.max(1, Math.floor(viewport.width * outputScale));
+        canvas.height = Math.max(1, Math.floor(viewport.height * outputScale));
+        canvas.style.width = `${Math.floor(viewport.width)}px`;
+        canvas.style.height = `${Math.floor(viewport.height)}px`;
 
         const ctx = canvas.getContext('2d', { willReadFrequently: true });
         if (!ctx) return;
-        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-        ctx.clearRect(0, 0, viewport.width, viewport.height);
+        ctx.setTransform(1, 0, 0, 1, 0, 0);
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
 
-        const task = page.render({ canvasContext: ctx, viewport });
+        const transform = outputScale !== 1 ? [outputScale, 0, 0, outputScale, 0, 0] : null;
+        const task = page.render({ canvasContext: ctx, viewport, transform });
         renderTaskRef.current = task;
         await task.promise;
+        renderTaskRef.current = null;
 
         if (!isCancelled) {
           setCanvasDimensions((prev) => ({
             ...prev,
             [currentPage]: {
-              width: viewport.width,
-              height: viewport.height,
+              width: Math.floor(viewport.width),
+              height: Math.floor(viewport.height),
             },
           }));
           setIsLoadingPage(false);
