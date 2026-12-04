@@ -4,7 +4,7 @@ import { getToolBySlug } from '../config/toolsRegistry';
 import ToolWorkspace from '../components/workspace/ToolWorkspace';
 import { AlertCircle, ArrowLeft } from 'lucide-react';
 
-export default function DynamicToolPage() {
+export default function DynamicToolPage({ activePdfFile = null, onActivePdfChange = null }) {
   const { slug } = useParams();
   const tool = getToolBySlug(slug);
 
@@ -34,5 +34,12 @@ export default function DynamicToolPage() {
   }
 
   // Passing key={slug} guarantees component remount and clean state reset upon URL route change
-  return <ToolWorkspace key={slug} tool={tool} />;
+  return (
+    <ToolWorkspace
+      key={slug}
+      tool={tool}
+      activePdfFile={activePdfFile}
+      onActivePdfChange={onActivePdfChange}
+    />
+  );
 }

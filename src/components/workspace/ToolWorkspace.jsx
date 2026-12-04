@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import {
   ArrowLeft,
   ArrowLeftRight,
@@ -13,6 +13,7 @@ import {
   UploadCloud,
   RotateCcw,
   PenTool,
+  PenLine,
   Layers,
   X,
   ChevronLeft,
@@ -38,6 +39,21 @@ import { formatBytes } from '../../utils/formatters';
 import { APP_CONFIG } from '../../config/appConfig';
 
 const VISUAL_STUDIO_TOOLS = ['edit-pdf', 'sign-pdf'];
+
+function isPdfBlobOrName(blobOrFile, filename = '') {
+  const lowerName = (filename || blobOrFile?.name || '').toLowerCase();
+  const mime = (blobOrFile?.type || '').toLowerCase();
+  return lowerName.endsWith('.pdf') || mime === 'application/pdf';
+}
+
+function toPdfFile(blobOrFile, suggestedName = 'document.pdf') {
+  const rawName = suggestedName || blobOrFile?.name || 'document.pdf';
+  const pdfName = rawName.toLowerCase().endsWith('.pdf') ? rawName : `${rawName.replace(/\.[^/.]+$/, '')}.pdf`;
+  return new File([blobOrFile], pdfName, {
+    type: 'application/pdf',
+    lastModified: Date.now(),
+  });
+}
 
 const WORKSPACE_TOOL_GROUPS = [
   {
@@ -82,12 +98,16 @@ function BrandShieldMark() {
   );
 }
 
-export default function ToolWorkspace({ tool }) {
+export default function ToolWorkspace({ tool, activePdfFile = null, onActivePdfChange = null }) {
   const navigate = useNavigate();
+  const location = useLocation();
+  const shouldAutoOpenTransferred = Boolean(
+    tool.id === 'edit-pdf' && location.state?.autoOpenEditor && activePdfFile
+  );
 
   // Stage state machine: 'upload' | 'editor' | 'configure' | 'download'
-  const [stage, setStage] = useState('upload');
-  const [files, setFiles] = useState([]);
+  const [stage, setStage] = useState(() => (shouldAutoOpenTransferred ? 'editor' : 'upload'));
+  const [files, setFiles] = useState(() => (shouldAutoOpenTransferred ? [activePdfFile] : []));
   const [isProcessing, setIsProcessing] = useState(false);
   const [processingStatus, setProcessingStatus] = useState(null);
   const [errorMsg, setErrorMsg] = useState(null);
@@ -95,6 +115,12 @@ export default function ToolWorkspace({ tool }) {
   const [downloadInfo, setDownloadInfo] = useState(null);
   const [downloadUrl, setDownloadUrl] = useState(null);
   const [isWindowDragging, setIsWindowDragging] = useState(false);
+
+  useEffect(() => {
+    if (shouldAutoOpenTransferred) {
+      navigate(location.pathname, { replace: true, state: null });
+    }
+  }, [shouldAutoOpenTransferred, location.pathname, navigate]);
 
   // Synced document state from VisualPdfEditor or ProcessedDocumentPreview
   const [editorState, setEditorState] = useState({
@@ -184,6 +210,9 @@ export default function ToolWorkspace({ tool }) {
 
     const finalFileList = tool.multipleFiles ? [...files, ...newFiles] : [newFiles[0]];
     setFiles(finalFileList);
+    if (onActivePdfChange && finalFileList[0] && isPdfBlobOrName(finalFileList[0], finalFileList[0].name)) {
+      onActivePdfChange(finalFileList[0]);
+    }
 
     if (finalFileList.length > 0) {
       if (VISUAL_STUDIO_TOOLS.includes(tool.id)) {
@@ -263,6 +292,13 @@ export default function ToolWorkspace({ tool }) {
       }
 
       const url = URL.createObjectURL(result.blob);
+      const outputPdfFile = !result.isZip && isPdfBlobOrName(result.blob, result.filename)
+        ? toPdfFile(result.blob, result.filename)
+        : null;
+      if (outputPdfFile && onActivePdfChange) {
+        onActivePdfChange(outputPdfFile);
+      }
+
       setDownloadUrl(url);
       setDownloadInfo({
         filename: result.filename,
@@ -270,6 +306,7 @@ export default function ToolWorkspace({ tool }) {
         stats: result.stats || null,
         isZip: result.isZip || false,
         blob: result.blob,
+        pdfFile: outputPdfFile,
       });
 
       setStage('download');
@@ -288,6 +325,12 @@ export default function ToolWorkspace({ tool }) {
       URL.revokeObjectURL(downloadUrlRef.current);
     }
     const url = URL.createObjectURL(result.blob);
+    const outputPdfFile = isPdfBlobOrName(result.blob, result.filename)
+      ? toPdfFile(result.blob, result.filename)
+      : null;
+    if (outputPdfFile && onActivePdfChange) {
+      onActivePdfChange(outputPdfFile);
+    }
     setDownloadUrl(url);
     setDownloadInfo({
       filename: result.filename,
@@ -295,10 +338,11 @@ export default function ToolWorkspace({ tool }) {
       stats: null,
       isZip: false,
       blob: result.blob,
+      pdfFile: outputPdfFile,
     });
     setStage('download');
     setMobileSheetTab(null);
-  }, []);
+  }, [onActivePdfChange]);
 
   const handleVisualEditorSave = useCallback(async ({ elements, canvasDimensionsByPage }) => {
     await handleStartProcess({
@@ -307,6 +351,32 @@ export default function ToolWorkspace({ tool }) {
     });
   }, [files, configState, downloadUrl]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  const isPdfOutput = Boolean(
+    stage === 'download' &&
+      downloadInfo &&
+      !downloadInfo.isZip &&
+      isPdfBlobOrName(downloadInfo.blob, downloadInfo.filename)
+  );
+
+  const handleEditOutputPdf = useCallback(() => {
+    if (!downloadInfo?.blob) return;
+    const targetFile = downloadInfo.pdfFile || toPdfFile(downloadInfo.blob, downloadInfo.filename);
+    if (onActivePdfChange) {
+      onActivePdfChange(targetFile);
+    }
+    if (tool.id === 'edit-pdf') {
+      if (downloadUrlRef.current) {
+        URL.revokeObjectURL(downloadUrlRef.current);
+      }
+      setDownloadUrl(null);
+      setDownloadInfo(null);
+      setFiles([targetFile]);
+      setStage('editor');
+      return;
+    }
+    navigate('/edit-pdf', { state: { autoOpenEditor: true } });
+  }, [downloadInfo, onActivePdfChange, tool.id, navigate]);
+
   const handleReset = () => {
     if (downloadUrl) {
       URL.revokeObjectURL(downloadUrl);
@@ -314,6 +384,9 @@ export default function ToolWorkspace({ tool }) {
     }
     setDownloadInfo(null);
     setFiles([]);
+    if (onActivePdfChange) {
+      onActivePdfChange(null);
+    }
     setStage('upload');
     setIsProcessing(false);
     setProcessingStatus(null);
@@ -602,6 +675,7 @@ export default function ToolWorkspace({ tool }) {
                 isZip={downloadInfo.isZip}
                 password={configState?.password || null}
                 onPageStateChange={setPreviewState}
+                onEditPdf={isPdfOutput ? handleEditOutputPdf : null}
                 onBackToEdit={() => {
                   if (VISUAL_STUDIO_TOOLS.includes(tool.id)) {
                     setStage('editor');
@@ -651,14 +725,27 @@ export default function ToolWorkspace({ tool }) {
                 </div>
 
                 <div className="space-y-2.5">
-                  <a
-                    href={downloadUrl}
-                    download={downloadInfo.filename}
-                    className="ui-interactive w-full min-h-[48px] inline-flex items-center justify-center gap-2 px-6 rounded-xl font-brand font-black text-xs sm:text-sm tracking-wider bg-[#10B981] hover:bg-[#059669] text-[#050807] transition-colors duration-150 cursor-pointer"
-                  >
-                    <Download className="w-4 h-4 stroke-[2.5]" />
-                    <span>Download {downloadInfo.isZip ? 'ZIP' : (tool.id === 'pdf-to-word' ? 'Word (.docx)' : 'PDF')}</span>
-                  </a>
+                  <div className={isPdfOutput ? 'grid grid-cols-1 sm:grid-cols-2 gap-2.5' : ''}>
+                    <a
+                      href={downloadUrl}
+                      download={downloadInfo.filename}
+                      className="ui-interactive w-full min-h-[48px] inline-flex items-center justify-center gap-2 px-4 rounded-xl font-brand font-black text-xs sm:text-sm tracking-wider bg-[#10B981] hover:bg-[#059669] text-[#050807] transition-colors duration-150 cursor-pointer"
+                    >
+                      <Download className="w-4 h-4 stroke-[2.5]" />
+                      <span>Download {downloadInfo.isZip ? 'ZIP' : (tool.id === 'pdf-to-word' ? 'Word (.docx)' : 'PDF')}</span>
+                    </a>
+
+                    {isPdfOutput && (
+                      <button
+                        type="button"
+                        onClick={handleEditOutputPdf}
+                        className="ui-interactive w-full min-h-[48px] inline-flex items-center justify-center gap-2 px-4 rounded-xl font-brand font-black text-xs sm:text-sm tracking-wider bg-[#1C2421] hover:bg-[#232D29] text-[#10B981] border border-[#10B981]/60 transition-colors duration-150 cursor-pointer"
+                      >
+                        <PenLine className="w-4 h-4" />
+                        <span>Edit PDF</span>
+                      </button>
+                    )}
+                  </div>
 
                   <button
                     type="button"
@@ -764,14 +851,26 @@ export default function ToolWorkspace({ tool }) {
           </div>
 
           {stage === 'download' && downloadUrl && downloadInfo ? (
-            <a
-              href={downloadUrl}
-              download={downloadInfo.filename}
-              className="ui-interactive h-9 px-4 rounded-lg bg-[#10B981] hover:bg-[#059669] text-[#050807] text-xs font-black inline-flex items-center gap-1.5 transition-colors duration-150 cursor-pointer"
-            >
-              <Download className="w-3.5 h-3.5" />
-              <span>Download</span>
-            </a>
+            <div className="flex items-center gap-2">
+              {isPdfOutput && (
+                <button
+                  type="button"
+                  onClick={handleEditOutputPdf}
+                  className="ui-interactive h-9 px-3.5 rounded-lg bg-[#1C2421] hover:bg-[#232D29] border border-[#10B981]/60 text-[#10B981] text-xs font-bold inline-flex items-center gap-1.5 transition-colors duration-150 cursor-pointer"
+                >
+                  <PenLine className="w-3.5 h-3.5" />
+                  <span>Edit PDF</span>
+                </button>
+              )}
+              <a
+                href={downloadUrl}
+                download={downloadInfo.filename}
+                className="ui-interactive h-9 px-4 rounded-lg bg-[#10B981] hover:bg-[#059669] text-[#050807] text-xs font-black inline-flex items-center gap-1.5 transition-colors duration-150 cursor-pointer"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>Download</span>
+              </a>
+            </div>
           ) : (
             <button
               type="button"
@@ -854,14 +953,26 @@ export default function ToolWorkspace({ tool }) {
           </Link>
 
           {stage === 'download' && downloadUrl && downloadInfo ? (
-            <a
-              href={downloadUrl}
-              download={downloadInfo.filename}
-              className="ui-interactive min-h-[40px] px-3.5 rounded-lg bg-[#10B981] text-[#050807] text-xs font-black inline-flex items-center gap-1.5 shrink-0"
-            >
-              <Download className="w-3.5 h-3.5" />
-              <span>Download</span>
-            </a>
+            <div className="flex items-center gap-1.5 shrink-0">
+              {isPdfOutput && (
+                <button
+                  type="button"
+                  onClick={handleEditOutputPdf}
+                  className="ui-interactive min-h-[40px] px-3 rounded-lg bg-[#1C2421] border border-[#10B981]/60 text-[#10B981] text-xs font-bold inline-flex items-center gap-1"
+                >
+                  <PenLine className="w-3.5 h-3.5" />
+                  <span>Edit PDF</span>
+                </button>
+              )}
+              <a
+                href={downloadUrl}
+                download={downloadInfo.filename}
+                className="ui-interactive min-h-[40px] px-3.5 rounded-lg bg-[#10B981] text-[#050807] text-xs font-black inline-flex items-center gap-1.5"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>Download</span>
+              </a>
+            </div>
           ) : (
             <button
               type="button"

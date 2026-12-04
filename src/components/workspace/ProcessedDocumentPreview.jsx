@@ -1,4 +1,12 @@
-import React, { useState, useEffect, useRef, useCallback, forwardRef, useImperativeHandle } from 'react';
+import React, {
+  useState,
+  useEffect,
+  useRef,
+  useCallback,
+  useMemo,
+  forwardRef,
+  useImperativeHandle,
+} from 'react';
 import {
   ChevronLeft,
   ChevronRight,
@@ -8,151 +16,123 @@ import {
   Minimize2,
   Eye,
   FileText,
-  Layers,
   Lock,
   AlertCircle,
   ExternalLink,
-  CheckCircle2
+  CheckCircle2,
+  PenLine,
+  Download,
 } from 'lucide-react';
 import JSZip from 'jszip';
-import { renderPageToCanvas, pdfjsLib } from '../../engines/pdfjsSetup';
+import { pdfjsLib } from '../../engines/pdfjsSetup';
 import { formatBytes } from '../../utils/formatters';
 
-const ProcessedDocumentPreview = forwardRef(function ProcessedDocumentPreview({
-  blob,
-  filename = 'document',
-  downloadUrl,
-  isZip = false,
-  password = null,
-  onBackToEdit = null,
-  onPageStateChange = null,
-}, ref) {
-  const lowerName = (filename || '').toLowerCase();
-  const mime = (blob?.type || '').toLowerCase();
-  const fileType = (() => {
-    if (isZip || lowerName.endsWith('.zip') || mime.includes('zip')) return 'zip';
-    if (lowerName.endsWith('.docx') || mime.includes('wordprocessingml') || mime.includes('officedocument')) return 'docx';
-    if (lowerName.endsWith('.jpg') || lowerName.endsWith('.jpeg') || lowerName.endsWith('.png') || mime.startsWith('image/')) return 'image';
-    return 'pdf';
-  })();
-
-  const [numPages, setNumPages] = useState(1);
-  const [currentPage, setCurrentPage] = useState(1);
-  const [zoomScale, setZoomScale] = useState(1.0);
-  const [renderedZoomScale, setRenderedZoomScale] = useState(1.0);
-  const [isLoading, setIsLoading] = useState(true);
-  const [renderError, setRenderError] = useState(null);
-  const [isFullscreen, setIsFullscreen] = useState(false);
-  const [thumbnails, setThumbnails] = useState([]);
-  const [pdfDocInstance, setPdfDocInstance] = useState(null);
-
-  const [zipFiles, setZipFiles] = useState([]);
-  const [activeZipFileIndex, setActiveZipFileIndex] = useState(0);
-
-  const [isEncrypted, setIsEncrypted] = useState(false);
-  const [unlockPassword, setUnlockPassword] = useState(password || '');
-  const [unlockError, setUnlockError] = useState(null);
-
+function LazyPdfPage({
+  pdfDoc,
+  pageNumber,
+  zoomScale,
+  defaultSize,
+  scrollRootRef,
+  registerPageRef,
+  onVisibleRatioChange,
+}) {
+  const containerRef = useRef(null);
   const canvasRef = useRef(null);
-  const docxContainerRef = useRef(null);
-  const previewScrollContainerRef = useRef(null);
   const renderTaskRef = useRef(null);
-  const zipUrlsRef = useRef([]);
 
-  useImperativeHandle(ref, () => ({
-    prevPage: () => setCurrentPage((p) => Math.max(1, p - 1)),
-    nextPage: () => setCurrentPage((p) => Math.min(numPages, p + 1)),
-    zoomIn: () => setZoomScale((prev) => Math.min(2.4, parseFloat((prev + 0.15).toFixed(2)))),
-    zoomOut: () => setZoomScale((prev) => Math.max(0.6, parseFloat((prev - 0.15).toFixed(2)))),
-  }), [numPages]);
+  const [baseSize, setBaseSize] = useState(null);
+  const [isNearViewport, setIsNearViewport] = useState(pageNumber <= 2);
 
+  const effectiveBase = baseSize || defaultSize;
+  const cssWidth = Math.max(1, Math.floor(effectiveBase.width * zoomScale));
+  const cssHeight = Math.max(1, Math.floor(effectiveBase.height * zoomScale));
+
+  const setRefs = useCallback(
+    (node) => {
+      containerRef.current = node;
+      registerPageRef(pageNumber, node);
+    },
+    [pageNumber, registerPageRef]
+  );
+
+  // Measure true aspect ratio for this individual page (handles mixed portrait/landscape PDFs)
   useEffect(() => {
-    if (onPageStateChange) {
-      onPageStateChange({
-        currentPage,
-        totalPages: numPages,
-        zoom: Math.round(zoomScale * 100),
-        fileType,
-      });
-    }
-  }, [onPageStateChange, currentPage, numPages, zoomScale, fileType]);
-
-  const loadPdf = useCallback(async (buffer, pwd = null) => {
-    setIsLoading(true);
-    setRenderError(null);
-    setUnlockError(null);
-    try {
-      const copy = buffer.slice(0);
-      const loadingTask = pdfjsLib.getDocument({
-        data: new Uint8Array(copy),
-        password: pwd || password || undefined,
-        cMapUrl: 'https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/cmaps/',
-        cMapPacked: true,
-      });
-
-      const doc = await loadingTask.promise;
-      setPdfDocInstance(doc);
-      setNumPages(doc.numPages);
-      setCurrentPage(1);
-      setIsEncrypted(false);
-
-      const thumbList = [];
-      const thumbMax = Math.min(doc.numPages, 12);
-      for (let i = 1; i <= thumbMax; i++) {
-        try {
-          const tCanvas = await renderPageToCanvas(doc, i, 0.25);
-          thumbList.push({
-            pageNumber: i,
-            dataUrl: tCanvas.toDataURL('image/jpeg', 0.75),
-          });
-        } catch {
-          // ignore thumbnail failure
-        }
-      }
-      setThumbnails(thumbList);
-    } catch (err) {
-      if (err.name === 'PasswordException' || (err.message && err.message.toLowerCase().includes('password'))) {
-        setIsEncrypted(true);
-        if (pwd) {
-          setUnlockError('Incorrect password. Please enter the password used to protect this file.');
-        }
-      } else {
-        console.error('Failed to parse PDF preview:', err);
-        setRenderError('Unable to render PDF preview directly. You can inspect it by opening in a new tab.');
-      }
-    } finally {
-      setIsLoading(false);
-    }
-  }, [password]);
-
-  useEffect(() => {
-    if (fileType !== 'pdf' || !blob) return;
+    if (!pdfDoc) return undefined;
     let isCancelled = false;
-    queueMicrotask(() => {
-      if (!isCancelled) setIsLoading(true);
-    });
-
-    blob.arrayBuffer().then((buf) => {
-      if (!isCancelled) {
-        loadPdf(buf);
-      }
-    });
-
+    pdfDoc
+      .getPage(pageNumber)
+      .then((page) => {
+        if (isCancelled) return;
+        const vp = page.getViewport({ scale: 1 });
+        setBaseSize({ width: vp.width, height: vp.height });
+      })
+      .catch(() => {
+        // Ignore transient cleanup race on unmount
+      });
     return () => {
       isCancelled = true;
     };
-  }, [fileType, blob, loadPdf]);
+  }, [pdfDoc, pageNumber]);
 
+  // Pre-render pages near the viewport and free off-screen canvas buffers on huge PDFs
   useEffect(() => {
-    if (zoomScale === renderedZoomScale) return undefined;
-    const timer = setTimeout(() => {
-      setRenderedZoomScale(zoomScale);
-    }, 120);
-    return () => clearTimeout(timer);
-  }, [zoomScale, renderedZoomScale]);
+    const node = containerRef.current;
+    if (!node) return undefined;
 
+    const preloadObserver = new IntersectionObserver(
+      (entries) => {
+        const entry = entries[0];
+        if (!entry) return;
+        setIsNearViewport(entry.isIntersecting);
+      },
+      {
+        root: scrollRootRef.current || null,
+        rootMargin: '420px 0px',
+        threshold: 0,
+      }
+    );
+
+    const visibilityObserver = new IntersectionObserver(
+      (entries) => {
+        const entry = entries[0];
+        if (!entry) return;
+        onVisibleRatioChange(pageNumber, entry.isIntersecting ? entry.intersectionRatio : 0);
+      },
+      {
+        root: scrollRootRef.current || null,
+        threshold: [0, 0.15, 0.35, 0.6, 0.85, 1],
+      }
+    );
+
+    preloadObserver.observe(node);
+    visibilityObserver.observe(node);
+
+    return () => {
+      preloadObserver.disconnect();
+      visibilityObserver.disconnect();
+      onVisibleRatioChange(pageNumber, 0);
+    };
+  }, [pageNumber, scrollRootRef, onVisibleRatioChange]);
+
+  // Render high-DPI PDF.js bitmap only while near viewport; release GPU backing when off-screen
   useEffect(() => {
-    if (fileType !== 'pdf' || !pdfDocInstance || isEncrypted) return;
+    const canvas = canvasRef.current;
+    if (!pdfDoc || !canvas) return undefined;
+
+    if (!isNearViewport) {
+      if (renderTaskRef.current) {
+        try {
+          renderTaskRef.current.cancel();
+        } catch {
+          // ignore
+        }
+        renderTaskRef.current = null;
+      }
+      canvas.width = 0;
+      canvas.height = 0;
+      return undefined;
+    }
+
     let isCancelled = false;
 
     const renderPage = async () => {
@@ -161,17 +141,15 @@ const ProcessedDocumentPreview = forwardRef(function ProcessedDocumentPreview({
           try {
             renderTaskRef.current.cancel();
           } catch {
-            // ignore cancellation errors
+            // ignore
           }
           renderTaskRef.current = null;
         }
 
-        const page = await pdfDocInstance.getPage(currentPage);
+        const page = await pdfDoc.getPage(pageNumber);
         if (isCancelled) return;
-        const viewport = page.getViewport({ scale: renderedZoomScale });
-        const canvas = canvasRef.current;
-        if (!canvas) return;
 
+        const viewport = page.getViewport({ scale: zoomScale });
         const outputScale = Math.min(Math.max(window.devicePixelRatio || 1, 2), 3);
         canvas.width = Math.max(1, Math.floor(viewport.width * outputScale));
         canvas.height = Math.max(1, Math.floor(viewport.height * outputScale));
@@ -194,7 +172,7 @@ const ProcessedDocumentPreview = forwardRef(function ProcessedDocumentPreview({
         renderTaskRef.current = null;
       } catch (err) {
         if (!isCancelled && err?.name !== 'RenderingCancelledException') {
-          console.error('Error rendering page preview:', err);
+          console.error(`Error rendering preview page ${pageNumber}:`, err);
         }
       }
     };
@@ -212,7 +190,202 @@ const ProcessedDocumentPreview = forwardRef(function ProcessedDocumentPreview({
         renderTaskRef.current = null;
       }
     };
-  }, [fileType, pdfDocInstance, currentPage, renderedZoomScale, isEncrypted]);
+  }, [pdfDoc, pageNumber, zoomScale, isNearViewport]);
+
+  return (
+    <div
+      ref={setRefs}
+      style={{ width: `${cssWidth}px`, height: `${cssHeight}px` }}
+      className="relative shrink-0 bg-white rounded-lg shadow-sm border border-stone-300 overflow-hidden"
+    >
+      <canvas ref={canvasRef} className="block" />
+      <span className="pointer-events-none absolute bottom-2 right-2 px-1.5 py-0.5 rounded bg-black/70 text-[10px] font-mono text-white">
+        {pageNumber}
+      </span>
+    </div>
+  );
+}
+
+const ProcessedDocumentPreview = forwardRef(function ProcessedDocumentPreview({
+  blob,
+  filename = 'document',
+  downloadUrl,
+  isZip = false,
+  password = null,
+  onBackToEdit = null,
+  onEditPdf = null,
+  onPageStateChange = null,
+}, ref) {
+  const lowerName = (filename || '').toLowerCase();
+  const mime = (blob?.type || '').toLowerCase();
+  const fileType = (() => {
+    if (isZip || lowerName.endsWith('.zip') || mime.includes('zip')) return 'zip';
+    if (lowerName.endsWith('.docx') || mime.includes('wordprocessingml') || mime.includes('officedocument')) return 'docx';
+    if (lowerName.endsWith('.jpg') || lowerName.endsWith('.jpeg') || lowerName.endsWith('.png') || mime.startsWith('image/')) return 'image';
+    return 'pdf';
+  })();
+
+  const [numPages, setNumPages] = useState(1);
+  const [currentPage, setCurrentPage] = useState(1);
+  const [pageJumpInput, setPageJumpInput] = useState('1');
+  const [zoomScale, setZoomScale] = useState(1.0);
+  const [renderedZoomScale, setRenderedZoomScale] = useState(1.0);
+  const [isLoading, setIsLoading] = useState(true);
+  const [renderError, setRenderError] = useState(null);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [pdfDocInstance, setPdfDocInstance] = useState(null);
+  const [defaultPageSize, setDefaultPageSize] = useState({ width: 595, height: 842 });
+
+  const [zipFiles, setZipFiles] = useState([]);
+  const [activeZipFileIndex, setActiveZipFileIndex] = useState(0);
+
+  const [isEncrypted, setIsEncrypted] = useState(false);
+  const [unlockPassword, setUnlockPassword] = useState(password || '');
+  const [unlockError, setUnlockError] = useState(null);
+
+  const docxContainerRef = useRef(null);
+  const previewScrollContainerRef = useRef(null);
+  const pageRefsMap = useRef(new Map());
+  const visibleRatiosRef = useRef(new Map());
+  const zipUrlsRef = useRef([]);
+
+  const registerPageRef = useCallback((pageNum, node) => {
+    if (node) {
+      pageRefsMap.current.set(pageNum, node);
+    } else {
+      pageRefsMap.current.delete(pageNum);
+    }
+  }, []);
+
+  const handleVisibleRatioChange = useCallback((pageNum, ratio) => {
+    if (ratio > 0) {
+      visibleRatiosRef.current.set(pageNum, ratio);
+    } else {
+      visibleRatiosRef.current.delete(pageNum);
+    }
+
+    let bestPage = null;
+    let bestRatio = -1;
+    visibleRatiosRef.current.forEach((r, p) => {
+      if (r > bestRatio || (r === bestRatio && p < (bestPage ?? Infinity))) {
+        bestRatio = r;
+        bestPage = p;
+      }
+    });
+
+    if (bestPage !== null) {
+      setCurrentPage(bestPage);
+      setPageJumpInput(String(bestPage));
+    }
+  }, []);
+
+  const scrollToPage = useCallback(
+    (targetPage) => {
+      const clamped = Math.max(1, Math.min(numPages, Math.round(targetPage || 1)));
+      setCurrentPage(clamped);
+      setPageJumpInput(String(clamped));
+      const targetNode = pageRefsMap.current.get(clamped);
+      if (targetNode) {
+        targetNode.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }
+    },
+    [numPages]
+  );
+
+  useImperativeHandle(
+    ref,
+    () => ({
+      prevPage: () => scrollToPage(currentPage - 1),
+      nextPage: () => scrollToPage(currentPage + 1),
+      jumpToPage: (p) => scrollToPage(p),
+      zoomIn: () => setZoomScale((prev) => Math.min(2.4, parseFloat((prev + 0.15).toFixed(2)))),
+      zoomOut: () => setZoomScale((prev) => Math.max(0.6, parseFloat((prev - 0.15).toFixed(2)))),
+    }),
+    [currentPage, scrollToPage]
+  );
+
+  useEffect(() => {
+    if (zoomScale === renderedZoomScale) return undefined;
+    const timer = setTimeout(() => {
+      setRenderedZoomScale(zoomScale);
+    }, 120);
+    return () => clearTimeout(timer);
+  }, [zoomScale, renderedZoomScale]);
+
+  useEffect(() => {
+    if (onPageStateChange) {
+      onPageStateChange({
+        currentPage,
+        totalPages: numPages,
+        zoom: Math.round(zoomScale * 100),
+        fileType,
+      });
+    }
+  }, [onPageStateChange, currentPage, numPages, zoomScale, fileType]);
+
+  const loadPdf = useCallback(
+    async (buffer, pwd = null) => {
+      setIsLoading(true);
+      setRenderError(null);
+      setUnlockError(null);
+      visibleRatiosRef.current.clear();
+      try {
+        const copy = buffer.slice(0);
+        const loadingTask = pdfjsLib.getDocument({
+          data: new Uint8Array(copy),
+          password: pwd || password || undefined,
+          cMapUrl: 'https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/cmaps/',
+          cMapPacked: true,
+        });
+
+        const doc = await loadingTask.promise;
+        setPdfDocInstance(doc);
+        setNumPages(doc.numPages);
+        setCurrentPage(1);
+        setPageJumpInput('1');
+        setIsEncrypted(false);
+
+        try {
+          const firstPage = await doc.getPage(1);
+          const vp1 = firstPage.getViewport({ scale: 1 });
+          setDefaultPageSize({ width: vp1.width, height: vp1.height });
+        } catch {
+          // Keep default A4 aspect ratio fallback
+        }
+      } catch (err) {
+        if (err.name === 'PasswordException' || (err.message && err.message.toLowerCase().includes('password'))) {
+          setIsEncrypted(true);
+          if (pwd) {
+            setUnlockError('Incorrect password. Please enter the password used to protect this file.');
+          }
+        } else {
+          console.error('Failed to parse PDF preview:', err);
+          setRenderError('Unable to render PDF preview directly. You can inspect it by opening in a new tab.');
+        }
+      } finally {
+        setIsLoading(false);
+      }
+    },
+    [password]
+  );
+
+  useEffect(() => {
+    if (fileType !== 'pdf' || !blob) return;
+    let isCancelled = false;
+    queueMicrotask(() => {
+      if (!isCancelled) setIsLoading(true);
+    });
+
+    blob.arrayBuffer().then((buf) => {
+      if (!isCancelled) {
+        loadPdf(buf);
+      }
+    });
+
+    return () => {
+      isCancelled = true;
+    };
+  }, [fileType, blob, loadPdf]);
 
   useEffect(() => {
     if (fileType !== 'docx' || !blob) return;
@@ -256,6 +429,11 @@ const ProcessedDocumentPreview = forwardRef(function ProcessedDocumentPreview({
       isCancelled = true;
     };
   }, [fileType, blob]);
+
+  useEffect(() => {
+    if (fileType !== 'image') return;
+    queueMicrotask(() => setIsLoading(false));
+  }, [fileType]);
 
   useEffect(() => {
     if (fileType !== 'zip' || !blob) return;
@@ -355,6 +533,26 @@ const ProcessedDocumentPreview = forwardRef(function ProcessedDocumentPreview({
     setZoomScale((prev) => Math.min(2.4, Math.max(0.6, parseFloat((prev + delta).toFixed(2)))));
   };
 
+  const handlePageJumpSubmit = (e) => {
+    e.preventDefault();
+    const parsed = parseInt(pageJumpInput, 10);
+    if (!Number.isNaN(parsed)) {
+      scrollToPage(parsed);
+    } else {
+      setPageJumpInput(String(currentPage));
+    }
+  };
+
+  const pageNumbers = useMemo(
+    () => Array.from({ length: Math.max(1, numPages) }, (_, idx) => idx + 1),
+    [numPages]
+  );
+
+  const isActivePdfView =
+    (fileType === 'pdf' || (fileType === 'zip' && zipFiles[activeZipFileIndex]?.type === 'pdf')) &&
+    !isEncrypted &&
+    !renderError;
+
   return (
     <div
       className={`w-full bg-[#131816] rounded-2xl border border-[#232D29] overflow-hidden flex flex-col ${
@@ -362,35 +560,49 @@ const ProcessedDocumentPreview = forwardRef(function ProcessedDocumentPreview({
       }`}
     >
       {/* Preview Toolbar */}
-      <div className="h-12 sm:h-14 px-3 sm:px-5 border-b border-[#232D29] bg-[#131816] flex items-center justify-between gap-2 shrink-0">
+      <div className="min-h-12 sm:min-h-14 px-3 sm:px-5 py-1.5 border-b border-[#232D29] bg-[#131816] flex flex-wrap items-center justify-between gap-2 shrink-0">
         <div className="flex items-center gap-2 min-w-0">
           <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#1C2421] text-[#10B981] border border-[#232D29] text-xs font-bold shrink-0">
             <Eye className="w-3.5 h-3.5" />
             <span>Preview</span>
           </div>
-          <span className="text-xs sm:text-sm font-semibold text-[#F9FAFB] truncate hidden sm:inline" title={filename}>
+          <span className="text-xs sm:text-sm font-semibold text-[#F9FAFB] truncate hidden sm:inline max-w-[180px]" title={filename}>
             {filename}
           </span>
         </div>
 
-        {fileType === 'pdf' && !isEncrypted && numPages > 0 && (
-          <div className="hidden md:flex items-center gap-1.5 bg-[#0B0E0D] border border-[#232D29] rounded-lg px-2 py-1">
+        {/* Page X / Total + Quick Page Jump Input */}
+        {isActivePdfView && numPages > 0 && (
+          <div className="flex items-center gap-1.5 bg-[#0B0E0D] border border-[#232D29] rounded-lg px-2 py-1">
             <button
               type="button"
               disabled={currentPage <= 1}
-              onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+              onClick={() => scrollToPage(currentPage - 1)}
               className="p-1 rounded text-[#9CA3AF] hover:text-[#10B981] hover:bg-[#1C2421] disabled:opacity-30 disabled:pointer-events-none transition-colors duration-150 cursor-pointer"
               title="Previous Page"
             >
               <ChevronLeft className="w-4 h-4" />
             </button>
-            <span className="text-xs font-bold text-[#F9FAFB] px-1 select-none whitespace-nowrap font-mono">
-              {currentPage} / {numPages}
-            </span>
+
+            <form onSubmit={handlePageJumpSubmit} className="flex items-center gap-1 text-xs font-mono">
+              <span className="text-[#9CA3AF] hidden sm:inline">Page</span>
+              <input
+                type="number"
+                min={1}
+                max={numPages}
+                value={pageJumpInput}
+                onChange={(e) => setPageJumpInput(e.target.value)}
+                onBlur={handlePageJumpSubmit}
+                aria-label="Jump to page number"
+                className="w-11 px-1 py-0.5 text-center font-bold text-[#F9FAFB] bg-[#131816] border border-[#232D29] rounded focus:border-[#10B981] outline-none"
+              />
+              <span className="text-[#9CA3AF] font-bold whitespace-nowrap">/ {numPages}</span>
+            </form>
+
             <button
               type="button"
               disabled={currentPage >= numPages}
-              onClick={() => setCurrentPage((p) => Math.min(numPages, p + 1))}
+              onClick={() => scrollToPage(currentPage + 1)}
               className="p-1 rounded text-[#9CA3AF] hover:text-[#10B981] hover:bg-[#1C2421] disabled:opacity-30 disabled:pointer-events-none transition-colors duration-150 cursor-pointer"
               title="Next Page"
             >
@@ -400,7 +612,7 @@ const ProcessedDocumentPreview = forwardRef(function ProcessedDocumentPreview({
         )}
 
         <div className="flex items-center gap-1.5">
-          {fileType === 'pdf' && !isEncrypted && (
+          {isActivePdfView && (
             <div className="hidden sm:flex items-center gap-1 bg-[#0B0E0D] border border-[#232D29] rounded-lg p-0.5">
               <button
                 type="button"
@@ -426,6 +638,30 @@ const ProcessedDocumentPreview = forwardRef(function ProcessedDocumentPreview({
             </div>
           )}
 
+          {fileType === 'pdf' && !isEncrypted && onEditPdf && (
+            <button
+              type="button"
+              onClick={onEditPdf}
+              className="min-h-[36px] px-2.5 py-1.5 rounded-lg bg-[#1C2421] hover:bg-[#232D29] border border-[#10B981]/50 text-[#10B981] text-xs font-bold inline-flex items-center gap-1.5 transition-colors duration-150 cursor-pointer"
+              title="Edit this PDF in Visual Editor"
+            >
+              <PenLine className="w-3.5 h-3.5" />
+              <span>Edit PDF</span>
+            </button>
+          )}
+
+          {downloadUrl && (
+            <a
+              href={downloadUrl}
+              download={filename}
+              className="min-h-[36px] px-2.5 py-1.5 rounded-lg bg-[#10B981] hover:bg-[#059669] text-[#050807] text-xs font-black inline-flex items-center gap-1.5 transition-colors duration-150 cursor-pointer"
+              title="Download document"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Download</span>
+            </a>
+          )}
+
           <button
             type="button"
             onClick={() => setIsFullscreen(!isFullscreen)}
@@ -440,7 +676,9 @@ const ProcessedDocumentPreview = forwardRef(function ProcessedDocumentPreview({
       {/* Preview Canvas */}
       <div
         ref={previewScrollContainerRef}
-        className="flex-1 min-h-[380px] sm:min-h-[440px] max-h-[640px] overflow-auto touch-pan-x touch-pan-y overscroll-contain bg-[#0B0E0D] p-3 sm:p-6 flex relative select-none"
+        className={`flex-1 min-h-[380px] sm:min-h-[440px] ${
+          isFullscreen ? 'max-h-full' : 'max-h-[680px]'
+        } overflow-auto touch-pan-x touch-pan-y overscroll-contain bg-[#0B0E0D] p-3 sm:p-6 flex relative select-none`}
       >
         {isLoading && (
           <div className="absolute inset-0 bg-[#0B0E0D]/90 flex flex-col items-center justify-center gap-3 z-20">
@@ -450,7 +688,7 @@ const ProcessedDocumentPreview = forwardRef(function ProcessedDocumentPreview({
         )}
 
         {isEncrypted && (
-          <div className="max-w-md w-full bg-[#131816] p-6 rounded-2xl border border-[#232D29] text-center space-y-4">
+          <div className="max-w-md w-full bg-[#131816] p-6 rounded-2xl border border-[#232D29] text-center space-y-4 m-auto">
             <div className="w-12 h-12 rounded-xl bg-[#1C2421] border border-[#232D29] text-[#10B981] flex items-center justify-center mx-auto">
               <Lock className="w-6 h-6" />
             </div>
@@ -483,7 +721,7 @@ const ProcessedDocumentPreview = forwardRef(function ProcessedDocumentPreview({
         )}
 
         {renderError && !isEncrypted && (
-          <div className="max-w-md p-6 rounded-2xl bg-[#131816] border border-[#232D29] text-center space-y-3">
+          <div className="max-w-md p-6 rounded-2xl bg-[#131816] border border-[#232D29] text-center space-y-3 m-auto">
             <AlertCircle className="w-8 h-8 text-amber-500 mx-auto" />
             <h4 className="text-sm font-bold text-[#F9FAFB]">Preview Unavailable in Browser</h4>
             <p className="text-xs text-[#9CA3AF]">{renderError}</p>
@@ -501,24 +739,32 @@ const ProcessedDocumentPreview = forwardRef(function ProcessedDocumentPreview({
           </div>
         )}
 
-        {fileType === 'pdf' && !isEncrypted && !renderError && (
-          <div className="relative inline-block m-auto shrink-0">
-            <canvas
-              ref={canvasRef}
-              className="bg-white rounded-lg shadow-sm border border-stone-300 block mx-auto"
-            />
+        {fileType === 'pdf' && !isEncrypted && !renderError && pdfDocInstance && (
+          <div className="flex flex-col items-center gap-4 m-auto shrink-0">
+            {pageNumbers.map((pageNumber) => (
+              <LazyPdfPage
+                key={pageNumber}
+                pdfDoc={pdfDocInstance}
+                pageNumber={pageNumber}
+                zoomScale={renderedZoomScale}
+                defaultSize={defaultPageSize}
+                scrollRootRef={previewScrollContainerRef}
+                registerPageRef={registerPageRef}
+                onVisibleRatioChange={handleVisibleRatioChange}
+              />
+            ))}
           </div>
         )}
 
         {fileType === 'docx' && !renderError && (
           <div
             ref={docxContainerRef}
-            className="w-full max-w-[794px] bg-white p-5 sm:p-10 rounded-xl border border-stone-300 shadow-sm text-[#111827] text-left overflow-x-auto min-h-[420px]"
+            className="w-full max-w-[794px] bg-white p-5 sm:p-10 rounded-xl border border-stone-300 shadow-sm text-[#111827] text-left overflow-x-auto min-h-[420px] mx-auto"
           />
         )}
 
         {fileType === 'image' && downloadUrl && (
-          <div className="max-w-full max-h-full flex items-center justify-center">
+          <div className="max-w-full max-h-full flex items-center justify-center m-auto">
             <img
               src={downloadUrl}
               alt={filename}
@@ -528,7 +774,7 @@ const ProcessedDocumentPreview = forwardRef(function ProcessedDocumentPreview({
         )}
 
         {fileType === 'zip' && zipFiles.length > 0 && (
-          <div className="w-full max-w-3xl space-y-4">
+          <div className="w-full max-w-3xl space-y-4 mx-auto">
             <div className="bg-[#131816] p-4 rounded-xl border border-[#232D29] flex items-center justify-center min-h-[280px]">
               {zipFiles[activeZipFileIndex]?.type === 'image' ? (
                 <img
@@ -536,12 +782,20 @@ const ProcessedDocumentPreview = forwardRef(function ProcessedDocumentPreview({
                   alt={zipFiles[activeZipFileIndex].name}
                   className="max-h-[440px] max-w-full object-contain rounded-lg border border-stone-300 bg-white"
                 />
-              ) : zipFiles[activeZipFileIndex]?.type === 'pdf' ? (
-                <div className="overflow-auto max-w-full">
-                  <canvas
-                    ref={canvasRef}
-                    className="bg-white rounded-lg border border-stone-300 block mx-auto"
-                  />
+              ) : zipFiles[activeZipFileIndex]?.type === 'pdf' && pdfDocInstance ? (
+                <div className="flex flex-col items-center gap-4">
+                  {pageNumbers.map((pageNumber) => (
+                    <LazyPdfPage
+                      key={pageNumber}
+                      pdfDoc={pdfDocInstance}
+                      pageNumber={pageNumber}
+                      zoomScale={renderedZoomScale}
+                      defaultSize={defaultPageSize}
+                      scrollRootRef={previewScrollContainerRef}
+                      registerPageRef={registerPageRef}
+                      onVisibleRatioChange={handleVisibleRatioChange}
+                    />
+                  ))}
                 </div>
               ) : (
                 <div className="text-center p-8 space-y-2">
@@ -578,54 +832,34 @@ const ProcessedDocumentPreview = forwardRef(function ProcessedDocumentPreview({
         )}
       </div>
 
-      {/* Bottom Thumbnails Strip */}
-      {fileType === 'pdf' && !isEncrypted && thumbnails.length > 1 && (
-        <div className="p-3 bg-[#131816] border-t border-[#232D29] flex items-center gap-3 overflow-x-auto shrink-0">
-          <div className="flex items-center gap-1.5 text-xs font-bold text-[#9CA3AF] shrink-0 pl-1">
-            <Layers className="w-3.5 h-3.5 text-[#10B981]" />
-            <span>Pages:</span>
-          </div>
-          <div className="flex gap-2 min-w-0">
-            {thumbnails.map((t) => (
-              <button
-                key={t.pageNumber}
-                type="button"
-                onClick={() => setCurrentPage(t.pageNumber)}
-                className={`relative rounded-md overflow-hidden border-2 transition-transform duration-150 shrink-0 cursor-pointer ${
-                  currentPage === t.pageNumber
-                    ? 'border-[#10B981] scale-105'
-                    : 'border-[#232D29] hover:border-[#10B981]/60 opacity-65 hover:opacity-100'
-                }`}
-              >
-                <img
-                  src={t.dataUrl}
-                  alt={`Page ${t.pageNumber}`}
-                  className="w-10 h-14 object-cover bg-white"
-                />
-                <span className="absolute bottom-0 inset-x-0 bg-black/80 text-white text-[9px] font-mono text-center leading-tight py-0.5">
-                  {t.pageNumber}
-                </span>
-              </button>
-            ))}
-          </div>
-        </div>
-      )}
-
       {/* Quality & Verification Bar */}
       <div className="px-4 py-2.5 bg-[#131816] border-t border-[#232D29] flex flex-wrap items-center justify-between gap-2 text-xs">
         <div className="flex items-center gap-1.5 text-emerald-400 font-semibold">
           <CheckCircle2 className="w-4 h-4 text-[#10B981] shrink-0" />
-          <span>Output verified • Ready for download</span>
+          <span>
+            Output verified{isActivePdfView ? ` • ${numPages} page${numPages === 1 ? '' : 's'}` : ''} • Ready for download
+          </span>
         </div>
-        {onBackToEdit && (
-          <button
-            type="button"
-            onClick={onBackToEdit}
-            className="text-xs font-bold text-[#10B981] hover:underline cursor-pointer"
-          >
-            Re-adjust in Editor
-          </button>
-        )}
+        <div className="flex items-center gap-3">
+          {fileType === 'pdf' && !isEncrypted && onEditPdf && (
+            <button
+              type="button"
+              onClick={onEditPdf}
+              className="text-xs font-bold text-[#10B981] hover:underline cursor-pointer"
+            >
+              Edit in PDF Editor
+            </button>
+          )}
+          {onBackToEdit && (
+            <button
+              type="button"
+              onClick={onBackToEdit}
+              className="text-xs font-bold text-[#9CA3AF] hover:text-[#10B981] hover:underline cursor-pointer"
+            >
+              Re-adjust in Editor
+            </button>
+          )}
+        </div>
       </div>
     </div>
   );

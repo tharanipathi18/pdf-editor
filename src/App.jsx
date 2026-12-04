@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
 import { BrowserRouter as Router, Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import Navbar from './components/Navbar';
 import Footer from './components/Footer';
@@ -13,6 +13,7 @@ function AppShell() {
   const location = useLocation();
   const slug = location.pathname.replace(/^\/+|\/+$/g, '');
   const isToolWorkspace = Boolean(slug && getToolBySlug(slug));
+  const [activePdfFile, setActivePdfFile] = useState(null);
 
   return (
     <div className="min-h-screen flex flex-col bg-[#0B0E0D] text-[#F9FAFB] selection:bg-[#10B981] selection:text-[#050807] overflow-x-hidden">
@@ -24,7 +25,15 @@ function AppShell() {
           <Route path="/privacy-policy" element={<PrivacyPolicy />} />
           <Route path="/terms" element={<TermsOfService />} />
           <Route path="/about" element={<AboutPage />} />
-          <Route path="/:slug" element={<DynamicToolPage />} />
+          <Route
+            path="/:slug"
+            element={
+              <DynamicToolPage
+                activePdfFile={activePdfFile}
+                onActivePdfChange={setActivePdfFile}
+              />
+            }
+          />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </main>
