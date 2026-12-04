@@ -10,11 +10,12 @@ set -e
         rm -f /tmp/lo_profile/.parentlock
     fi
     while true; do
+        rm -f /tmp/lo_profile/.parentlock
         HOME=/tmp SAL_USE_VCLPLUGIN=svp SAL_DISABLESKIA=1 \
-            soffice --headless --invisible --nologo --nodefault --nofirststartwizard --norestore \
+            soffice --headless --invisible --nologo --nodefault --nofirststartwizard --nolockcheck --norestore \
             --accept="socket,host=127.0.0.1,port=2002;urp;StarOffice.ServiceManager" \
             -env:UserInstallation=file:///tmp/lo_profile || true
-        sleep 3
+        sleep 2
     done
 ) &
 

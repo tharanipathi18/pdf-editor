@@ -297,6 +297,111 @@ def test_async_jobs_and_chunked_pdf_to_word():
 
     print("✓ Async 202 job queue, polling, download cleanup, and 10-page chunked pdf2docx OK")
 
+def test_memory_optimizations():
+    import subprocess
+    import tempfile
+    import types
+    from unittest.mock import MagicMock, patch
+    from app import LARGE_DOCX_RECYCLE_BYTES, _word_to_pdf_job, JOBS, JOBS_LOCK
+
+    # 1. Verify lazy imports: importing app in a fresh Python process does not load pymupdf or pdf2docx
+    probe = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "import sys; sys.path.insert(0, r'" + SERVER_DIR + "'); import app; "
+            "assert 'pymupdf' not in sys.modules and 'fitz' not in sys.modules, 'pymupdf eagerly imported'; "
+            "assert 'pdf2docx' not in sys.modules, 'pdf2docx eagerly imported'",
+        ],
+        capture_output=True,
+        text=True,
+    )
+    assert probe.returncode == 0, probe.stderr
+
+    # 2. Verify >2 MB docx triggers _recycle_soffice_listener while small docx does not
+    with tempfile.TemporaryDirectory() as tmpdir:
+        tmp_path = Path(tmpdir)
+        small_in = tmp_path / "small.docx"
+        small_in.write_bytes(b"PK\x03\x04" + b"0" * 100)
+        large_in = tmp_path / "large.docx"
+        large_in.write_bytes(b"PK\x03\x04" + b"0" * (LARGE_DOCX_RECYCLE_BYTES + 1024))
+
+        def fake_convert(cmd: str, jdir: Path, in_p: Path) -> Path:
+            out_p = jdir / f"{in_p.stem}.pdf"
+            out_p.write_bytes(b"%PDF-1.4\n%%EOF\n")
+            return out_p
+
+        with JOBS_LOCK:
+            JOBS["small_job"] = {"status": "processing", "output_path": None, "finished_at": None}
+            JOBS["large_job"] = {"status": "processing", "output_path": None, "finished_at": None}
+
+        try:
+            with patch("app._run_soffice_convert", side_effect=fake_convert), patch("app._recycle_soffice_listener") as mock_recycle:
+                _word_to_pdf_job("small_job", "soffice", tmp_path, small_in)
+                assert mock_recycle.call_count == 0
+                _word_to_pdf_job("large_job", "soffice", tmp_path, large_in)
+                assert mock_recycle.call_count == 1
+        finally:
+            with JOBS_LOCK:
+                JOBS.pop("small_job", None)
+                JOBS.pop("large_job", None)
+
+    # 3. Verify uno_convert configures writer_pdf_Export FilterData (150 DPI, Quality 85)
+    fake_uno = types.ModuleType("uno")
+    fake_uno.getComponentContext = MagicMock()  # type: ignore[attr-defined]
+    fake_uno.systemPathToFileUrl = lambda p: f"file://{p}"  # type: ignore[attr-defined]
+    fake_uno.Any = lambda t, v: (t, v)  # type: ignore[attr-defined]
+
+    class FakePropertyValue:
+        def __init__(self, Name="", Handle=0, Value=None, State=0):
+            self.Name = Name
+            self.Handle = Handle
+            self.Value = Value
+            self.State = State
+
+    fake_com = types.ModuleType("com")
+    fake_sun = types.ModuleType("com.sun")
+    fake_star = types.ModuleType("com.sun.star")
+    fake_beans = types.ModuleType("com.sun.star.beans")
+    fake_beans.PropertyValue = FakePropertyValue  # type: ignore[attr-defined]
+
+    with patch.dict(
+        sys.modules,
+        {
+            "uno": fake_uno,
+            "com": fake_com,
+            "com.sun": fake_sun,
+            "com.sun.star": fake_star,
+            "com.sun.star.beans": fake_beans,
+        },
+    ):
+        import importlib
+        import uno_convert
+
+        importlib.reload(uno_convert)
+        mock_doc = MagicMock()
+        mock_desktop = MagicMock()
+        mock_desktop.loadComponentFromURL.return_value = mock_doc
+        mock_ctx = MagicMock()
+        mock_ctx.ServiceManager.createInstanceWithContext.return_value = mock_desktop
+        mock_resolver = MagicMock()
+        mock_resolver.resolve.return_value = mock_ctx
+        fake_uno.getComponentContext.return_value.ServiceManager.createInstanceWithContext.return_value = mock_resolver
+
+        uno_convert.convert_to_pdf("input.docx", "output.pdf")
+        _, export_props = mock_doc.storeToURL.call_args[0]
+        props_map = {p.Name: p.Value for p in export_props}
+        assert props_map["FilterName"] == "writer_pdf_Export"
+        any_type, filter_tuple = props_map["FilterData"]
+        assert any_type == "[]com.sun.star.beans.PropertyValue"
+        filter_map = {p.Name: p.Value for p in filter_tuple}
+        assert filter_map["ReduceImageResolution"] is True
+        assert filter_map["MaxImageResolution"] == 150
+        assert filter_map["UseLosslessCompression"] is False
+        assert filter_map["Quality"] == 85
+
+    print("✓ Lazy imports, >2 MB soffice recycling, and 150 DPI UNO FilterData OK")
+
 if __name__ == "__main__":
     test_health_endpoint()
     test_magic_bytes_validation_mismatch()
@@ -306,4 +411,5 @@ if __name__ == "__main__":
     test_concurrency_queue()
     test_soffice_convert_flags_env_and_timeout()
     test_async_jobs_and_chunked_pdf_to_word()
+    test_memory_optimizations()
     print("\nALL SERVER TESTS PASSED PERFECTLY!")

@@ -22,6 +22,7 @@ import json
 import logging
 import os
 import shutil
+import signal
 import socket
 import subprocess
 import threading
@@ -36,11 +37,9 @@ logging.basicConfig(
 )
 logger = logging.getLogger("doompdf")
 
-import pymupdf as fitz
 from fastapi import BackgroundTasks, FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, Response
-from pdf2docx import Converter
 
 MAX_UPLOAD = 50 * 1024 * 1024  # 50 MB
 MAX_SEMAPHORE_WAIT_S = 30
@@ -48,6 +47,7 @@ MAX_PAGES_INSPECT = 100
 CONVERSION_TIMEOUT_S = 300
 JOB_TTL_S = 600  # 10 minutes
 PDF_CHUNK_SIZE = 10
+LARGE_DOCX_RECYCLE_BYTES = 2 * 1024 * 1024  # 2 MB
 LO_TEMPLATE_PROFILE = Path("/opt/lo_template_profile")
 UNO_HOST = "127.0.0.1"
 UNO_PORT = 2002
@@ -429,9 +429,53 @@ def _run_soffice_convert(soffice_cmd: str, job_dir: Path, in_path: Path) -> Path
         raise
 
 
+def _recycle_soffice_listener() -> None:
+    """Terminate running soffice.bin processes so start.sh respawns a fresh 0 MB instance."""
+    if os.name == "nt":
+        return
+    try:
+        proc_root = Path("/proc")
+        if not proc_root.exists():
+            return
+        my_pid = os.getpid()
+        killed_pids: List[int] = []
+        for entry in proc_root.iterdir():
+            if not entry.name.isdigit():
+                continue
+            pid = int(entry.name)
+            if pid == my_pid:
+                continue
+            try:
+                comm = (entry / "comm").read_text(encoding="utf-8", errors="ignore").strip()
+                cmdline = (entry / "cmdline").read_bytes().replace(b"\x00", b" ").decode("utf-8", errors="ignore")
+                if "soffice.bin" in comm or "soffice.bin" in cmdline:
+                    os.kill(pid, signal.SIGTERM)
+                    killed_pids.append(pid)
+            except (FileNotFoundError, ProcessLookupError, PermissionError):
+                continue
+
+        if killed_pids:
+            # Give soffice.bin up to 1s to exit gracefully before forcing SIGKILL
+            deadline = time.monotonic() + 1.0
+            for pid in killed_pids:
+                while time.monotonic() < deadline and Path(f"/proc/{pid}").exists():
+                    time.sleep(0.1)
+                if Path(f"/proc/{pid}").exists():
+                    try:
+                        os.kill(pid, signal.SIGKILL)
+                    except (ProcessLookupError, PermissionError):
+                        pass
+            logger.info("Recycled soffice.bin process(es) %s after heavy (>2 MB) conversion", killed_pids)
+    except Exception as exc:
+        logger.warning("Failed to recycle soffice.bin: %s", exc)
+
+
 def _word_to_pdf_job(job_id: str, soffice_path: str, job_dir: Path, in_path: Path) -> None:
     """Background worker for Word -> PDF jobs on single-worker executor."""
+    gc.collect()
+    input_size = 0
     try:
+        input_size = in_path.stat().st_size if in_path.exists() else 0
         out_pdf_path = _run_soffice_convert(soffice_path, job_dir, in_path)
         try:
             in_path.unlink(missing_ok=True)
@@ -451,6 +495,8 @@ def _word_to_pdf_job(job_id: str, soffice_path: str, job_dir: Path, in_path: Pat
                 JOBS[job_id]["error"] = str(exc)
                 JOBS[job_id]["finished_at"] = time.time()
     finally:
+        if input_size > LARGE_DOCX_RECYCLE_BYTES:
+            _recycle_soffice_listener()
         gc.collect()
 
 
@@ -528,7 +574,9 @@ async def convert_word_to_pdf(
 
 def _run_pdf2docx_convert(in_pdf: Path, out_docx: Path) -> None:
     """Convert PDF to DOCX in 10-page chunks with gc.collect() to stay under 512 MB RAM."""
+    import pymupdf as fitz
     from docx import Document
+    from pdf2docx import Converter
 
     t0 = time.monotonic()
     with fitz.open(str(in_pdf)) as doc:
@@ -584,6 +632,7 @@ def _run_pdf2docx_convert(in_pdf: Path, out_docx: Path) -> None:
 
 def _pdf_to_word_job(job_id: str, job_dir: Path, in_pdf: Path, out_docx: Path) -> None:
     """Background worker for PDF -> Word jobs on single-worker executor."""
+    gc.collect()
     try:
         _run_pdf2docx_convert(in_pdf, out_docx)
         if not out_docx.exists() or out_docx.stat().st_size == 0:
@@ -629,6 +678,8 @@ async def convert_pdf_to_word(
         in_pdf.write_bytes(content)
 
         # Check for password encryption via fitz before enqueuing
+        import pymupdf as fitz
+
         try:
             with fitz.open(str(in_pdf)) as doc:
                 if doc.is_encrypted and not doc.authenticate(""):
@@ -723,6 +774,8 @@ async def download_job_result(job_id: str, background_tasks: BackgroundTasks):
 
 def _run_inspect_pdf(in_pdf: Path) -> List[Dict[str, Any]]:
     """Synchronous worker executed via asyncio.to_thread."""
+    import pymupdf as fitz
+
     pages_result = []
     with fitz.open(str(in_pdf)) as doc:
         if doc.is_encrypted and not doc.authenticate(""):
@@ -814,6 +867,8 @@ async def inspect_pdf(file: UploadFile = File(...)):
 
 def _run_apply_edits(in_pdf: Path, out_pdf: Path, edits_list: List[Dict[str, Any]]):
     """Synchronous worker executed via asyncio.to_thread."""
+    import pymupdf as fitz
+
     with fitz.open(str(in_pdf)) as doc:
         if doc.is_encrypted and not doc.authenticate(""):
             raise HTTPException(status_code=422, detail="This PDF is password-protected.")
