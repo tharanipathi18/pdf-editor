@@ -3,10 +3,13 @@ Minimal UNO client for converting Word documents to PDF via a persistent
 LibreOffice listener on 127.0.0.1:2002 (executed by system python3 with python3-uno).
 """
 
+import gc
 import os
 import sys
 import uno
 from com.sun.star.beans import PropertyValue
+
+DEFAULT_TIMEOUT_S = 300
 
 
 def convert_to_pdf(in_path: str, out_path: str, host: str = "127.0.0.1", port: int = 2002) -> None:
@@ -46,6 +49,7 @@ def convert_to_pdf(in_path: str, out_path: str, host: str = "127.0.0.1", port: i
                 doc.dispose()
             except Exception:
                 pass
+        gc.collect()
 
 
 if __name__ == "__main__":

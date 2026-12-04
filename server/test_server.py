@@ -199,11 +199,87 @@ def test_soffice_convert_flags_env_and_timeout():
         assert any(arg.startswith("-env:UserInstallation=file://") and arg.endswith("/lo_profile") for arg in cmd)
         assert captured["env"]["SAL_USE_VCLPLUGIN"] == "svp"
         assert captured["env"]["SAL_DISABLESKIA"] == "1"
-        assert captured["timeout"] == 110
+        assert captured["timeout"] == 300
         assert any("soffice started" in msg and "elapsed=" in msg for msg in log_records)
         assert any("soffice finished" in msg and "elapsed=" in msg for msg in log_records)
 
-    print("✓ LibreOffice soffice flags, env vars, 110s timeout, and elapsed logging OK")
+    print("✓ LibreOffice soffice flags, env vars, 300s timeout, and elapsed logging OK")
+
+def test_async_jobs_and_chunked_pdf_to_word():
+    import time
+    from unittest.mock import patch
+    from app import JOBS
+
+    # Build a 12-page PDF so 10-page chunking runs 2 chunks (10 + 2)
+    doc = fitz.open()
+    for idx in range(12):
+        page = doc.new_page(width=595, height=842)
+        page.insert_text((50, 100), f"DOOM PDF Chunk Test Page {idx + 1}", fontsize=14)
+    pdf_bytes = doc.tobytes()
+    doc.close()
+
+    with TestClient(app) as c:
+        # 1. Unknown job returns 404
+        res_404 = c.get("/api/jobs/does_not_exist")
+        assert res_404.status_code == 404
+
+        # 2. Enqueue PDF -> Word async job
+        enqueue_res = c.post(
+            "/api/pdf-to-word",
+            files={"file": ("multi_12p.pdf", io.BytesIO(pdf_bytes), "application/pdf")}
+        )
+        assert enqueue_res.status_code == 202
+        payload = enqueue_res.json()
+        job_id = payload["job_id"]
+        assert payload["status"] == "processing"
+
+        # Poll until done
+        status_data = None
+        for _ in range(100):
+            poll_res = c.get(f"/api/jobs/{job_id}")
+            assert poll_res.status_code == 200
+            status_data = poll_res.json()
+            if status_data["status"] != "processing":
+                break
+            time.sleep(0.1)
+
+        assert status_data is not None and status_data["status"] == "done", status_data
+        job_dir = JOBS[job_id]["job_dir"]
+
+        dl_res = c.get(f"/api/jobs/{job_id}/download")
+        assert dl_res.status_code == 200
+        assert "application/vnd.openxmlformats-officedocument.wordprocessingml.document" in dl_res.headers["content-type"]
+        assert dl_res.content.startswith(b"PK\x03\x04")
+        assert not job_dir.exists()
+        assert job_id not in JOBS
+
+        # 3. Enqueue Word -> PDF async job (mocked soffice execution)
+        def fake_soffice_convert(soffice_cmd, jdir, in_path):
+            out_pdf = jdir / "input.pdf"
+            out_pdf.write_bytes(b"%PDF-1.4\n%%EOF\n")
+            return out_pdf
+
+        with patch("app.shutil.which", return_value="soffice"), patch("app._run_soffice_convert", side_effect=fake_soffice_convert):
+            w2p_res = c.post(
+                "/api/word-to-pdf",
+                files={"file": ("sample.docx", io.BytesIO(b"PK\x03\x04fake_docx"), "application/vnd.openxmlformats-officedocument.wordprocessingml.document")}
+            )
+            assert w2p_res.status_code == 202
+            w2p_job_id = w2p_res.json()["job_id"]
+
+            for _ in range(50):
+                poll_res = c.get(f"/api/jobs/{w2p_job_id}")
+                assert poll_res.status_code == 200
+                if poll_res.json()["status"] != "processing":
+                    break
+                time.sleep(0.05)
+
+            assert poll_res.json()["status"] == "done"
+            w2p_dl = c.get(f"/api/jobs/{w2p_job_id}/download")
+            assert w2p_dl.status_code == 200
+            assert w2p_dl.content.startswith(b"%PDF-")
+
+    print("✓ Async 202 job queue, polling, download cleanup, and 10-page chunked pdf2docx OK")
 
 if __name__ == "__main__":
     test_health_endpoint()
@@ -213,4 +289,5 @@ if __name__ == "__main__":
     test_apply_pdf_edits()
     test_concurrency_queue()
     test_soffice_convert_flags_env_and_timeout()
+    test_async_jobs_and_chunked_pdf_to_word()
     print("\nALL SERVER TESTS PASSED PERFECTLY!")

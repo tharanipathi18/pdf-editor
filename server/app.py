@@ -4,8 +4,10 @@ DOOM PDF — Dedicated Hybrid Conversion & Direct PDF Editing Engine
 Production FastAPI server adhering to zero-retention architecture.
 
 Features:
-  - POST /api/word-to-pdf: Word (.docx/.doc) -> PDF via LibreOffice headless
-  - POST /api/pdf-to-word: PDF -> Word (.docx) via pdf2docx
+  - POST /api/word-to-pdf: Async Word (.docx/.doc) -> PDF via LibreOffice UNO/headless
+  - POST /api/pdf-to-word: Async PDF -> Word (.docx) via chunked pdf2docx
+  - GET  /api/jobs/{job_id}: Job status polling endpoint
+  - GET  /api/jobs/{job_id}/download: Stream converted file & cleanup temp files
   - POST /api/inspect-pdf: High-res page previews (144 DPI base64 PNG) + text spans
   - POST /api/apply-pdf-edits: PyMuPDF redact-then-reinsert layout preserving text editor
   - GET  /health: Availability probe for client fallback & waking sleeping spaces
@@ -13,12 +15,15 @@ Features:
 
 import asyncio
 import base64
+from concurrent.futures import ThreadPoolExecutor
+import gc
 import json
 import logging
 import os
 import shutil
 import socket
 import subprocess
+import threading
 import time
 import uuid
 from pathlib import Path
@@ -31,20 +36,26 @@ logging.basicConfig(
 logger = logging.getLogger("doompdf")
 
 import pymupdf as fitz
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi import BackgroundTasks, FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse, Response
+from fastapi.responses import FileResponse, JSONResponse, Response
 from pdf2docx import Converter
 
 MAX_UPLOAD = 50 * 1024 * 1024  # 50 MB
 MAX_SEMAPHORE_WAIT_S = 30
 MAX_PAGES_INSPECT = 100
+CONVERSION_TIMEOUT_S = 300
+JOB_TTL_S = 600  # 10 minutes
+PDF_CHUNK_SIZE = 10
 LO_TEMPLATE_PROFILE = Path("/opt/lo_template_profile")
 UNO_HOST = "127.0.0.1"
 UNO_PORT = 2002
 UNO_CONVERT_SCRIPT = Path(__file__).resolve().parent / "uno_convert.py"
 
 semaphore = asyncio.Semaphore(1)
+CONVERSION_EXECUTOR = ThreadPoolExecutor(max_workers=1, thread_name_prefix="doompdf-convert")
+JOBS: dict[str, dict] = {}
+JOBS_LOCK = threading.Lock()
 
 app = FastAPI(
     title="DOOM PDF Hybrid API",
@@ -72,10 +83,10 @@ def get_temp_base() -> Path:
     return Path("/tmp")
 
 
-def make_job_dir() -> Path:
+def make_job_dir(job_id: Optional[str] = None) -> Path:
     """Create isolated temp directory in /tmp/doompdf_<uuid4>/."""
-    job_id = uuid.uuid4().hex
-    job_dir = get_temp_base() / f"doompdf_{job_id}"
+    resolved_id = job_id or uuid.uuid4().hex
+    job_dir = get_temp_base() / f"doompdf_{resolved_id}"
     job_dir.mkdir(parents=True, exist_ok=True)
     return job_dir
 
@@ -134,15 +145,47 @@ async def acquire_semaphore_slot():
         )
 
 
-# Background Janitor: purge doompdf_* dirs older than 3 minutes
+# Background Janitor: purge completed/expired jobs and doompdf_* dirs older than 10 minutes
+def _cleanup_job_entry(job_id: str, job_dir: Optional[Path] = None) -> None:
+    """Remove a job from JOBS and purge its temporary directory."""
+    with JOBS_LOCK:
+        entry = JOBS.pop(job_id, None)
+    target_dir = job_dir or (entry.get("job_dir") if entry else None)
+    if target_dir:
+        cleanup(target_dir)
+
+
 async def janitor_task():
     while True:
         await asyncio.sleep(60)
         try:
+            now = time.time()
+            active_dirs = set()
+            expired_jobs = []
+
+            with JOBS_LOCK:
+                for jid, job in list(JOBS.items()):
+                    status = job.get("status")
+                    ref_time = job.get("finished_at") or job.get("created_at", now)
+                    age = now - ref_time
+                    total_age = now - job.get("created_at", now)
+
+                    if (status != "processing" and age > JOB_TTL_S) or total_age > (JOB_TTL_S + CONVERSION_TIMEOUT_S):
+                        expired_jobs.append((jid, job.get("job_dir")))
+                        JOBS.pop(jid, None)
+                    elif job.get("job_dir"):
+                        active_dirs.add(str(job["job_dir"]))
+
+            for _, jdir in expired_jobs:
+                if jdir:
+                    cleanup(jdir)
+
             temp_base = get_temp_base()
-            threshold = time.time() - 180  # 3 minutes
+            threshold = now - JOB_TTL_S  # 10 minutes
             for d in temp_base.glob("doompdf_*"):
                 try:
+                    if str(d) in active_dirs:
+                        continue
                     if d.is_dir() and d.stat().st_mtime < threshold:
                         shutil.rmtree(d, ignore_errors=True)
                 except Exception:
@@ -254,7 +297,7 @@ def _find_uno_python() -> Optional[str]:
     return None
 
 
-def _try_uno_convert(in_path: Path, out_pdf: Path, timeout: int = 110) -> bool:
+def _try_uno_convert(in_path: Path, out_pdf: Path, timeout: int = CONVERSION_TIMEOUT_S) -> bool:
     """Convert via the persistent LibreOffice listener on 127.0.0.1:2002."""
     if not UNO_CONVERT_SCRIPT.exists() or not _is_uno_listener_ready():
         return False
@@ -292,9 +335,9 @@ def _try_uno_convert(in_path: Path, out_pdf: Path, timeout: int = 110) -> bool:
 
 
 def _run_soffice_convert(soffice_cmd: str, job_dir: Path, in_path: Path) -> Path:
-    """Synchronous worker executed via asyncio.to_thread."""
+    """Synchronous worker executed via single-worker ThreadPoolExecutor."""
     out_pdf = job_dir / f"{in_path.stem}.pdf"
-    if _try_uno_convert(in_path, out_pdf, timeout=110):
+    if _try_uno_convert(in_path, out_pdf, timeout=CONVERSION_TIMEOUT_S):
         return out_pdf
 
     lo_profile_dir = job_dir / "lo_profile"
@@ -333,7 +376,7 @@ def _run_soffice_convert(soffice_cmd: str, job_dir: Path, in_path: Path) -> Path
         "HOME": "/tmp" if os.name != "nt" else str(job_dir),
     }
 
-    # Process execution with 110s timeout
+    # Process execution with 300s timeout
     t0 = time.monotonic()
     logger.info("soffice started: input=%s (elapsed=0.00s)", in_path.name)
     try:
@@ -345,13 +388,13 @@ def _run_soffice_convert(soffice_cmd: str, job_dir: Path, in_path: Path) -> Path
             start_new_session=True if os.name != "nt" else False
         )
         try:
-            stdout, stderr = proc.communicate(timeout=110)
+            stdout, stderr = proc.communicate(timeout=CONVERSION_TIMEOUT_S)
         except subprocess.TimeoutExpired:
             proc.kill()
             proc.communicate()
             elapsed = time.monotonic() - t0
-            logger.error("soffice timed out after %.2fs (limit=110s)", elapsed)
-            raise TimeoutError("LibreOffice conversion timed out after 110 seconds.")
+            logger.error("soffice timed out after %.2fs (limit=%ss)", elapsed, CONVERSION_TIMEOUT_S)
+            raise TimeoutError(f"LibreOffice conversion timed out after {CONVERSION_TIMEOUT_S} seconds.")
 
         elapsed = time.monotonic() - t0
         logger.info("soffice finished: returncode=%s elapsed=%.2fs", proc.returncode, elapsed)
@@ -375,7 +418,32 @@ def _run_soffice_convert(soffice_cmd: str, job_dir: Path, in_path: Path) -> Path
         raise
 
 
-@app.post("/api/word-to-pdf")
+def _word_to_pdf_job(job_id: str, soffice_path: str, job_dir: Path, in_path: Path) -> None:
+    """Background worker for Word -> PDF jobs on single-worker executor."""
+    try:
+        out_pdf_path = _run_soffice_convert(soffice_path, job_dir, in_path)
+        try:
+            in_path.unlink(missing_ok=True)
+        except Exception:
+            pass
+        with JOBS_LOCK:
+            if job_id in JOBS:
+                JOBS[job_id]["status"] = "done"
+                JOBS[job_id]["output_path"] = out_pdf_path
+                JOBS[job_id]["finished_at"] = time.time()
+    except Exception as exc:
+        logger.exception("Word-to-PDF job %s failed", job_id)
+        cleanup(job_dir)
+        with JOBS_LOCK:
+            if job_id in JOBS:
+                JOBS[job_id]["status"] = "error"
+                JOBS[job_id]["error"] = str(exc)
+                JOBS[job_id]["finished_at"] = time.time()
+    finally:
+        gc.collect()
+
+
+@app.post("/api/word-to-pdf", status_code=202)
 async def convert_word_to_pdf(
     file: UploadFile = File(...)
 ):
@@ -400,56 +468,137 @@ async def convert_word_to_pdf(
                 soffice_path = candidate
                 break
 
-    if not soffice_path:
+    if not soffice_path and not _is_uno_listener_ready():
         raise HTTPException(
             status_code=501,
             detail="LibreOffice is not installed on this server. Deploy with Docker to enable Word -> PDF."
         )
 
-    await acquire_semaphore_slot()
-    job_dir = make_job_dir()
+    job_id = uuid.uuid4().hex
+    job_dir = make_job_dir(job_id)
 
     try:
         input_filename = "input.docx" if lower_filename.endswith(".docx") else "input.doc"
         in_path = job_dir / input_filename
         in_path.write_bytes(content)
 
-        out_pdf_path = await asyncio.to_thread(_run_soffice_convert, soffice_path, job_dir, in_path)
-
-        pdf_bytes = out_pdf_path.read_bytes()
         stem = Path(file.filename or "document").stem
-        return Response(
-            content=pdf_bytes,
-            media_type="application/pdf",
-            headers={"Content-Disposition": f'attachment; filename="DOOM_PDF_{stem}.pdf"'}
+        with JOBS_LOCK:
+            JOBS[job_id] = {
+                "job_id": job_id,
+                "status": "processing",
+                "error": None,
+                "job_dir": job_dir,
+                "output_path": None,
+                "download_filename": f"DOOM_PDF_{stem}.pdf",
+                "media_type": "application/pdf",
+                "created_at": time.time(),
+                "finished_at": None,
+            }
+
+        CONVERSION_EXECUTOR.submit(
+            _word_to_pdf_job,
+            job_id,
+            soffice_path or "soffice",
+            job_dir,
+            in_path,
+        )
+        return JSONResponse(status_code=202, content={"job_id": job_id, "status": "processing"})
+    except Exception as exc:
+        cleanup(job_dir)
+        with JOBS_LOCK:
+            JOBS.pop(job_id, None)
+        raise HTTPException(status_code=500, detail=f"Failed to queue Word to PDF conversion: {str(exc)}")
+
+
+# ---------------------------------------------------------------------------
+# Route 2: PDF to Word (Chunked pdf2docx)
+# ---------------------------------------------------------------------------
+
+def _run_pdf2docx_convert(in_pdf: Path, out_docx: Path) -> None:
+    """Convert PDF to DOCX in 10-page chunks with gc.collect() to stay under 512 MB RAM."""
+    from docx import Document
+
+    t0 = time.monotonic()
+    with fitz.open(str(in_pdf)) as doc:
+        total_pages = len(doc)
+
+    if total_pages == 0:
+        raise RuntimeError("PDF has zero pages.")
+
+    logger.info("pdf2docx started: pages=%d chunk_size=%d", total_pages, PDF_CHUNK_SIZE)
+    docx_file = Document()
+    converted_pages = 0
+
+    for chunk_start in range(0, total_pages, PDF_CHUNK_SIZE):
+        if time.monotonic() - t0 > CONVERSION_TIMEOUT_S:
+            raise TimeoutError(f"PDF to Word conversion timed out after {CONVERSION_TIMEOUT_S} seconds.")
+
+        chunk_end = min(chunk_start + PDF_CHUNK_SIZE, total_pages)
+        cv = Converter(str(in_pdf))
+        try:
+            settings = cv.default_settings
+            cv.parse(start=chunk_start, end=chunk_end, **settings)
+            for page in cv.pages:
+                if not page.finalized:
+                    continue
+                try:
+                    page.make_docx(docx_file)
+                    converted_pages += 1
+                except Exception as exc:
+                    if not settings.get("ignore_page_error", True):
+                        raise
+                    logger.warning("Ignoring page %d make_docx error: %s", page.id + 1, exc)
+        finally:
+            cv.close()
+            del cv
+            gc.collect()
+
+        logger.info(
+            "pdf2docx chunk done: pages %d-%d/%d elapsed=%.2fs",
+            chunk_start + 1,
+            chunk_end,
+            total_pages,
+            time.monotonic() - t0,
         )
 
-    except TimeoutError as te:
-        raise HTTPException(status_code=504, detail=str(te))
-    except HTTPException:
-        raise
-    except Exception as exc:
-        raise HTTPException(status_code=500, detail=f"Word to PDF conversion failed: {str(exc)}")
-    finally:
-        if job_dir and job_dir.exists():
-            shutil.rmtree(job_dir, ignore_errors=True)
-        semaphore.release()
+    if converted_pages == 0:
+        raise RuntimeError("Conversion produced no valid pages.")
+
+    docx_file.save(str(out_docx))
+    del docx_file
+    gc.collect()
+    logger.info("pdf2docx finished: pages=%d elapsed=%.2fs", total_pages, time.monotonic() - t0)
 
 
-# ---------------------------------------------------------------------------
-# Route 2: PDF to Word (pdf2docx)
-# ---------------------------------------------------------------------------
-
-def _run_pdf2docx_convert(in_pdf: Path, out_docx: Path):
-    """Synchronous worker executed via asyncio.to_thread."""
-    cv = Converter(str(in_pdf))
+def _pdf_to_word_job(job_id: str, job_dir: Path, in_pdf: Path, out_docx: Path) -> None:
+    """Background worker for PDF -> Word jobs on single-worker executor."""
     try:
-        cv.convert(str(out_docx), start=0, end=None)
+        _run_pdf2docx_convert(in_pdf, out_docx)
+        if not out_docx.exists() or out_docx.stat().st_size == 0:
+            raise RuntimeError("Conversion generated an empty Word document.")
+        try:
+            in_pdf.unlink(missing_ok=True)
+        except Exception:
+            pass
+        with JOBS_LOCK:
+            if job_id in JOBS:
+                JOBS[job_id]["status"] = "done"
+                JOBS[job_id]["output_path"] = out_docx
+                JOBS[job_id]["finished_at"] = time.time()
+    except Exception as exc:
+        logger.exception("PDF-to-Word job %s failed", job_id)
+        cleanup(job_dir)
+        with JOBS_LOCK:
+            if job_id in JOBS:
+                JOBS[job_id]["status"] = "error"
+                JOBS[job_id]["error"] = str(exc)
+                JOBS[job_id]["finished_at"] = time.time()
     finally:
-        cv.close()
+        gc.collect()
 
 
-@app.post("/api/pdf-to-word")
+@app.post("/api/pdf-to-word", status_code=202)
 async def convert_pdf_to_word(
     file: UploadFile = File(...)
 ):
@@ -457,18 +606,18 @@ async def convert_pdf_to_word(
     if not lower_filename.endswith(".pdf"):
         raise HTTPException(status_code=415, detail="Expected a PDF document (.pdf).")
 
-    await acquire_semaphore_slot()
-    job_dir = make_job_dir()
+    content = await read_limited_upload(file)
+    validate_magic_bytes(content, "pdf")
+
+    job_id = uuid.uuid4().hex
+    job_dir = make_job_dir(job_id)
 
     try:
-        content = await read_limited_upload(file)
-        validate_magic_bytes(content, "pdf")
-
         in_pdf = job_dir / "input.pdf"
         out_docx = job_dir / "output.docx"
         in_pdf.write_bytes(content)
 
-        # Check for password encryption via fitz
+        # Check for password encryption via fitz before enqueuing
         try:
             with fitz.open(str(in_pdf)) as doc:
                 if doc.is_encrypted and not doc.authenticate(""):
@@ -479,27 +628,82 @@ async def convert_pdf_to_word(
         except fitz.FileDataError:
             raise HTTPException(status_code=422, detail="Corrupted or invalid PDF structure.")
 
-        await asyncio.to_thread(_run_pdf2docx_convert, in_pdf, out_docx)
-
-        if not out_docx.exists() or out_docx.stat().st_size == 0:
-            raise HTTPException(status_code=500, detail="Conversion generated an empty Word document.")
-
-        docx_bytes = out_docx.read_bytes()
         stem = Path(file.filename or "document").stem
-        return Response(
-            content=docx_bytes,
-            media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-            headers={"Content-Disposition": f'attachment; filename="DOOM_PDF_{stem}.docx"'}
-        )
+        with JOBS_LOCK:
+            JOBS[job_id] = {
+                "job_id": job_id,
+                "status": "processing",
+                "error": None,
+                "job_dir": job_dir,
+                "output_path": None,
+                "download_filename": f"DOOM_PDF_{stem}.docx",
+                "media_type": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                "created_at": time.time(),
+                "finished_at": None,
+            }
+
+        CONVERSION_EXECUTOR.submit(_pdf_to_word_job, job_id, job_dir, in_pdf, out_docx)
+        return JSONResponse(status_code=202, content={"job_id": job_id, "status": "processing"})
 
     except HTTPException:
+        cleanup(job_dir)
+        with JOBS_LOCK:
+            JOBS.pop(job_id, None)
         raise
     except Exception as exc:
-        raise HTTPException(status_code=500, detail=f"PDF to Word conversion failed: {str(exc)}")
-    finally:
-        if job_dir and job_dir.exists():
-            shutil.rmtree(job_dir, ignore_errors=True)
-        semaphore.release()
+        cleanup(job_dir)
+        with JOBS_LOCK:
+            JOBS.pop(job_id, None)
+        raise HTTPException(status_code=500, detail=f"Failed to queue PDF to Word conversion: {str(exc)}")
+
+
+# ---------------------------------------------------------------------------
+# Route 2b: Background Job Status & Download
+# ---------------------------------------------------------------------------
+
+@app.get("/api/jobs/{job_id}")
+async def get_job_status(job_id: str):
+    """Poll status of an async Word/PDF conversion job."""
+    with JOBS_LOCK:
+        job = JOBS.get(job_id)
+        if not job:
+            raise HTTPException(status_code=404, detail="Job not found or expired.")
+        return JSONResponse({
+            "job_id": job_id,
+            "status": job["status"],
+            "error": job.get("error"),
+        })
+
+
+@app.get("/api/jobs/{job_id}/download")
+async def download_job_result(job_id: str, background_tasks: BackgroundTasks):
+    """Stream completed conversion artifact and purge temp files immediately afterward."""
+    with JOBS_LOCK:
+        job = JOBS.get(job_id)
+        if not job:
+            raise HTTPException(status_code=404, detail="Job not found or expired.")
+        status = job["status"]
+        error = job.get("error")
+        output_path = job.get("output_path")
+        job_dir = job.get("job_dir")
+        download_filename = job.get("download_filename") or "DOOM_PDF_output"
+        media_type = job.get("media_type") or "application/octet-stream"
+
+    if status == "processing":
+        raise HTTPException(status_code=409, detail="Job is still processing.")
+    if status == "error":
+        raise HTTPException(status_code=500, detail=error or "Conversion job failed.")
+    if not output_path or not Path(output_path).exists() or Path(output_path).stat().st_size == 0:
+        _cleanup_job_entry(job_id, job_dir)
+        raise HTTPException(status_code=404, detail="Converted file is missing or expired.")
+
+    background_tasks.add_task(_cleanup_job_entry, job_id, job_dir)
+    return FileResponse(
+        path=str(output_path),
+        media_type=media_type,
+        filename=download_filename,
+        background=background_tasks,
+    )
 
 
 # ---------------------------------------------------------------------------

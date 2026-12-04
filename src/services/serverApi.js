@@ -173,30 +173,143 @@ function extractFilename(res, defaultName) {
   return defaultName;
 }
 
+const JOB_POLL_INTERVAL_MS = 2500;
+const JOB_MAX_WAIT_MS = 360000;
+
 /**
- * POST /api/word-to-pdf
+ * Fetch helper with per-request AbortController timeout.
  */
-export async function convertWordToPdf(file, onProgress) {
+async function fetchWithTimeout(url, options = {}, timeoutMs = 15000) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...options, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * Extract detail message from an error JSON response when available.
+ */
+async function readErrorDetail(res, fallback) {
+  try {
+    const errJson = await res.json();
+    return errJson.detail || errJson.error || fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+/**
+ * Enqueues an async Word/PDF conversion job, polls GET /api/jobs/{job_id}
+ * every 2500ms, and downloads the converted file once status === "done".
+ */
+async function runAsyncConversionJob(endpoint, file, defaultFilename, onProgress) {
   const formData = new FormData();
   formData.append('file', file);
 
-  const res = await callPrecisionServer('/api/word-to-pdf', formData, onProgress, 120000);
-  const blob = await res.blob();
-  const filename = extractFilename(res, `DOOM_PDF_${file.name.replace(/\.[^/.]+$/, '')}.pdf`);
+  const enqueueRes = await callPrecisionServer(endpoint, formData, onProgress, 120000);
+  const enqueueData = await enqueueRes.json();
+  const jobId = enqueueData?.job_id;
+  if (!jobId) {
+    throw new Error('Precision server did not return a conversion job ID.');
+  }
+
+  const apiUrl = getApiUrl();
+  const deadline = Date.now() + JOB_MAX_WAIT_MS;
+  let consecutiveNetworkErrors = 0;
+
+  while (Date.now() < deadline) {
+    if (onProgress) {
+      onProgress('Converting document...');
+    }
+
+    let jobStatus = null;
+    try {
+      const pollRes = await fetchWithTimeout(`${apiUrl}/api/jobs/${encodeURIComponent(jobId)}`, {
+        method: 'GET',
+      }, 15000);
+      consecutiveNetworkErrors = 0;
+
+      if (!pollRes.ok) {
+        const detail = await readErrorDetail(
+          pollRes,
+          `Failed to check conversion status (HTTP ${pollRes.status}).`
+        );
+        throw new Error(detail);
+      }
+      jobStatus = await pollRes.json();
+    } catch (err) {
+      // Fail immediately on explicit HTTP/application errors; tolerate brief network blips
+      if (err.name !== 'AbortError' && !/failed to fetch|network/i.test(err.message || '')) {
+        throw err;
+      }
+      consecutiveNetworkErrors += 1;
+      if (consecutiveNetworkErrors >= 3) {
+        throw new Error(`Lost connection while polling conversion status: ${err.message || 'Network error'}`);
+      }
+    }
+
+    if (jobStatus?.status === 'done') {
+      break;
+    }
+    if (jobStatus?.status === 'error') {
+      throw new Error(jobStatus.error || 'Document conversion failed on the precision server.');
+    }
+
+    await new Promise((resolve) => setTimeout(resolve, JOB_POLL_INTERVAL_MS));
+  }
+
+  if (Date.now() >= deadline) {
+    throw new Error('Document conversion timed out while waiting for the precision server.');
+  }
+
+  if (onProgress) {
+    onProgress('Downloading converted document...');
+  }
+
+  let downloadRes;
+  try {
+    downloadRes = await fetchWithTimeout(
+      `${apiUrl}/api/jobs/${encodeURIComponent(jobId)}/download`,
+      { method: 'GET' },
+      120000
+    );
+  } catch (err) {
+    if (err.name === 'AbortError') {
+      throw new Error('Timed out while downloading converted document.');
+    }
+    throw new Error(`Network failure while downloading converted document: ${err.message || 'Connection failed'}`);
+  }
+
+  if (!downloadRes.ok) {
+    const detail = await readErrorDetail(
+      downloadRes,
+      `Failed to download converted document (HTTP ${downloadRes.status}).`
+    );
+    throw new Error(detail);
+  }
+
+  const blob = await downloadRes.blob();
+  const filename = extractFilename(downloadRes, defaultFilename);
   return { blob, filename, serverPowered: true };
 }
 
 /**
- * POST /api/pdf-to-word
+ * POST /api/word-to-pdf (async job + polling)
+ */
+export async function convertWordToPdf(file, onProgress) {
+  const defaultName = `DOOM_PDF_${file.name.replace(/\.[^/.]+$/, '')}.pdf`;
+  return await runAsyncConversionJob('/api/word-to-pdf', file, defaultName, onProgress);
+}
+
+/**
+ * POST /api/pdf-to-word (async job + polling)
  */
 export async function convertPdfToWord(file, onProgress) {
-  const formData = new FormData();
-  formData.append('file', file);
-
-  const res = await callPrecisionServer('/api/pdf-to-word', formData, onProgress, 120000);
-  const blob = await res.blob();
-  const filename = extractFilename(res, `DOOM_PDF_${file.name.replace(/\.[^/.]+$/, '')}.docx`);
-  return { blob, filename, serverPowered: true };
+  const defaultName = `DOOM_PDF_${file.name.replace(/\.[^/.]+$/, '')}.docx`;
+  return await runAsyncConversionJob('/api/pdf-to-word', file, defaultName, onProgress);
 }
 
 /**

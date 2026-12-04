@@ -102,7 +102,7 @@ export async function executeToolEngine(toolId, files, configState = {}, onProgr
       return await pdfToWord(files[0], { mode: configState.mode || 'text' }, onProgress);
 
     case 'word-to-pdf':
-      return await wordToPdf(files[0]);
+      return await wordToPdf(files[0], onProgress);
 
     case 'protect-pdf':
       return await protectOrUnlockPdf(files[0], {
