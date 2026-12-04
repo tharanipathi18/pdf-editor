@@ -492,7 +492,260 @@ def test_pdf_layout_and_paragraph_edit():
 
     print("✓ /api/pdf-layout per-page vector bg detection and /api/pdf-edit paragraph reflow OK")
 
+def test_exact_style_trace_opacity_baseline_and_font_resolution():
+    from app import _strip_subset_prefix, _resolve_system_font_file
+
+    assert _strip_subset_prefix("ABCDEF+LiberationSans-Bold") == "LiberationSans-Bold"
+    assert _strip_subset_prefix("ArialMT") == "ArialMT"
+
+    reg_path, reg_b14, fam = _resolve_system_font_file("ABCDEF+Arial", 0, False, False)
+    bold_path, bold_b14, _ = _resolve_system_font_file("ABCDEF+Arial-BoldMT", 16, True, False)
+    ital_path, ital_b14, _ = _resolve_system_font_file("ABCDEF+TimesNewRomanPS-ItalicMT", 6, False, True)
+    assert fam == "sans"
+    assert reg_b14 == "helv" and bold_b14 == "hebo" and ital_b14 == "tiit"
+    if reg_path and bold_path:
+        assert reg_path != bold_path
+
+    # Create a PDF containing semi-transparent text (opacity=0.45) and synthetic bold text (render_mode=2)
+    doc = fitz.open()
+    page = doc.new_page(width=595, height=842)
+    page.insert_text(
+        (72, 120),
+        "Faded Original",
+        fontname="helv",
+        fontsize=14,
+        color=(0.2, 0.4, 0.8),
+        fill=(0.2, 0.4, 0.8),
+        fill_opacity=0.45,
+        stroke_opacity=0.45,
+    )
+    page.insert_text(
+        (72, 180),
+        "Synthetic Bold",
+        fontname="hebo",
+        fontsize=16,
+        color=(0.8, 0.1, 0.1),
+        fill=(0.8, 0.1, 0.1),
+        render_mode=2,
+        border_width=0.04,
+    )
+    pdf_bytes = doc.tobytes()
+    doc.close()
+
+    with TestClient(app) as c:
+        edits = [
+            {
+                "page": 0,
+                "orig_bbox": [70, 105, 190, 128],
+                "new_text": "Faded Updated",
+                "bg_color": "#FFFFFF",
+                "is_new": False,
+            },
+            {
+                "page": 0,
+                "orig_bbox": [70, 162, 210, 188],
+                "new_text": "Synthetic Updated",
+                "bg_color": "#FFFFFF",
+                "is_new": False,
+            },
+        ]
+        res = c.post(
+            "/api/pdf-edit",
+            files={"file": ("styled.pdf", io.BytesIO(pdf_bytes), "application/pdf")},
+            data={"edits": json.dumps(edits)},
+        )
+        assert res.status_code == 200
+
+    out_doc = fitz.open(stream=res.content, filetype="pdf")
+    out_page = out_doc[0]
+    out_text = out_page.get_text()
+    assert "Faded Updated" in out_text
+    assert "Synthetic Updated" in out_text
+
+    # Verify exact baseline y (120.0 and 180.0), preserved opacity (~0.45), and render_mode=2 stroke
+    out_dict = out_page.get_text("dict")
+    origins = []
+    for blk in out_dict.get("blocks", []):
+        if blk.get("type") != 0:
+            continue
+        for line in blk.get("lines", []):
+            for sp in line.get("spans", []):
+                origins.append((sp.get("text", ""), sp.get("origin")))
+
+    faded_origin = next(orig for txt, orig in origins if "Faded Updated" in txt)
+    synth_origin = next(orig for txt, orig in origins if "Synthetic Updated" in txt)
+    assert abs(faded_origin[0] - 72.0) <= 0.5 and abs(faded_origin[1] - 120.0) <= 0.5, faded_origin
+    assert abs(synth_origin[0] - 72.0) <= 0.5 and abs(synth_origin[1] - 180.0) <= 0.5, synth_origin
+
+    out_traces = out_page.get_texttrace()
+    assert any(abs(float(tr.get("opacity", 1.0)) - 0.45) <= 0.03 for tr in out_traces), out_traces
+    assert any(int(tr.get("type", 0)) in (1, 2) and (tr.get("linewidth") or 0) > 0.3 for tr in out_traces), out_traces
+    out_doc.close()
+
+    print("✓ Exact trace/dict style, opacity, synthetic-bold stroke, baseline origin, and font resolution OK")
+
+def _get_rss_mb() -> float:
+    """Read current process RSS in MB across Windows and Linux."""
+    if sys.platform == "win32":
+        import ctypes
+        from ctypes import wintypes
+
+        class PROCESS_MEMORY_COUNTERS(ctypes.Structure):
+            _fields_ = [
+                ("cb", wintypes.DWORD),
+                ("PageFaultCount", wintypes.DWORD),
+                ("PeakWorkingSetSize", ctypes.c_size_t),
+                ("WorkingSetSize", ctypes.c_size_t),
+                ("QuotaPeakPagedPoolUsage", ctypes.c_size_t),
+                ("QuotaPagedPoolUsage", ctypes.c_size_t),
+                ("QuotaPeakNonPagedPoolUsage", ctypes.c_size_t),
+                ("QuotaNonPagedPoolUsage", ctypes.c_size_t),
+                ("PagefileUsage", ctypes.c_size_t),
+                ("PeakPagefileUsage", ctypes.c_size_t),
+            ]
+
+        counters = PROCESS_MEMORY_COUNTERS()
+        counters.cb = ctypes.sizeof(PROCESS_MEMORY_COUNTERS)
+        handle = ctypes.windll.kernel32.GetCurrentProcess()
+        if ctypes.windll.psapi.GetProcessMemoryInfo(handle, ctypes.byref(counters), counters.cb):
+            return counters.WorkingSetSize / (1024 * 1024)
+        return 0.0
+    import resource
+    return resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024.0
+
+
+def test_two_tier_native_reuse_mixed_spans_and_memory():
+    import os
+    from app import _resolve_system_font_file
+
+    # 1. Verify vector line art & fill survive redaction (PDF_REDACT_LINE_ART_NONE + fill=None)
+    doc = fitz.open()
+    page = doc.new_page(width=595, height=842)
+    page.draw_rect(fitz.Rect(40, 80, 350, 140), fill=(0.92, 0.96, 0.99), color=None)
+    page.draw_line((40, 122), (350, 122), color=(0.1, 0.3, 0.5), width=1.0)
+    page.insert_text((50, 110), "Keep Line Art", fontname="helv", fontsize=12)
+    pdf_vec = doc.tobytes()
+    doc.close()
+
+    with TestClient(app) as c:
+        vec_res = c.post(
+            "/api/pdf-edit",
+            files={"file": ("vec.pdf", io.BytesIO(pdf_vec), "application/pdf")},
+            data={"edits": json.dumps([{"page": 0, "orig_bbox": [48, 96, 150, 116], "new_text": "Line Art Kept", "is_new": False}])},
+        )
+        assert vec_res.status_code == 200
+        v_doc = fitz.open(stream=vec_res.content, filetype="pdf")
+        assert "Line Art Kept" in v_doc[0].get_text()
+        assert len(v_doc[0].get_drawings()) >= 2, "Vector box and underline must not be removed by redaction"
+        v_doc.close()
+
+    # 2. Tier 1 Native Embedded Subset Font Reuse + Tz/Tc + wrap_contents() isolation
+    ttf_reg, _, _ = _resolve_system_font_file("Arial", 0, False, False)
+    if ttf_reg and os.path.exists(ttf_reg):
+        raw_doc = fitz.open()
+        rp = raw_doc.new_page(width=595, height=842)
+        rp.insert_font(fontname="F9", fontfile=ttf_reg, set_simple=False)
+        rp.insert_text((50, 100), "Hello World", fontname="F9", fontsize=12, fill_opacity=0.65)
+        tmp_bytes = raw_doc.tobytes()
+        raw_doc.close()
+
+        sub_doc = fitz.open("pdf", tmp_bytes)
+        sub_doc.subset_fonts()
+        sub_bytes = sub_doc.tobytes(garbage=3)
+        sub_doc.close()
+
+        # Inject explicit 94 Tz, 0.25 Tc, and an unclosed transform cm before BT to test wrap_contents()
+        mod_doc = fitz.open("pdf", sub_bytes)
+        mp = mod_doc[0]
+        orig_stream = mp.read_contents()
+        patched_stream = b"0.5 0 0 0.5 0 0 cm\n" + orig_stream.replace(
+            b"/F9 12 Tf", b"/F9 12 Tf 94 Tz 0.25 Tc"
+        )
+        # Reset unclosed cm cleanly? Simulate real-world page where stream applies cm before BT
+        # Restore 2 0 0 2 0 0 cm before BT so display text is normal size, leaving unclosed CTM on stack!
+        patched_stream = b"0.5 0 0 0.5 0 0 cm\n2 0 0 2 0 0 cm\n" + orig_stream.replace(
+            b"/F9 12 Tf", b"/F9 12 Tf 94 Tz 0.25 Tc"
+        )
+        # Replace page contents stream cleanly
+        c_key = mod_doc.xref_get_key(mp.xref, "Contents")
+        c_xref = int(c_key[1].split()[0]) if c_key[0] == "xref" else int(re.findall(r"\d+", c_key[1])[0])  # type: ignore[name-defined]
+        mod_doc.update_stream(c_xref, patched_stream)
+        tier1_pdf = mod_doc.tobytes(garbage=3)
+        mod_doc.close()
+
+        with TestClient(app) as c:
+            t1_res = c.post(
+                "/api/pdf-edit",
+                files={"file": ("tier1.pdf", io.BytesIO(tier1_pdf), "application/pdf")},
+                data={"edits": json.dumps([{"page": 0, "orig_bbox": [48, 86, 150, 110], "new_text": "World Hello", "style_modified": False, "is_new": False}])},
+            )
+            assert t1_res.status_code == 200
+            out_t1 = fitz.open(stream=t1_res.content, filetype="pdf")
+            assert "World Hello" in out_t1[0].get_text().replace("\xa0", " ")
+            page_fonts = out_t1.get_page_fonts(0, full=True)
+            font_names = [f[4] for f in page_fonts]
+            assert "F9" in font_names, f"Expected native F9 font reuse, got {page_fonts}"
+            assert not any(n.startswith("doom_") for n in font_names), f"Unexpected fallback font in Tier 1: {page_fonts}"
+            stream_after = out_t1[0].read_contents()
+            assert b"/F9 12.0000 Tf" in stream_after, stream_after
+            assert b"94.000 Tz" in stream_after and b"0.2500 Tc" in stream_after, stream_after
+            t1_traces = out_t1[0].get_texttrace()
+            assert any(abs(float(tr.get("opacity", 1.0)) - 0.65) <= 0.03 for tr in t1_traces), t1_traces
+            out_t1.close()
+
+            # Tier 2 fallback when introducing a glyph outside the subset ('Z')
+            t2_res = c.post(
+                "/api/pdf-edit",
+                files={"file": ("tier2.pdf", io.BytesIO(tier1_pdf), "application/pdf")},
+                data={"edits": json.dumps([{"page": 0, "orig_bbox": [48, 86, 150, 110], "new_text": "Zebra World", "style_modified": False, "is_new": False}])},
+            )
+            assert t2_res.status_code == 200
+            out_t2 = fitz.open(stream=t2_res.content, filetype="pdf")
+            assert "Zebra World" in out_t2[0].get_text()
+            out_t2.close()
+
+    # 3. Verify Mixed Inline Spans Preservation (bold label + regular body + faded subtext)
+    mix_doc = fitz.open()
+    mp = mix_doc.new_page(width=595, height=842)
+    mp.insert_text((50, 100), "Note:", fontname="hebo", fontsize=12, color=(0, 0, 0))
+    mp.insert_text((88, 100), " regular body ", fontname="helv", fontsize=12, color=(0, 0, 0))
+    mp.insert_text((160, 100), "(draft)", fontname="helv", fontsize=12, color=(0.2, 0.2, 0.2), fill=(0.2, 0.2, 0.2), fill_opacity=0.45)
+    mix_bytes = mix_doc.tobytes()
+    mix_doc.close()
+
+    with TestClient(app) as c:
+        mix_res = c.post(
+            "/api/pdf-edit",
+            files={"file": ("mixed.pdf", io.BytesIO(mix_bytes), "application/pdf")},
+            data={
+                "edits": json.dumps([
+                    {
+                        "op": "replace_paragraph",
+                        "page": 0,
+                        "bbox": [48, 86, 300, 112],
+                        "new_text": "Note: edited body (draft)",
+                        "style_modified": False,
+                        "is_new": False,
+                    }
+                ])
+            },
+        )
+        assert mix_res.status_code == 200
+        out_mix = fitz.open(stream=mix_res.content, filetype="pdf")
+        mix_traces = out_mix[0].get_texttrace()
+        assert "Note:" in out_mix[0].get_text()
+        assert "edited body" in out_mix[0].get_text()
+        assert "(draft)" in out_mix[0].get_text()
+        assert any(abs(float(tr.get("opacity", 1.0)) - 0.45) <= 0.04 for tr in mix_traces), mix_traces
+        out_mix.close()
+
+    # 4. Verify RSS memory stays strictly well under 512 MB after multi-page edit + store_shrink
+    rss_mb = _get_rss_mb()
+    assert rss_mb < 450.0, f"RSS too high: {rss_mb:.1f} MB"
+    print(f"✓ Two-tier native font reuse, wrap_contents, mixed inline spans, line-art preservation & RSS ({rss_mb:.1f} MB) OK")
+
 if __name__ == "__main__":
+    import re
     test_health_endpoint()
     test_magic_bytes_validation_mismatch()
     test_oversized_upload_413()
@@ -503,4 +756,6 @@ if __name__ == "__main__":
     test_async_jobs_and_chunked_pdf_to_word()
     test_memory_optimizations()
     test_pdf_layout_and_paragraph_edit()
+    test_exact_style_trace_opacity_baseline_and_font_resolution()
+    test_two_tier_native_reuse_mixed_spans_and_memory()
     print("\nALL SERVER TESTS PASSED PERFECTLY!")

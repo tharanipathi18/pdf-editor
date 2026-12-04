@@ -347,6 +347,8 @@ const VisualPdfEditor = forwardRef(function VisualPdfEditor(
             color,
             originalColor: color,
             bgColor: block.bg_color || '#ffffff',
+            lineHeight: block.line_height || 1.25,
+            styleModified: false,
           };
         });
 
@@ -701,6 +703,7 @@ const VisualPdfEditor = forwardRef(function VisualPdfEditor(
             isItalic: el.originalItalic,
             color: el.originalColor,
             isModified: false,
+            styleModified: false,
           };
         }
         return el;
@@ -743,13 +746,13 @@ const VisualPdfEditor = forwardRef(function VisualPdfEditor(
         }
 
         if (el.type === 'existing-text') {
-          next.isModified =
-            next.text !== el.originalText ||
+          next.styleModified =
             next.fontFamily !== el.originalFontFamily ||
             next.pdfFontSize !== el.originalFontSize ||
             next.isBold !== el.originalBold ||
             next.isItalic !== el.originalItalic ||
             next.color !== el.originalColor;
+          next.isModified = next.text !== el.originalText || next.styleModified;
         } else {
           next.isModified = true;
         }

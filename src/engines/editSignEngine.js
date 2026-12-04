@@ -483,6 +483,8 @@ export async function applyPdfEdits(file, elements, canvasDimensionsByPage, onPr
         italic: Boolean(el.isItalic),
         color: el.color || '#111827',
         bg_color: el.bgColor || '#FFFFFF',
+        style_modified: Boolean(el.styleModified),
+        line_height: el.lineHeight || 1.25,
         is_new: false,
       });
     } else if (el.type === 'text' || el.type === 'added-text') {
