@@ -20,14 +20,20 @@ import {
   ZoomOut,
   Undo2,
   Redo2,
-  AlertCircle
+  AlertCircle,
+  RotateCcw,
+  Minus,
+  Plus,
 } from 'lucide-react';
-import { inspectPdfOnServer } from '../../services/serverApi.js';
+import { getPdfLayoutOnServer } from '../../services/serverApi.js';
+import { loadPdfDocument } from '../../engines/pdfjsSetup.js';
+
+const BASE_PDF_SCALE = 1.35;
 
 const FONT_FAMILIES = [
-  { name: 'Helvetica (Sans)', value: 'Helvetica', css: 'Helvetica, Arial, sans-serif' },
-  { name: 'Times Roman (Serif)', value: 'TimesRoman', css: '"Times New Roman", Times, serif' },
-  { name: 'Courier (Mono)', value: 'Courier', css: '"Courier New", Courier, monospace' },
+  { name: 'Sans', fullName: 'Helvetica (Sans)', value: 'sans', legacy: 'Helvetica', css: 'Helvetica, Arial, sans-serif' },
+  { name: 'Serif', fullName: 'Times Roman (Serif)', value: 'serif', legacy: 'TimesRoman', css: '"Times New Roman", Times, serif' },
+  { name: 'Mono', fullName: 'Courier (Mono)', value: 'mono', legacy: 'Courier', css: '"Courier New", Courier, monospace' },
 ];
 
 const TEXT_COLORS = [
@@ -40,33 +46,106 @@ const TEXT_COLORS = [
 
 const FONT_SIZES = [8, 9, 10, 11, 12, 14, 16, 18, 20, 24, 28, 32, 36, 48, 64, 72];
 
-function mapFontFamily(rawName) {
+function normalizeFontFamily(rawName) {
   const n = (rawName || '').toLowerCase();
   if (n.includes('times') || n.includes('serif') || n.includes('georgia') || n.includes('roman')) {
-    return 'TimesRoman';
+    return 'serif';
   }
   if (n.includes('courier') || n.includes('mono') || n.includes('consolas')) {
-    return 'Courier';
+    return 'mono';
   }
-  return 'Helvetica';
+  return 'sans';
 }
 
+function getLegacyFontName(family) {
+  const found = FONT_FAMILIES.find((f) => f.value === family || f.legacy === family);
+  return found ? found.legacy : 'Helvetica';
+}
+
+function getFontCss(family) {
+  const found = FONT_FAMILIES.find((f) => f.value === family || f.legacy === family);
+  return found ? found.css : 'Helvetica, Arial, sans-serif';
+}
+
+const InlineParagraphTextarea = ({
+  el,
+  width,
+  minHeight,
+  scaledFontSize,
+  onChangeText,
+  onEscape,
+}) => {
+  const textareaRef = useRef(null);
+
+  const syncHeight = useCallback(() => {
+    const node = textareaRef.current;
+    if (!node) return;
+    node.style.height = 'auto';
+    node.style.height = `${Math.max(minHeight, node.scrollHeight)}px`;
+  }, [minHeight]);
+
+  useEffect(() => {
+    syncHeight();
+  }, [el.text, scaledFontSize, el.fontFamily, el.isBold, el.isItalic, width, syncHeight]);
+
+  useEffect(() => {
+    const node = textareaRef.current;
+    if (node) {
+      node.focus();
+      const len = node.value.length;
+      node.setSelectionRange(len, len);
+    }
+  }, [el.id]);
+
+  return (
+    <textarea
+      ref={textareaRef}
+      value={el.text}
+      rows={1}
+      onClick={(e) => e.stopPropagation()}
+      onMouseDown={(e) => e.stopPropagation()}
+      onChange={(e) => {
+        onChangeText(e.target.value);
+        syncHeight();
+      }}
+      onKeyDown={(e) => {
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          onEscape();
+        }
+      }}
+      style={{
+        width: `${width}px`,
+        minHeight: `${minHeight}px`,
+        backgroundColor: el.bgColor || '#ffffff',
+        color: el.color || '#111827',
+        fontFamily: getFontCss(el.fontFamily || el.font),
+        fontSize: `${scaledFontSize}px`,
+        lineHeight: 1.25,
+        fontWeight: el.isBold ? 'bold' : 'normal',
+        fontStyle: el.isItalic ? 'italic' : 'normal',
+      }}
+      className="block border-none outline-none p-0 m-0 resize-none overflow-hidden cursor-text select-text"
+      spellCheck={false}
+    />
+  );
+};
+
 const VisualPdfEditor = forwardRef(function VisualPdfEditor(
-  { file, onSave, onCancel, isProcessing, hideActionButtons = false, onStateChange },
+  { file, toolId = 'edit-pdf', onSave, onCancel, isProcessing, hideActionButtons = false, onStateChange },
   ref
 ) {
-  const [serverPages, setServerPages] = useState([]);
+  const isEditTextTool = toolId === 'edit-pdf';
   const [serverError, setServerError] = useState(null);
-  const [statusMessage, setStatusMessage] = useState('Connecting to precision backend...');
+  const [statusMessage, setStatusMessage] = useState('Loading PDF workspace...');
   const [currentPage, setCurrentPage] = useState(1);
   const [totalPages, setTotalPages] = useState(1);
   const [isLoadingPage, setIsLoadingPage] = useState(true);
 
-  const docDefaultFont = 'Helvetica';
-  const docDefaultSize = 16;
-
   const canvasRef = useRef(null);
   const canvasContainerRef = useRef(null);
+  const pdfDocRef = useRef(null);
+  const renderTaskRef = useRef(null);
   const [canvasDimensions, setCanvasDimensions] = useState({});
 
   const [elements, setElements] = useState([]);
@@ -76,7 +155,10 @@ const VisualPdfEditor = forwardRef(function VisualPdfEditor(
 
   const [undoStack, setUndoStack] = useState([]);
   const [redoStack, setRedoStack] = useState([]);
-  const extractedPagesRef = useRef(new Set());
+  const lastTypingUndoAtRef = useRef(0);
+  const lastTypingTargetRef = useRef(null);
+
+  const effectiveScale = BASE_PDF_SCALE * (zoom / 100);
 
   const pushToUndo = useCallback((prevElements) => {
     setUndoStack((stack) => [...stack.slice(-25), prevElements]);
@@ -89,10 +171,20 @@ const VisualPdfEditor = forwardRef(function VisualPdfEditor(
     setUndoStack((stack) => stack.slice(0, -1));
     setRedoStack((stack) => [...stack, elements]);
     setElements(previous);
+    lastTypingTargetRef.current = null;
 
     const changed = previous.find((pEl) => {
       const curr = elements.find((e) => e.id === pEl.id);
-      return !curr || curr.text !== pEl.text || curr.isModified !== pEl.isModified;
+      return (
+        !curr ||
+        curr.text !== pEl.text ||
+        curr.isModified !== pEl.isModified ||
+        curr.pdfFontSize !== pEl.pdfFontSize ||
+        curr.fontFamily !== pEl.fontFamily ||
+        curr.isBold !== pEl.isBold ||
+        curr.isItalic !== pEl.isItalic ||
+        curr.color !== pEl.color
+      );
     });
     if (changed && changed.pageNumber && changed.pageNumber !== currentPage) {
       setCurrentPage(changed.pageNumber);
@@ -105,10 +197,20 @@ const VisualPdfEditor = forwardRef(function VisualPdfEditor(
     setRedoStack((stack) => stack.slice(0, -1));
     setUndoStack((stack) => [...stack, elements]);
     setElements(next);
+    lastTypingTargetRef.current = null;
 
     const changed = next.find((nEl) => {
       const curr = elements.find((e) => e.id === nEl.id);
-      return !curr || curr.text !== nEl.text || curr.isModified !== nEl.isModified;
+      return (
+        !curr ||
+        curr.text !== nEl.text ||
+        curr.isModified !== nEl.isModified ||
+        curr.pdfFontSize !== nEl.pdfFontSize ||
+        curr.fontFamily !== nEl.fontFamily ||
+        curr.isBold !== nEl.isBold ||
+        curr.isItalic !== nEl.isItalic ||
+        curr.color !== nEl.color
+      );
     });
     if (changed && changed.pageNumber && changed.pageNumber !== currentPage) {
       setCurrentPage(changed.pageNumber);
@@ -117,16 +219,15 @@ const VisualPdfEditor = forwardRef(function VisualPdfEditor(
 
   useEffect(() => {
     const handleKeyDown = (e) => {
-      const activeTag = document.activeElement?.tagName?.toLowerCase();
-      if (activeTag === 'input' || activeTag === 'textarea') return;
+      const isUndoKey = (e.ctrlKey || e.metaKey) && !e.shiftKey && (e.key === 'z' || e.key === 'Z');
+      const isRedoKey =
+        ((e.ctrlKey || e.metaKey) && (e.key === 'y' || e.key === 'Y')) ||
+        ((e.ctrlKey || e.metaKey) && e.shiftKey && (e.key === 'z' || e.key === 'Z'));
 
-      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && (e.key === 'z' || e.key === 'Z')) {
+      if (isUndoKey && undoStack.length > 0) {
         e.preventDefault();
         handleUndo();
-      } else if (
-        ((e.ctrlKey || e.metaKey) && (e.key === 'y' || e.key === 'Y')) ||
-        ((e.ctrlKey || e.metaKey) && e.shiftKey && (e.key === 'z' || e.key === 'Z'))
-      ) {
+      } else if (isRedoKey && redoStack.length > 0) {
         e.preventDefault();
         handleRedo();
       }
@@ -134,7 +235,7 @@ const VisualPdfEditor = forwardRef(function VisualPdfEditor(
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [handleUndo, handleRedo]);
+  }, [handleUndo, handleRedo, undoStack.length, redoStack.length]);
 
   const [dragItem, setDragItem] = useState(null);
   const dragOffsetRef = useRef({ x: 0, y: 0 });
@@ -148,177 +249,182 @@ const VisualPdfEditor = forwardRef(function VisualPdfEditor(
 
   const imageInputRef = useRef(null);
 
-  const loadDocumentFromServer = useCallback(async () => {
+  const loadDocumentAndLayout = useCallback(async () => {
     setIsLoadingPage(true);
     setServerError(null);
-    extractedPagesRef.current.clear();
     setElements([]);
+    setSelectedId(null);
     setUndoStack([]);
     setRedoStack([]);
+    lastTypingTargetRef.current = null;
+
+    if (pdfDocRef.current) {
+      try {
+        pdfDocRef.current.destroy?.();
+      } catch {
+        // ignore cleanup error
+      }
+      pdfDocRef.current = null;
+    }
 
     try {
-      const pages = await inspectPdfOnServer(file, (msg) => setStatusMessage(msg));
-      if (!pages || pages.length === 0) {
-        throw new Error('Inspection generated zero pages from this document.');
-      }
-      setServerPages(pages);
-      setTotalPages(pages.length);
+      setStatusMessage(isEditTextTool ? 'Extracting paragraph layout...' : 'Rendering PDF pages...');
+      const buffer = await file.arrayBuffer();
+      const [pdfDoc, layoutPages] = await Promise.all([
+        loadPdfDocument(buffer),
+        isEditTextTool ? getPdfLayoutOnServer(file, (msg) => setStatusMessage(msg)) : Promise.resolve([]),
+      ]);
+
+      pdfDocRef.current = pdfDoc;
+      const pageCount = pdfDoc.numPages || layoutPages.length || 1;
+      setTotalPages(pageCount);
       setCurrentPage(1);
+
+      if (isEditTextTool && Array.isArray(layoutPages)) {
+        const paragraphElements = [];
+        for (const pageData of layoutPages) {
+          const pageNum = (pageData.page || 0) + 1;
+          for (const block of pageData.blocks || []) {
+            const [x0, y0, x1, y1] = block.bbox || [0, 0, 100, 20];
+            const family = normalizeFontFamily(block.font_family);
+            const ptSize = Number(block.font_size) || 11;
+            const color = block.color || '#111827';
+            const bold = Boolean(block.bold);
+            const italic = Boolean(block.italic);
+
+            paragraphElements.push({
+              id: `para_${pageNum}_${block.id}`,
+              type: 'existing-text',
+              pageNumber: pageNum,
+              originalText: block.text,
+              text: block.text,
+              isModified: false,
+              pdfX: x0,
+              pdfY: y0,
+              pdfWidth: Math.max(20, x1 - x0),
+              pdfHeight: Math.max(14, y1 - y0),
+              orig_bbox: block.bbox,
+              pdfFontSize: ptSize,
+              originalFontSize: ptSize,
+              fontSize: ptSize,
+              fontFamily: family,
+              originalFontFamily: family,
+              font: getLegacyFontName(family),
+              isBold: bold,
+              originalBold: bold,
+              isItalic: italic,
+              originalItalic: italic,
+              color,
+              originalColor: color,
+              bgColor: block.bg_color || '#ffffff',
+            });
+          }
+        }
+        setElements(paragraphElements);
+      }
+
       setIsLoadingPage(false);
     } catch (err) {
-      console.error('Failed to inspect PDF on precision server:', err);
+      console.error('Failed to load PDF workspace:', err);
       setServerError(err.message || 'Precision server is unreachable.');
       setIsLoadingPage(false);
     }
-  }, [file]);
+  }, [file, isEditTextTool]);
 
   useEffect(() => {
     let isCancelled = false;
     queueMicrotask(() => {
       if (!isCancelled) {
-        loadDocumentFromServer();
+        loadDocumentAndLayout();
       }
     });
     return () => {
       isCancelled = true;
+      if (renderTaskRef.current) {
+        try {
+          renderTaskRef.current.cancel();
+        } catch {
+          // ignore
+        }
+      }
+      if (pdfDocRef.current) {
+        try {
+          pdfDocRef.current.destroy?.();
+        } catch {
+          // ignore
+        }
+        pdfDocRef.current = null;
+      }
     };
-  }, [loadDocumentFromServer]);
+  }, [loadDocumentAndLayout]);
 
   useEffect(() => {
-    if (!serverPages || serverPages.length === 0) return;
-    const pageData = serverPages[currentPage - 1];
-    if (!pageData) return;
+    const pdfDoc = pdfDocRef.current;
+    const canvas = canvasRef.current;
+    if (!pdfDoc || !canvas || serverError) return;
 
     let isCancelled = false;
-    queueMicrotask(() => {
-      if (!isCancelled) setIsLoadingPage(true);
-    });
 
-    const img = new Image();
-    img.onload = () => {
-      if (isCancelled) return;
-      const targetCanvas = canvasRef.current;
-      if (targetCanvas) {
-        targetCanvas.width = img.naturalWidth || Math.round(pageData.width * 2);
-        targetCanvas.height = img.naturalHeight || Math.round(pageData.height * 2);
-        const ctx = targetCanvas.getContext('2d', { willReadFrequently: true });
-        ctx.clearRect(0, 0, targetCanvas.width, targetCanvas.height);
-        ctx.drawImage(img, 0, 0);
-
-        setCanvasDimensions((prev) => ({
-          ...prev,
-          [currentPage]: {
-            width: targetCanvas.width,
-            height: targetCanvas.height,
-          },
-        }));
-
-        if (extractedPagesRef.current.has(currentPage)) {
-          setIsLoadingPage(false);
-          return;
+    const renderCurrentPage = async () => {
+      try {
+        if (renderTaskRef.current) {
+          try {
+            renderTaskRef.current.cancel();
+          } catch {
+            // ignore cancellation
+          }
         }
 
-        const samplePerimeterBgColor = (boxX, boxY, boxW, boxH) => {
-          try {
-            const pad = 3;
-            const cw = targetCanvas.width;
-            const ch = targetCanvas.height;
+        const page = await pdfDoc.getPage(currentPage);
+        if (isCancelled) return;
 
-            const perimeterPoints = [
-              [boxX - pad, boxY - pad],
-              [boxX + boxW / 2, boxY - pad],
-              [boxX + boxW + pad, boxY - pad],
-              [boxX + boxW + pad, boxY + boxH / 2],
-              [boxX + boxW + pad, boxY + boxH + pad],
-              [boxX + boxW / 2, boxY + boxH + pad],
-              [boxX - pad, boxY + boxH + pad],
-              [boxX - pad, boxY + boxH / 2],
-            ];
+        const viewport = page.getViewport({ scale: effectiveScale });
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        canvas.width = Math.max(1, Math.round(viewport.width * dpr));
+        canvas.height = Math.max(1, Math.round(viewport.height * dpr));
+        canvas.style.width = `${viewport.width}px`;
+        canvas.style.height = `${viewport.height}px`;
 
-            const rVals = [];
-            const gVals = [];
-            const bVals = [];
+        const ctx = canvas.getContext('2d', { willReadFrequently: true });
+        if (!ctx) return;
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        ctx.clearRect(0, 0, viewport.width, viewport.height);
 
-            for (const [pxRaw, pyRaw] of perimeterPoints) {
-              const px = Math.min(cw - 1, Math.max(0, Math.floor(pxRaw)));
-              const py = Math.min(ch - 1, Math.max(0, Math.floor(pyRaw)));
-              const pixel = ctx.getImageData(px, py, 1, 1).data;
-              if (pixel[3] > 20) {
-                rVals.push(pixel[0]);
-                gVals.push(pixel[1]);
-                bVals.push(pixel[2]);
-              }
-            }
+        const task = page.render({ canvasContext: ctx, viewport });
+        renderTaskRef.current = task;
+        await task.promise;
 
-            if (rVals.length === 0) return '#ffffff';
-
-            const median = (arr) => {
-              const sorted = [...arr].sort((a, b) => a - b);
-              const mid = Math.floor(sorted.length / 2);
-              return sorted.length % 2 !== 0 ? sorted[mid] : Math.round((sorted[mid - 1] + sorted[mid]) / 2);
-            };
-
-            const medR = median(rVals);
-            const medG = median(gVals);
-            const medB = median(bVals);
-
-            return `#${((1 << 24) + (medR << 16) + (medG << 8) + medB).toString(16).slice(1)}`;
-          } catch {
-            return '#ffffff';
-          }
-        };
-
-        const scale = targetCanvas.width / (pageData.width || 1);
-
-        const extractedElements = (pageData.spans || []).map((span) => {
-          const [x0, y0, x1, y1] = span.bbox;
-          const screenX = x0 * scale;
-          const screenY = y0 * scale;
-          const elementWidth = Math.max(16, (x1 - x0) * scale);
-          const elementHeight = Math.max(14, (y1 - y0) * scale);
-          const bgColor = samplePerimeterBgColor(screenX, screenY, elementWidth, elementHeight);
-
-          return {
-            id: `server_${currentPage}_${span.id}`,
-            type: 'existing-text',
-            pageNumber: currentPage,
-            originalText: span.text,
-            text: span.text,
-            isModified: false,
-            screenX,
-            screenY,
-            elementWidth,
-            elementHeight,
-            pdfX: x0,
-            pdfY: y0,
-            pdfWidth: x1 - x0,
-            pdfHeight: y1 - y0,
-            orig_bbox: span.bbox,
-            fontSize: span.size ? Math.round(span.size * scale) : 16,
-            font: mapFontFamily(span.font),
-            isBold: Boolean(span.flags & 2 || span.flags & 16),
-            isItalic: Boolean(span.flags & 1),
-            color: span.color || '#111827',
-            bgColor,
-          };
-        });
-
-        extractedPagesRef.current.add(currentPage);
-        setElements((prev) => [...prev, ...extractedElements]);
-        setIsLoadingPage(false);
+        if (!isCancelled) {
+          setCanvasDimensions((prev) => ({
+            ...prev,
+            [currentPage]: {
+              width: viewport.width,
+              height: viewport.height,
+            },
+          }));
+          setIsLoadingPage(false);
+        }
+      } catch (err) {
+        if (err?.name !== 'RenderingCancelledException' && !isCancelled) {
+          console.error('PDF.js render failed:', err);
+          setIsLoadingPage(false);
+        }
       }
     };
-    img.onerror = () => {
-      if (!isCancelled) setIsLoadingPage(false);
-    };
-    img.src = pageData.preview;
+
+    renderCurrentPage();
 
     return () => {
       isCancelled = true;
-      img.onload = null;
-      img.onerror = null;
+      if (renderTaskRef.current) {
+        try {
+          renderTaskRef.current.cancel();
+        } catch {
+          // ignore
+        }
+      }
     };
-  }, [currentPage, serverPages]);
+  }, [currentPage, effectiveScale, totalPages, serverError, isLoadingPage]);
 
   const handlePointerDown = (e, item) => {
     e.stopPropagation();
@@ -329,8 +435,8 @@ const VisualPdfEditor = forwardRef(function VisualPdfEditor(
     const clientY = e.clientY || (e.touches && e.touches[0].clientY);
 
     dragOffsetRef.current = {
-      x: clientX - item.screenX,
-      y: clientY - item.screenY,
+      x: clientX - item.pdfX * effectiveScale,
+      y: clientY - item.pdfY * effectiveScale,
     };
   };
 
@@ -341,11 +447,16 @@ const VisualPdfEditor = forwardRef(function VisualPdfEditor(
       const clientY = e.clientY || (e.touches && e.touches[0].clientY);
 
       const containerRect = canvasContainerRef.current.getBoundingClientRect();
-      const newX = Math.max(0, Math.min(containerRect.width - dragItem.elementWidth, clientX - dragOffsetRef.current.x));
-      const newY = Math.max(0, Math.min(containerRect.height - dragItem.elementHeight, clientY - dragOffsetRef.current.y));
+      const itemW = dragItem.pdfWidth * effectiveScale;
+      const itemH = dragItem.pdfHeight * effectiveScale;
+      const newScreenX = Math.max(0, Math.min(containerRect.width - itemW, clientX - dragOffsetRef.current.x));
+      const newScreenY = Math.max(0, Math.min(containerRect.height - itemH, clientY - dragOffsetRef.current.y));
+
+      const nextPdfX = newScreenX / effectiveScale;
+      const nextPdfY = newScreenY / effectiveScale;
 
       setElements((prev) =>
-        prev.map((el) => (el.id === dragItem.id ? { ...el, screenX: newX, screenY: newY } : el))
+        prev.map((el) => (el.id === dragItem.id ? { ...el, pdfX: nextPdfX, pdfY: nextPdfY } : el))
       );
     };
 
@@ -366,21 +477,24 @@ const VisualPdfEditor = forwardRef(function VisualPdfEditor(
       window.removeEventListener('touchmove', handlePointerMove);
       window.removeEventListener('touchend', handlePointerUp);
     };
-  }, [dragItem]);
+  }, [dragItem, effectiveScale]);
 
   const handleAddTextAtPosition = useCallback((screenX, screenY) => {
     pushToUndo(elements);
+    const ptSize = 12;
     const newElement = {
       id: `added_text_${Date.now()}`,
       type: 'added-text',
       pageNumber: currentPage,
-      screenX: Math.max(10, screenX - 20),
-      screenY: Math.max(10, screenY - 14),
-      elementWidth: 220,
-      elementHeight: Math.max(28, (docDefaultSize * 1.5) * 1.3),
+      pdfX: Math.max(6, (screenX - 16) / effectiveScale),
+      pdfY: Math.max(6, (screenY - 12) / effectiveScale),
+      pdfWidth: 165,
+      pdfHeight: 24,
       text: 'Type text here',
-      font: docDefaultFont || 'Helvetica',
-      fontSize: docDefaultSize || 16,
+      fontFamily: 'sans',
+      font: 'Helvetica',
+      pdfFontSize: ptSize,
+      fontSize: ptSize,
       isBold: false,
       isItalic: false,
       color: '#111827',
@@ -388,20 +502,19 @@ const VisualPdfEditor = forwardRef(function VisualPdfEditor(
     setElements((prev) => [...prev, newElement]);
     setSelectedId(newElement.id);
     setActiveTool('select');
-  }, [currentPage, docDefaultFont, docDefaultSize, elements, pushToUndo]);
+  }, [currentPage, effectiveScale, elements, pushToUndo]);
 
   const handleCanvasClick = (e) => {
     if (!canvasContainerRef.current) return;
     const rect = canvasContainerRef.current.getBoundingClientRect();
-    const scaleX = canvasContainerRef.current.offsetWidth / (rect.width || 1);
-    const scaleY = canvasContainerRef.current.offsetHeight / (rect.height || 1);
-    const clickX = (e.clientX - rect.left) * scaleX;
-    const clickY = (e.clientY - rect.top) * scaleY;
+    const clickX = e.clientX - rect.left;
+    const clickY = e.clientY - rect.top;
 
     if (activeTool === 'add-text') {
       handleAddTextAtPosition(clickX, clickY);
     } else {
       setSelectedId(null);
+      lastTypingTargetRef.current = null;
     }
   };
 
@@ -412,14 +525,15 @@ const VisualPdfEditor = forwardRef(function VisualPdfEditor(
     const reader = new FileReader();
     reader.onload = (event) => {
       const dataUrl = event.target.result;
+      pushToUndo(elements);
       const newElement = {
         id: `img_${Date.now()}`,
         type: 'image',
         pageNumber: currentPage,
-        screenX: 100,
-        screenY: 120,
-        elementWidth: 160,
-        elementHeight: 110,
+        pdfX: 70,
+        pdfY: 90,
+        pdfWidth: 120,
+        pdfHeight: 82,
         dataUrl,
       };
       setElements((prev) => [...prev, newElement]);
@@ -493,14 +607,15 @@ const VisualPdfEditor = forwardRef(function VisualPdfEditor(
     }
 
     if (sigDataUrl) {
+      pushToUndo(elements);
       const newElement = {
         id: `sig_${Date.now()}`,
         type: 'signature',
         pageNumber: currentPage,
-        screenX: 120,
-        screenY: 150,
-        elementWidth: 180,
-        elementHeight: 70,
+        pdfX: 90,
+        pdfY: 110,
+        pdfWidth: 135,
+        pdfHeight: 52,
         dataUrl: sigDataUrl,
       };
       setElements((prev) => [...prev, newElement]);
@@ -526,35 +641,102 @@ const VisualPdfEditor = forwardRef(function VisualPdfEditor(
     if (selectedId === id) setSelectedId(null);
   }, [elements, pushToUndo, selectedId]);
 
-  const updateSelectedElement = useCallback((updates) => {
-    if (!selectedId) return;
+  const handleResetParagraph = useCallback((id) => {
     pushToUndo(elements);
+    lastTypingTargetRef.current = null;
     setElements((prev) =>
       prev.map((el) => {
-        if (el.id === selectedId) {
-          const isTextChange = updates.text !== undefined && updates.text !== el.originalText;
+        if (el.id !== id) return el;
+        if (el.type === 'existing-text') {
           return {
             ...el,
-            ...updates,
-            isModified: el.type === 'existing-text'
-              ? (el.isModified || isTextChange || Boolean(updates.font || updates.fontSize || updates.isBold || updates.isItalic || updates.color))
-              : true,
+            text: el.originalText,
+            fontFamily: el.originalFontFamily,
+            font: getLegacyFontName(el.originalFontFamily),
+            pdfFontSize: el.originalFontSize,
+            fontSize: el.originalFontSize,
+            isBold: el.originalBold,
+            isItalic: el.originalItalic,
+            color: el.originalColor,
+            isModified: false,
           };
         }
         return el;
       })
     );
-  }, [selectedId, elements, pushToUndo]);
+    setSelectedId(null);
+  }, [elements, pushToUndo]);
+
+  const updateElementById = useCallback((id, updates, { coalesceTyping = false } = {}) => {
+    const now = Date.now();
+    const shouldPushUndo = !coalesceTyping ||
+      lastTypingTargetRef.current !== id ||
+      now - lastTypingUndoAtRef.current > 700;
+
+    if (shouldPushUndo) {
+      pushToUndo(elements);
+      if (coalesceTyping) {
+        lastTypingTargetRef.current = id;
+        lastTypingUndoAtRef.current = now;
+      } else {
+        lastTypingTargetRef.current = null;
+      }
+    } else if (coalesceTyping) {
+      lastTypingUndoAtRef.current = now;
+    }
+
+    setElements((prev) =>
+      prev.map((el) => {
+        if (el.id !== id) return el;
+        const next = { ...el, ...updates };
+        if (updates.fontFamily !== undefined) {
+          next.font = getLegacyFontName(updates.fontFamily);
+        } else if (updates.font !== undefined) {
+          next.fontFamily = normalizeFontFamily(updates.font);
+        }
+        if (updates.pdfFontSize !== undefined) {
+          next.fontSize = updates.pdfFontSize;
+        } else if (updates.fontSize !== undefined) {
+          next.pdfFontSize = updates.fontSize;
+        }
+
+        if (el.type === 'existing-text') {
+          next.isModified =
+            next.text !== el.originalText ||
+            next.fontFamily !== el.originalFontFamily ||
+            next.pdfFontSize !== el.originalFontSize ||
+            next.isBold !== el.originalBold ||
+            next.isItalic !== el.originalItalic ||
+            next.color !== el.originalColor;
+        } else {
+          next.isModified = true;
+        }
+        return next;
+      })
+    );
+  }, [elements, pushToUndo]);
+
+  const updateSelectedElement = useCallback((updates, opts) => {
+    if (!selectedId) return;
+    updateElementById(selectedId, updates, opts);
+  }, [selectedId, updateElementById]);
 
   const selectedElement = elements.find((el) => el.id === selectedId) || null;
   const currentPageElements = elements.filter((el) => el.pageNumber === currentPage);
 
   const handleSaveDocument = useCallback(() => {
+    const scaledElements = elements.map((el) => ({
+      ...el,
+      screenX: el.pdfX * effectiveScale,
+      screenY: el.pdfY * effectiveScale,
+      elementWidth: el.pdfWidth * effectiveScale,
+      elementHeight: el.pdfHeight * effectiveScale,
+    }));
     onSave({
-      elements,
+      elements: scaledElements,
       canvasDimensionsByPage: canvasDimensions,
     });
-  }, [onSave, elements, canvasDimensions]);
+  }, [onSave, elements, canvasDimensions, effectiveScale]);
 
   useImperativeHandle(ref, () => ({
     save: handleSaveDocument,
@@ -587,11 +769,6 @@ const VisualPdfEditor = forwardRef(function VisualPdfEditor(
     }
   }, [onStateChange, currentPage, totalPages, zoom, activeTool, undoStack.length, redoStack.length, selectedElement]);
 
-  const getFontCss = (fontValue) => {
-    const f = FONT_FAMILIES.find((item) => item.value === fontValue);
-    return f ? f.css : 'Helvetica, Arial, sans-serif';
-  };
-
   return (
     <div className="w-full flex flex-col items-center space-y-4">
       <input
@@ -602,7 +779,7 @@ const VisualPdfEditor = forwardRef(function VisualPdfEditor(
         className="hidden"
       />
 
-      {/* Desktop Action & Formatting Toolbar (hidden on mobile; mobile uses dedicated bottom sheet) */}
+      {/* Desktop Action & Formatting Toolbar */}
       <div className="hidden md:block w-full max-w-5xl bg-[#131816] border border-[#232D29] rounded-xl p-3 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center flex-wrap gap-2">
@@ -637,7 +814,7 @@ const VisualPdfEditor = forwardRef(function VisualPdfEditor(
               }`}
             >
               <MousePointer className="w-3.5 h-3.5" />
-              <span>Edit / Select</span>
+              <span>Edit Text</span>
             </button>
 
             <button
@@ -749,12 +926,12 @@ const VisualPdfEditor = forwardRef(function VisualPdfEditor(
                 {isProcessing ? (
                   <>
                     <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                    <span>Saving...</span>
+                    <span>Applying...</span>
                   </>
                 ) : (
                   <>
                     <Download className="w-3.5 h-3.5" />
-                    <span>Save PDF</span>
+                    <span>{isEditTextTool ? 'Apply & Download' : 'Save PDF'}</span>
                   </>
                 )}
               </button>
@@ -762,34 +939,34 @@ const VisualPdfEditor = forwardRef(function VisualPdfEditor(
           </div>
         </div>
 
-        {/* Live Text Formatting Bar */}
-        {selectedElement && (selectedElement.type === 'existing-text' || selectedElement.type === 'added-text') && (
+        {/* Desktop Formatting Bar for Added Text */}
+        {selectedElement && selectedElement.type === 'added-text' && (
           <div className="pt-2.5 border-t border-[#232D29] flex flex-wrap items-center gap-2.5 bg-[#0B0E0D] p-2.5 rounded-lg">
             <span className="text-xs font-bold text-[#F9FAFB] flex items-center gap-1.5 shrink-0">
               <Type className="w-3.5 h-3.5 text-[#10B981]" />
-              {selectedElement.type === 'existing-text' ? 'Edit Text:' : 'Format:'}
+              Format:
             </span>
 
             <select
-              value={selectedElement.font || 'Helvetica'}
-              onChange={(e) => updateSelectedElement({ font: e.target.value })}
+              value={selectedElement.fontFamily || 'sans'}
+              onChange={(e) => updateSelectedElement({ fontFamily: e.target.value })}
               className="h-8 px-2.5 rounded-lg border border-[#232D29] text-xs bg-[#131816] text-[#F9FAFB] font-medium focus:outline-none focus:border-[#10B981] cursor-pointer"
             >
               {FONT_FAMILIES.map((f) => (
                 <option key={f.value} value={f.value}>
-                  {f.name}
+                  {f.fullName}
                 </option>
               ))}
             </select>
 
             <select
-              value={selectedElement.fontSize || 16}
-              onChange={(e) => updateSelectedElement({ fontSize: Number(e.target.value) })}
+              value={Math.round(selectedElement.pdfFontSize || 12)}
+              onChange={(e) => updateSelectedElement({ pdfFontSize: Number(e.target.value) })}
               className="h-8 px-2.5 rounded-lg border border-[#232D29] text-xs bg-[#131816] text-[#F9FAFB] font-medium focus:outline-none focus:border-[#10B981] cursor-pointer"
             >
               {FONT_SIZES.map((size) => (
                 <option key={size} value={size}>
-                  {size}px
+                  {size}pt
                 </option>
               ))}
             </select>
@@ -854,28 +1031,47 @@ const VisualPdfEditor = forwardRef(function VisualPdfEditor(
               type="button"
               onClick={() => handleDeleteElement(selectedElement.id)}
               className="ml-auto inline-flex items-center gap-1 text-xs font-semibold text-red-400 hover:text-red-300 px-2 py-1 rounded-lg hover:bg-red-950/30 transition-colors duration-150 cursor-pointer"
-              title="Delete or erase text"
+              title="Remove added text"
             >
               <Trash2 className="w-3.5 h-3.5" />
-              <span>{selectedElement.type === 'existing-text' ? 'Erase' : 'Remove'}</span>
+              <span>Remove</span>
             </button>
           </div>
         )}
       </div>
 
-      {/* Mobile Tap-to-Edit Inline Formatting Pill (only when a text span is selected on mobile) */}
+      {/* Mobile Tap-to-Edit Inline Formatting Pill */}
       {selectedElement && (selectedElement.type === 'existing-text' || selectedElement.type === 'added-text') && (
         <div className="md:hidden w-full bg-[#131816] border border-[#232D29] rounded-xl p-2 flex items-center justify-between gap-2 overflow-x-auto">
           <div className="flex items-center gap-1.5 shrink-0">
             <select
-              value={selectedElement.fontSize || 16}
-              onChange={(e) => updateSelectedElement({ fontSize: Number(e.target.value) })}
+              value={selectedElement.fontFamily || 'sans'}
+              onChange={(e) => updateSelectedElement({ fontFamily: e.target.value })}
               className="min-h-[38px] px-2 rounded-lg border border-[#232D29] text-xs bg-[#0B0E0D] text-[#F9FAFB]"
             >
-              {FONT_SIZES.map((size) => (
-                <option key={size} value={size}>{size}px</option>
+              {FONT_FAMILIES.map((f) => (
+                <option key={f.value} value={f.value}>{f.name}</option>
               ))}
             </select>
+            <button
+              type="button"
+              onClick={() => updateSelectedElement({ pdfFontSize: Math.max(6, Math.round((selectedElement.pdfFontSize || 11) - 1)) })}
+              className="min-h-[38px] min-w-[34px] rounded-lg border border-[#232D29] bg-[#0B0E0D] text-[#F9FAFB] flex items-center justify-center"
+              aria-label="Decrease font size"
+            >
+              <Minus className="w-3.5 h-3.5" />
+            </button>
+            <span className="text-xs font-mono text-[#F9FAFB] px-1">
+              {Math.round(selectedElement.pdfFontSize || 11)}pt
+            </span>
+            <button
+              type="button"
+              onClick={() => updateSelectedElement({ pdfFontSize: Math.min(72, Math.round((selectedElement.pdfFontSize || 11) + 1)) })}
+              className="min-h-[38px] min-w-[34px] rounded-lg border border-[#232D29] bg-[#0B0E0D] text-[#F9FAFB] flex items-center justify-center"
+              aria-label="Increase font size"
+            >
+              <Plus className="w-3.5 h-3.5" />
+            </button>
             <button
               type="button"
               onClick={() => updateSelectedElement({ isBold: !selectedElement.isBold })}
@@ -897,29 +1093,40 @@ const VisualPdfEditor = forwardRef(function VisualPdfEditor(
               <Italic className="w-4 h-4" />
             </button>
           </div>
-          <button
-            type="button"
-            onClick={() => handleDeleteElement(selectedElement.id)}
-            className="min-h-[38px] px-2.5 rounded-lg bg-red-950/40 text-red-300 text-xs font-bold flex items-center gap-1 shrink-0"
-          >
-            <Trash2 className="w-3.5 h-3.5" />
-            <span>{selectedElement.type === 'existing-text' ? 'Erase' : 'Delete'}</span>
-          </button>
+          {selectedElement.type === 'existing-text' ? (
+            <button
+              type="button"
+              onClick={() => handleResetParagraph(selectedElement.id)}
+              className="min-h-[38px] px-2.5 rounded-lg bg-[#1C2421] text-[#D1D5DB] text-xs font-bold flex items-center gap-1 shrink-0"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              <span>Reset</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => handleDeleteElement(selectedElement.id)}
+              className="min-h-[38px] px-2.5 rounded-lg bg-red-950/40 text-red-300 text-xs font-bold flex items-center gap-1 shrink-0"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              <span>Delete</span>
+            </button>
+          )}
         </div>
       )}
 
-      {/* Interactive PDF Canvas Workspace */}
-      <div className="w-full flex justify-center overflow-auto touch-pan-x touch-pan-y overscroll-contain p-2 sm:p-5 bg-[#0B0E0D] rounded-2xl border border-[#232D29] min-h-[420px] sm:min-h-[540px]">
+      {/* Interactive PDF.js Canvas Workspace */}
+      <div className="w-full flex justify-center overflow-auto touch-pan-x touch-pan-y overscroll-contain p-4 sm:p-8 bg-[#0B0E0D] rounded-2xl border border-[#232D29] min-h-[420px] sm:min-h-[540px]">
         <div
           ref={canvasContainerRef}
           onClick={handleCanvasClick}
-          className={`relative bg-white shadow-sm rounded-lg border border-[#232D29] overflow-hidden select-none origin-top ${
+          className={`relative bg-white shadow-sm rounded-lg border border-[#232D29] select-none ${
             activeTool === 'add-text' ? 'cursor-crosshair' : 'cursor-default'
           }`}
-          style={{ width: 'fit-content', transform: `scale(${zoom / 100})` }}
+          style={{ width: 'fit-content' }}
         >
           {serverError && (
-            <div className="absolute inset-0 bg-[#0B0E0D]/95 z-30 flex flex-col items-center justify-center p-6 text-center space-y-3">
+            <div className="absolute inset-0 bg-[#0B0E0D]/95 z-30 flex flex-col items-center justify-center p-6 text-center space-y-3 rounded-lg">
               <div className="w-12 h-12 rounded-2xl bg-red-500/10 border border-red-500/30 flex items-center justify-center text-red-400">
                 <AlertCircle className="w-6 h-6" />
               </div>
@@ -927,7 +1134,7 @@ const VisualPdfEditor = forwardRef(function VisualPdfEditor(
               <p className="text-xs text-[#9CA3AF] max-w-md">{serverError}</p>
               <button
                 type="button"
-                onClick={loadDocumentFromServer}
+                onClick={loadDocumentAndLayout}
                 className="min-h-[44px] mt-2 px-5 py-2.5 rounded-xl bg-[#10B981] hover:bg-[#059669] text-[#050807] font-bold text-xs transition-colors duration-150 cursor-pointer"
               >
                 Retry Connection
@@ -936,72 +1143,205 @@ const VisualPdfEditor = forwardRef(function VisualPdfEditor(
           )}
 
           {isLoadingPage && !serverError && (
-            <div className="absolute inset-0 bg-[#0B0E0D]/85 z-20 flex flex-col items-center justify-center text-xs text-[#9CA3AF] space-y-2">
+            <div className="absolute inset-0 bg-[#0B0E0D]/85 z-20 flex flex-col items-center justify-center text-xs text-[#9CA3AF] space-y-2 rounded-lg">
               <Loader2 className="w-7 h-7 animate-spin text-[#10B981]" />
               <span className="font-semibold text-[#F9FAFB] px-4 text-center">{statusMessage || 'Loading document...'}</span>
             </div>
           )}
 
-          <canvas ref={canvasRef} className="w-full block max-w-full h-auto" />
+          <canvas ref={canvasRef} className="block rounded-lg" />
 
           {currentPageElements.map((el) => {
             const isSelected = selectedId === el.id;
+            const left = el.pdfX * effectiveScale;
+            const top = el.pdfY * effectiveScale;
+            const width = el.pdfWidth * effectiveScale;
+            const minHeight = el.pdfHeight * effectiveScale;
+            const scaledFontSize = (el.pdfFontSize || 11) * effectiveScale;
 
             if (el.type === 'existing-text') {
-              const isEditing = isSelected;
+              const isEditMode = activeTool === 'select';
+              const isEditing = isSelected && isEditMode;
               const hasBeenModified = el.isModified;
+              const placeToolbarBelow = top < 54;
 
               return (
                 <div
                   key={el.id}
                   onClick={(e) => {
+                    if (!isEditMode) return;
                     e.stopPropagation();
                     setSelectedId(el.id);
                   }}
                   style={{
                     position: 'absolute',
-                    left: `${el.screenX}px`,
-                    top: `${el.screenY}px`,
-                    width: `${el.elementWidth}px`,
-                    height: `${el.elementHeight}px`,
-                    zIndex: isEditing ? 35 : (hasBeenModified ? 25 : 15),
+                    left: `${left}px`,
+                    top: `${top}px`,
+                    width: `${width}px`,
+                    minHeight: `${minHeight}px`,
+                    zIndex: isEditing ? 45 : (hasBeenModified ? 25 : 15),
+                    pointerEvents: isEditMode ? 'auto' : 'none',
                   }}
                   className={`group ${
                     isEditing
-                      ? 'ring-2 ring-[#10B981] bg-white rounded-xs'
+                      ? 'ring-2 ring-[#10B981] rounded-[2px]'
                       : hasBeenModified
-                        ? 'rounded-xs'
-                        : 'hover:outline hover:outline-1 hover:outline-[#10B981] cursor-text rounded-xs'
+                        ? 'hover:outline hover:outline-1 hover:outline-dashed hover:outline-[#10B981] cursor-text rounded-[2px]'
+                        : isEditMode
+                          ? 'hover:outline hover:outline-1 hover:outline-dashed hover:outline-[#10B981] cursor-text rounded-[2px]'
+                          : ''
                   }`}
                 >
-                  {isEditing ? (
-                    <input
-                      type="text"
-                      autoFocus
-                      value={el.text}
+                  {/* Floating Formatting Bar directly above active paragraph */}
+                  {isEditing && (
+                    <div
                       onClick={(e) => e.stopPropagation()}
-                      onChange={(e) => updateSelectedElement({ text: e.target.value })}
+                      onMouseDown={(e) => e.stopPropagation()}
                       style={{
-                        backgroundColor: el.bgColor || '#ffffff',
-                        color: el.color || '#111827',
-                        fontFamily: getFontCss(el.font),
-                        fontSize: `${Math.round((el.fontSize || 12) * 1.5)}px`,
-                        fontWeight: el.isBold ? 'bold' : 'normal',
-                        fontStyle: el.isItalic ? 'italic' : 'normal',
+                        position: 'absolute',
+                        left: 0,
+                        ...(placeToolbarBelow
+                          ? { top: 'calc(100% + 8px)' }
+                          : { bottom: 'calc(100% + 8px)' }),
+                        zIndex: 60,
                       }}
-                      className="w-full h-full border-none outline-none px-1 font-medium cursor-text"
+                      className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-[#131816] border border-[#2E3B36] shadow-xl text-[#F9FAFB] whitespace-nowrap"
+                    >
+                      <select
+                        value={el.fontFamily || 'sans'}
+                        onChange={(e) => updateElementById(el.id, { fontFamily: e.target.value })}
+                        className="h-7 px-2 rounded-lg border border-[#232D29] bg-[#0B0E0D] text-[11px] font-semibold text-[#F9FAFB] focus:outline-none focus:border-[#10B981] cursor-pointer"
+                        title="Font family"
+                      >
+                        {FONT_FAMILIES.map((f) => (
+                          <option key={f.value} value={f.value}>
+                            {f.name}
+                          </option>
+                        ))}
+                      </select>
+
+                      <div className="flex items-center gap-0.5 border-l border-[#232D29] pl-1.5">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            updateElementById(el.id, {
+                              pdfFontSize: Math.max(6, Math.round(((el.pdfFontSize || 11) - 1) * 10) / 10),
+                            })
+                          }
+                          className="h-7 w-6 rounded-md bg-[#0B0E0D] border border-[#232D29] hover:border-[#10B981] text-[#D1D5DB] flex items-center justify-center cursor-pointer"
+                          title="Decrease font size"
+                        >
+                          <Minus className="w-3 h-3" />
+                        </button>
+                        <span className="font-mono text-[11px] font-bold px-1.5 text-[#D1D5DB] min-w-[36px] text-center">
+                          {Math.round(el.pdfFontSize || 11)}pt
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            updateElementById(el.id, {
+                              pdfFontSize: Math.min(72, Math.round(((el.pdfFontSize || 11) + 1) * 10) / 10),
+                            })
+                          }
+                          className="h-7 w-6 rounded-md bg-[#0B0E0D] border border-[#232D29] hover:border-[#10B981] text-[#D1D5DB] flex items-center justify-center cursor-pointer"
+                          title="Increase font size"
+                        >
+                          <Plus className="w-3 h-3" />
+                        </button>
+                      </div>
+
+                      <div className="flex items-center gap-1 border-l border-[#232D29] pl-1.5">
+                        <button
+                          type="button"
+                          onClick={() => updateElementById(el.id, { isBold: !el.isBold })}
+                          className={`h-7 w-7 rounded-md border flex items-center justify-center cursor-pointer transition-colors ${
+                            el.isBold
+                              ? 'bg-[#10B981] text-[#050807] border-[#10B981]'
+                              : 'bg-[#0B0E0D] border-[#232D29] text-[#9CA3AF] hover:text-[#F9FAFB]'
+                          }`}
+                          title="Bold"
+                        >
+                          <Bold className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => updateElementById(el.id, { isItalic: !el.isItalic })}
+                          className={`h-7 w-7 rounded-md border flex items-center justify-center cursor-pointer transition-colors ${
+                            el.isItalic
+                              ? 'bg-[#10B981] text-[#050807] border-[#10B981]'
+                              : 'bg-[#0B0E0D] border-[#232D29] text-[#9CA3AF] hover:text-[#F9FAFB]'
+                          }`}
+                          title="Italic"
+                        >
+                          <Italic className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+
+                      <label
+                        className="relative h-7 w-7 rounded-md border border-[#232D29] bg-[#0B0E0D] flex items-center justify-center cursor-pointer overflow-hidden ml-0.5"
+                        title="Text Color"
+                      >
+                        <span
+                          className="w-4 h-4 rounded-full border border-white/30"
+                          style={{ backgroundColor: el.color || '#111827' }}
+                        />
+                        <input
+                          type="color"
+                          value={el.color || '#111827'}
+                          onChange={(e) => updateElementById(el.id, { color: e.target.value })}
+                          className="opacity-0 absolute inset-0 w-full h-full cursor-pointer"
+                        />
+                      </label>
+
+                      <div className="flex items-center gap-1 border-l border-[#232D29] pl-1.5">
+                        <button
+                          type="button"
+                          onClick={() => handleResetParagraph(el.id)}
+                          className="h-7 px-2 rounded-md bg-[#0B0E0D] border border-[#232D29] hover:border-red-400 text-[#9CA3AF] hover:text-red-300 text-[11px] font-bold flex items-center gap-1 cursor-pointer"
+                          title="Reset paragraph to original and cancel"
+                        >
+                          <RotateCcw className="w-3 h-3" />
+                          <span>Reset</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setSelectedId(null)}
+                          className="h-7 w-7 rounded-md bg-[#10B981] hover:bg-[#059669] text-[#050807] flex items-center justify-center cursor-pointer"
+                          title="Finish editing paragraph"
+                        >
+                          <Check className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  {isEditing ? (
+                    <InlineParagraphTextarea
+                      el={el}
+                      width={width}
+                      minHeight={minHeight}
+                      scaledFontSize={scaledFontSize}
+                      onChangeText={(nextText) =>
+                        updateElementById(el.id, { text: nextText }, { coalesceTyping: true })
+                      }
+                      onEscape={() => setSelectedId(null)}
                     />
                   ) : hasBeenModified ? (
                     <div
                       style={{
+                        width: `${width}px`,
+                        minHeight: `${minHeight}px`,
                         backgroundColor: el.bgColor || '#ffffff',
                         color: el.color || '#111827',
-                        fontFamily: getFontCss(el.font),
-                        fontSize: `${Math.round((el.fontSize || 12) * 1.5)}px`,
+                        fontFamily: getFontCss(el.fontFamily || el.font),
+                        fontSize: `${scaledFontSize}px`,
+                        lineHeight: 1.25,
                         fontWeight: el.isBold ? 'bold' : 'normal',
                         fontStyle: el.isItalic ? 'italic' : 'normal',
+                        whiteSpace: 'pre-wrap',
+                        wordBreak: 'break-word',
                       }}
-                      className="w-full h-full flex items-center px-1 font-medium truncate cursor-text"
+                      className="cursor-text"
                     >
                       {el.text}
                     </div>
@@ -1017,10 +1357,10 @@ const VisualPdfEditor = forwardRef(function VisualPdfEditor(
                 onTouchStart={(e) => handlePointerDown(e, el)}
                 style={{
                   position: 'absolute',
-                  left: `${el.screenX}px`,
-                  top: `${el.screenY}px`,
-                  width: `${el.elementWidth}px`,
-                  height: `${el.elementHeight}px`,
+                  left: `${left}px`,
+                  top: `${top}px`,
+                  width: `${width}px`,
+                  height: `${minHeight}px`,
                   cursor: 'move',
                   zIndex: isSelected ? 40 : 20,
                 }}
@@ -1053,10 +1393,10 @@ const VisualPdfEditor = forwardRef(function VisualPdfEditor(
                     type="text"
                     value={el.text}
                     onClick={(e) => e.stopPropagation()}
-                    onChange={(e) => updateSelectedElement({ text: e.target.value })}
+                    onChange={(e) => updateElementById(el.id, { text: e.target.value }, { coalesceTyping: true })}
                     style={{
-                      fontFamily: getFontCss(el.font),
-                      fontSize: `${Math.round((el.fontSize || 16) * 1.5)}px`,
+                      fontFamily: getFontCss(el.fontFamily || el.font),
+                      fontSize: `${scaledFontSize}px`,
                       fontWeight: el.isBold ? 'bold' : 'normal',
                       fontStyle: el.isItalic ? 'italic' : 'normal',
                       color: el.color || '#111827',

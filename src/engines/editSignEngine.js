@@ -459,40 +459,44 @@ export async function editPdf(file, annotations = []) {
 
 /**
  * Direct PDF Text Editor: executes exclusively on the Python/PyMuPDF backend
- * via POST /api/apply-pdf-edits with zero client-side fallback.
+ * via POST /api/pdf-edit with zero client-side fallback.
  */
 export async function applyPdfEdits(file, elements, canvasDimensionsByPage, onProgress) {
   const editsList = [];
   for (const el of (elements || [])) {
     if (el.type === 'existing-text' && (el.isModified || el.text !== el.originalText)) {
       const origBbox = el.orig_bbox || [
-        el.pdfX !== undefined ? el.pdfX : el.screenX / 2,
-        el.pdfY !== undefined ? el.pdfY : el.screenY / 2,
-        (el.pdfX !== undefined ? el.pdfX : el.screenX / 2) + (el.pdfWidth !== undefined ? el.pdfWidth : el.elementWidth / 2),
-        (el.pdfY !== undefined ? el.pdfY : el.screenY / 2) + (el.pdfHeight !== undefined ? el.pdfHeight : el.elementHeight / 2),
+        el.pdfX !== undefined ? el.pdfX : el.screenX / 1.5,
+        el.pdfY !== undefined ? el.pdfY : el.screenY / 1.5,
+        (el.pdfX !== undefined ? el.pdfX : el.screenX / 1.5) + (el.pdfWidth !== undefined ? el.pdfWidth : el.elementWidth / 1.5),
+        (el.pdfY !== undefined ? el.pdfY : el.screenY / 1.5) + (el.pdfHeight !== undefined ? el.pdfHeight : el.elementHeight / 1.5),
       ];
       editsList.push({
+        op: 'replace_paragraph',
         page: Math.max(0, (el.pageNumber || 1) - 1),
+        bbox: origBbox,
         orig_bbox: origBbox,
         new_text: el.text,
-        fontsize: el.fontSize || 11,
+        font_family: el.fontFamily || el.font || 'sans',
+        font_size: el.pdfFontSize || el.fontSize || 11,
+        bold: Boolean(el.isBold),
+        italic: Boolean(el.isItalic),
         color: el.color || '#111827',
         bg_color: el.bgColor || '#FFFFFF',
-        font: el.font || 'Helvetica',
-        is_bold: Boolean(el.isBold),
-        is_italic: Boolean(el.isItalic),
         is_new: false,
       });
     } else if (el.type === 'text' || el.type === 'added-text') {
       editsList.push({
         page: Math.max(0, (el.pageNumber || 1) - 1),
         is_new: true,
-        x: el.pdfX !== undefined ? el.pdfX : (el.screenX / 2 || 50),
-        y: el.pdfY !== undefined ? el.pdfY : (el.screenY / 2 || 100),
+        x: el.pdfX !== undefined ? el.pdfX : (el.screenX / 1.5 || 50),
+        y: el.pdfY !== undefined ? el.pdfY : (el.screenY / 1.5 || 100),
         new_text: el.text,
-        fontsize: el.fontSize || 12,
+        font_size: el.pdfFontSize || el.fontSize || 12,
+        font_family: el.fontFamily || el.font || 'sans',
+        bold: Boolean(el.isBold),
+        italic: Boolean(el.isItalic),
         color: el.color || '#111827',
-        font: el.font || 'Helvetica',
       });
     }
   }

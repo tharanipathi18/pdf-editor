@@ -377,7 +377,7 @@ export default function ToolWorkspace({ tool }) {
   const getPrimaryActionLabel = () => {
     if (isProcessing) return 'Exporting...';
     if (stage === 'download') return 'Download';
-    if (stage === 'editor') return 'Export PDF';
+    if (stage === 'editor') return tool.id === 'edit-pdf' ? 'Apply & Download' : 'Export PDF';
     if (stage === 'configure') return tool.id === 'pdf-to-word' ? 'Convert' : 'Export';
     if (tool.id === 'scan-pdf') return 'Export PDF';
     return 'Upload';
@@ -485,6 +485,7 @@ export default function ToolWorkspace({ tool }) {
           <VisualPdfEditor
             ref={editorRef}
             file={files[0]}
+            toolId={tool.id}
             onSave={handleVisualEditorSave}
             onCancel={handleReset}
             isProcessing={isProcessing}

@@ -402,6 +402,75 @@ def test_memory_optimizations():
 
     print("✓ Lazy imports, >2 MB soffice recycling, and 150 DPI UNO FilterData OK")
 
+def test_pdf_layout_and_paragraph_edit():
+    # Create a PDF with a colored header banner and a multi-line body paragraph
+    doc = fitz.open()
+    page = doc.new_page(width=595, height=842)
+    # Tinted emerald-slate callout box behind paragraph: RGB (30, 60, 90)
+    box_rect = fitz.Rect(40, 60, 420, 180)
+    page.draw_rect(box_rect, color=(30 / 255, 60 / 255, 90 / 255), fill=(30 / 255, 60 / 255, 90 / 255))
+    page.insert_textbox(
+        fitz.Rect(50, 72, 410, 170),
+        "Original multi-line paragraph inside a tinted box that needs seamless background matching.",
+        fontname="tiro",
+        fontsize=12,
+        color=(1, 1, 1),
+    )
+    pdf_bytes = doc.tobytes()
+    doc.close()
+
+    with TestClient(app) as c:
+        layout_res = c.post(
+            "/api/pdf-layout",
+            files={"file": ("tinted.pdf", io.BytesIO(pdf_bytes), "application/pdf")},
+        )
+        assert layout_res.status_code == 200
+        pages = layout_res.json()["pages"]
+        assert len(pages) == 1
+        blocks = pages[0]["blocks"]
+        assert len(blocks) >= 1
+        blk = blocks[0]
+        assert blk["id"] == "p0_b0"
+        assert "Original multi-line paragraph" in blk["text"]
+        assert blk["font_family"] == "serif"
+        assert blk["font_size"] > 0
+        assert blk["color"] == "#ffffff"
+        # Verify sampled bg_color is close to #1e3c5a (RGB 30, 60, 90), NOT #ffffff
+        bg_hex = blk["bg_color"].lstrip("#")
+        bg_r, bg_g, bg_b = int(bg_hex[0:2], 16), int(bg_hex[2:4], 16), int(bg_hex[4:6], 16)
+        assert abs(bg_r - 30) <= 5 and abs(bg_g - 60) <= 5 and abs(bg_b - 90) <= 5, blk["bg_color"]
+
+        edits = [
+            {
+                "op": "replace_paragraph",
+                "page": 0,
+                "bbox": blk["bbox"],
+                "new_text": "Updated paragraph text that reflows cleanly across multiple lines without any ugly white box mismatch.",
+                "font_family": "sans",
+                "font_size": 12,
+                "bold": True,
+                "italic": False,
+                "color": "#ffffff",
+                "bg_color": blk["bg_color"],
+                "is_new": False,
+            }
+        ]
+        edit_res = c.post(
+            "/api/pdf-edit",
+            files={"file": ("tinted.pdf", io.BytesIO(pdf_bytes), "application/pdf")},
+            data={"edits": json.dumps(edits)},
+        )
+        assert edit_res.status_code == 200
+        assert edit_res.headers["content-type"] == "application/pdf"
+
+        edited_doc = fitz.open(stream=edit_res.content, filetype="pdf")
+        text_after = edited_doc[0].get_text()
+        edited_doc.close()
+        assert "Updated paragraph text" in text_after
+        assert "Original multi-line paragraph" not in text_after
+
+    print("✓ /api/pdf-layout perimeter bg sampling and /api/pdf-edit lossless paragraph reflow OK")
+
 if __name__ == "__main__":
     test_health_endpoint()
     test_magic_bytes_validation_mismatch()
@@ -412,4 +481,5 @@ if __name__ == "__main__":
     test_soffice_convert_flags_env_and_timeout()
     test_async_jobs_and_chunked_pdf_to_word()
     test_memory_optimizations()
+    test_pdf_layout_and_paragraph_edit()
     print("\nALL SERVER TESTS PASSED PERFECTLY!")

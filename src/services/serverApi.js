@@ -313,6 +313,19 @@ export async function convertPdfToWord(file, onProgress) {
 }
 
 /**
+ * POST /api/pdf-layout
+ * Returns { pages: [{ page, width, height, blocks }] }
+ */
+export async function getPdfLayoutOnServer(file, onProgress) {
+  const formData = new FormData();
+  formData.append('file', file);
+
+  const res = await callPrecisionServer('/api/pdf-layout', formData, onProgress, 45000);
+  const data = await res.json();
+  return data.pages || [];
+}
+
+/**
  * POST /api/inspect-pdf
  * Returns { pages: [{ page, width, height, preview, spans }] }
  */
@@ -326,7 +339,7 @@ export async function inspectPdfOnServer(file, onProgress) {
 }
 
 /**
- * POST /api/apply-pdf-edits
+ * POST /api/pdf-edit
  * Accepts original PDF file + edits JSON array
  */
 export async function applyPdfEditsOnServer(file, editsList, onProgress) {
@@ -334,7 +347,7 @@ export async function applyPdfEditsOnServer(file, editsList, onProgress) {
   formData.append('file', file);
   formData.append('edits', JSON.stringify(editsList));
 
-  const res = await callPrecisionServer('/api/apply-pdf-edits', formData, onProgress, 60000);
+  const res = await callPrecisionServer('/api/pdf-edit', formData, onProgress, 60000);
   const blob = await res.blob();
   const filename = extractFilename(res, `DOOM_PDF_${file.name.replace(/\.[^/.]+$/, '')}_edited.pdf`);
   return { blob, filename, serverPowered: true };

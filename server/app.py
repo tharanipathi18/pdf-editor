@@ -8,6 +8,8 @@ Features:
   - POST /api/pdf-to-word: Async PDF -> Word (.docx) via chunked pdf2docx
   - GET  /api/jobs/{job_id}: Job status polling endpoint
   - GET  /api/jobs/{job_id}/download: Stream converted file & cleanup temp files
+  - POST /api/pdf-layout: Paragraph blocks + 72 DPI perimeter median bg_color sampling
+  - POST /api/pdf-edit: Lossless paragraph redaction & reflowed text replacement
   - POST /api/inspect-pdf: High-res page previews (144 DPI base64 PNG) + text spans
   - POST /api/apply-pdf-edits: PyMuPDF redact-then-reinsert layout preserving text editor
   - GET  /health: Availability probe for client fallback & waking sleeping spaces
@@ -24,6 +26,7 @@ import os
 import shutil
 import signal
 import socket
+import statistics
 import subprocess
 import threading
 import time
@@ -769,7 +772,234 @@ async def download_job_result(job_id: str, background_tasks: BackgroundTasks):
 
 
 # ---------------------------------------------------------------------------
-# Route 3a: Inspect PDF (PyMuPDF - 144 DPI previews + text spans)
+# Route 3a: PDF Paragraph Layout + Perimeter Background Sampling
+# ---------------------------------------------------------------------------
+
+def _normalize_font_family(raw_font: str) -> str:
+    """Normalize arbitrary PDF font name into sans, serif, or mono."""
+    name = (raw_font or "").lower()
+    if any(s in name for s in ["times", "roman", "serif", "georgia", "garamond", "cambria", "palatino"]):
+        return "serif"
+    if any(c in name for c in ["courier", "mono", "consolas", "menlo", "fira", "inconsolata"]):
+        return "mono"
+    return "sans"
+
+
+def _sample_perimeter_bg_color(pix: Any, bbox: List[float], page_rect: Any) -> str:
+    """Sample median RGB along a 2pt outer perimeter ring around bbox (clamped to page)."""
+    try:
+        pw = max(1, int(pix.width))
+        ph = max(1, int(pix.height))
+        scale_x = pw / max(float(page_rect.width), 1.0)
+        scale_y = ph / max(float(page_rect.height), 1.0)
+
+        bx0 = (bbox[0] - float(page_rect.x0)) * scale_x
+        by0 = (bbox[1] - float(page_rect.y0)) * scale_y
+        bx1 = (bbox[2] - float(page_rect.x0)) * scale_x
+        by1 = (bbox[3] - float(page_rect.y0)) * scale_y
+
+        pad_x = max(2.0, 2.0 * scale_x)
+        pad_y = max(2.0, 2.0 * scale_y)
+
+        x_start = max(0, min(pw - 1, int(round(bx0 - pad_x))))
+        x_end = max(0, min(pw - 1, int(round(bx1 + pad_x))))
+        y_start = max(0, min(ph - 1, int(round(by0 - pad_y))))
+        y_end = max(0, min(ph - 1, int(round(by1 + pad_y))))
+
+        x_step = max(1, (x_end - x_start) // 24)
+        y_step = max(1, (y_end - y_start) // 16)
+
+        coords: List[tuple[int, int]] = []
+        for px in range(x_start, x_end + 1, x_step):
+            coords.append((px, y_start))
+            coords.append((px, y_end))
+        for py in range(y_start, y_end + 1, y_step):
+            coords.append((x_start, py))
+            coords.append((x_end, py))
+
+        mv = memoryview(pix.samples)
+        stride = pix.stride
+        n = pix.n
+        r_vals: List[int] = []
+        g_vals: List[int] = []
+        b_vals: List[int] = []
+        for px, py in coords:
+            offset = py * stride + px * n
+            r_vals.append(mv[offset])
+            g_vals.append(mv[offset + 1])
+            b_vals.append(mv[offset + 2])
+
+        if not r_vals:
+            return "#ffffff"
+
+        med_r = int(round(statistics.median(r_vals)))
+        med_g = int(round(statistics.median(g_vals)))
+        med_b = int(round(statistics.median(b_vals)))
+        return f"#{med_r:02x}{med_g:02x}{med_b:02x}"
+    except Exception:
+        return "#ffffff"
+
+
+def _extract_block_paragraph(block: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """Extract paragraph text and dominant style metadata from a PyMuPDF text block."""
+    block_bbox = block.get("bbox")
+    if not block_bbox or len(block_bbox) != 4:
+        return None
+
+    lines = block.get("lines", [])
+    if not lines:
+        return None
+
+    line_entries: List[tuple[str, float, float]] = []
+    style_weights: Dict[tuple[str, float, str, bool, bool], int] = {}
+
+    for line in lines:
+        line_parts: List[str] = []
+        line_bbox = line.get("bbox") or block_bbox
+        max_line_size = 11.0
+        for span in line.get("spans", []):
+            raw_text = span.get("text", "")
+            if not raw_text:
+                continue
+            line_parts.append(raw_text)
+            stripped = raw_text.strip()
+            if not stripped:
+                continue
+
+            span_font = str(span.get("font", "Helvetica"))
+            span_size = float(span.get("size", 11.0))
+            max_line_size = max(max_line_size, span_size)
+            color_int = int(span.get("color", 0))
+            span_color = f"#{color_int:06x}"
+            flags = int(span.get("flags", 0))
+            font_lower = span_font.lower()
+            is_bold = bool(flags & 16) or any(w in font_lower for w in ["bold", "black", "heavy", "700", "semibold"])
+            is_italic = bool(flags & 2) or any(w in font_lower for w in ["italic", "oblique", "slanted"])
+            family = _normalize_font_family(span_font)
+
+            key = (family, round(span_size, 2), span_color, is_bold, is_italic)
+            style_weights[key] = style_weights.get(key, 0) + len(stripped)
+
+        joined_line = "".join(line_parts).rstrip()
+        if joined_line.strip():
+            line_entries.append((joined_line, float(line_bbox[2]), max_line_size))
+
+    if not line_entries or not style_weights:
+        return None
+
+    dom_family, dom_size, dom_color, dom_bold, dom_italic = max(
+        style_weights.items(), key=lambda item: item[1]
+    )[0]
+
+    # Join lines cleanly: unwrap prose lines that reach the block's right margin while
+    # preserving intentional breaks (headings, short lines, bullet items).
+    block_right = float(block_bbox[2])
+    paragraph_parts = [line_entries[0][0]]
+    for idx in range(len(line_entries) - 1):
+        curr_text, curr_x1, curr_size = line_entries[idx]
+        next_text, _, _ = line_entries[idx + 1]
+        next_stripped = next_text.lstrip()
+        looks_like_list = next_stripped.startswith(("•", "-", "*", "–", "—")) or (
+            len(next_stripped) >= 2 and next_stripped[0].isdigit() and next_stripped[1] in ".)"
+        )
+        reached_margin = curr_x1 >= (block_right - max(18.0, curr_size * 1.8))
+        if reached_margin and not looks_like_list and not curr_text.endswith(":"):
+            if curr_text.endswith("-") and len(curr_text) >= 2 and curr_text[-2].isalpha():
+                paragraph_parts[-1] = curr_text[:-1] + next_stripped
+            else:
+                paragraph_parts[-1] = f"{paragraph_parts[-1]} {next_stripped}"
+        else:
+            paragraph_parts.append(next_text)
+
+    paragraph_text = "\n".join(paragraph_parts)
+    if not paragraph_text.strip():
+        return None
+
+    return {
+        "bbox": [round(float(v), 2) for v in block_bbox],
+        "text": paragraph_text,
+        "font_family": dom_family,
+        "font_size": dom_size,
+        "color": dom_color,
+        "bold": dom_bold,
+        "italic": dom_italic,
+    }
+
+
+def _run_pdf_layout(in_pdf: Path) -> List[Dict[str, Any]]:
+    """Extract paragraph blocks and sample 72 DPI perimeter background colors."""
+    import pymupdf as fitz
+
+    pages_result: List[Dict[str, Any]] = []
+    with fitz.open(str(in_pdf)) as doc:
+        if doc.is_encrypted and not doc.authenticate(""):
+            raise HTTPException(status_code=422, detail="This PDF is password-protected.")
+
+        page_count = min(len(doc), MAX_PAGES_INSPECT)
+        for page_idx in range(page_count):
+            page = doc[page_idx]
+            pix = page.get_pixmap(dpi=72, alpha=False)
+            blocks_out: List[Dict[str, Any]] = []
+            try:
+                text_dict = page.get_text("dict", flags=fitz.TEXT_PRESERVE_WHITESPACE)
+                for block_idx, block in enumerate(text_dict.get("blocks", [])):
+                    if block.get("type") != 0:
+                        continue
+                    extracted = _extract_block_paragraph(block)
+                    if not extracted:
+                        continue
+                    bg_color = _sample_perimeter_bg_color(pix, extracted["bbox"], page.rect)
+                    blocks_out.append({
+                        "id": f"p{page_idx}_b{block_idx}",
+                        "page": page_idx,
+                        **extracted,
+                        "bg_color": bg_color,
+                    })
+            finally:
+                del pix
+                gc.collect()
+
+            pages_result.append({
+                "page": page_idx,
+                "width": float(page.rect.width),
+                "height": float(page.rect.height),
+                "blocks": blocks_out,
+            })
+
+    return pages_result
+
+
+@app.post("/api/pdf-layout")
+async def get_pdf_layout(file: UploadFile = File(...)):
+    """Extract paragraph blocks with dominant styling and perimeter-sampled bg_color."""
+    lower_filename = (file.filename or "").lower()
+    if not lower_filename.endswith(".pdf"):
+        raise HTTPException(status_code=415, detail="Expected a PDF document (.pdf).")
+
+    await acquire_semaphore_slot()
+    job_dir = make_job_dir()
+
+    try:
+        content = await read_limited_upload(file)
+        validate_magic_bytes(content, "pdf")
+
+        in_pdf = job_dir / "input.pdf"
+        in_pdf.write_bytes(content)
+
+        pages_data = await asyncio.to_thread(_run_pdf_layout, in_pdf)
+        return JSONResponse({"pages": pages_data})
+
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"PDF layout extraction failed: {str(exc)}")
+    finally:
+        cleanup(job_dir)
+        semaphore.release()
+
+
+# ---------------------------------------------------------------------------
+# Route 3b: Inspect PDF (PyMuPDF - 144 DPI previews + text spans)
 # ---------------------------------------------------------------------------
 
 def _run_inspect_pdf(in_pdf: Path) -> List[Dict[str, Any]]:
@@ -862,8 +1092,48 @@ async def inspect_pdf(file: UploadFile = File(...)):
 
 
 # ---------------------------------------------------------------------------
-# Route 3b: Apply PDF Edits (PyMuPDF Redact-then-Reinsert)
+# Route 3c: Apply PDF Edits / Lossless Paragraph Replacement
 # ---------------------------------------------------------------------------
+
+def _measure_wrapped_height(
+    fitz_module: Any,
+    text: str,
+    box_width: float,
+    font_name: str,
+    font_size: float,
+    line_height: float = 1.25,
+) -> float:
+    """Measure height needed to wrap multi-line paragraph text within box_width."""
+    avail_w = max(20.0, float(box_width))
+    font_obj = fitz_module.Font(fontname=font_name)
+    total_lines = 0
+
+    for raw_line in text.split("\n"):
+        if not raw_line:
+            total_lines += 1
+            continue
+        words = raw_line.split(" ")
+        current = ""
+        line_count = 0
+        for word in words:
+            candidate = word if not current else f"{current} {word}"
+            if font_obj.text_length(candidate, fontsize=font_size) <= avail_w:
+                current = candidate
+            else:
+                if current:
+                    line_count += 1
+                    current = word
+                else:
+                    # Single token wider than box width: estimate wrapped lines
+                    w_len = font_obj.text_length(word, fontsize=font_size)
+                    line_count += max(1, int(w_len / avail_w) + 1)
+                    current = ""
+        if current:
+            line_count += 1
+        total_lines += max(1, line_count)
+
+    return max(font_size * line_height + 2.0, total_lines * font_size * line_height + 4.0)
+
 
 def _run_apply_edits(in_pdf: Path, out_pdf: Path, edits_list: List[Dict[str, Any]]):
     """Synchronous worker executed via asyncio.to_thread."""
@@ -883,80 +1153,124 @@ def _run_apply_edits(in_pdf: Path, out_pdf: Path, edits_list: List[Dict[str, Any
 
         for page_idx, page_edits in edits_by_page.items():
             page = doc[page_idx]
+            prepared_replacements: List[Dict[str, Any]] = []
 
-            # Step 1: Apply ALL redactions on this page FIRST
+            # Step 1: Apply ALL redactions on this page FIRST (covering expanded paragraph height)
             for edit in page_edits:
-                if edit.get("is_new"):
-                    continue
-
-                orig_bbox = edit.get("orig_bbox") or edit.get("bbox")
-                if not orig_bbox or len(orig_bbox) != 4:
-                    raise HTTPException(status_code=422, detail=f"Invalid orig_bbox for edit on page {page_idx}.")
-
-                rect = fitz.Rect(orig_bbox)
-                bg_color = parse_color(edit.get("bg_color", "#FFFFFF"))
-                page.add_redact_annot(rect, fill=bg_color)
-
-            page.apply_redactions(images=fitz.PDF_REDACT_IMAGE_NONE)
-
-            # Step 2: Insert text back cleanly
-            for edit in page_edits:
-                is_new = edit.get("is_new", False)
-                new_text = str(edit.get("new_text", ""))
-                if not new_text:
-                    continue
-
-                fontsize = float(edit.get("fontsize") or edit.get("size") or 11)
-                color = parse_color(edit.get("color", "#000000"))
-
+                is_new = bool(edit.get("is_new", False)) and edit.get("op") != "replace_paragraph"
                 if is_new:
-                    x = float(edit.get("x", 50))
-                    y = float(edit.get("y", 100))
-                    font = edit.get("font", "helv")
-                    page.insert_text((x, y), new_text, fontname=font, fontsize=fontsize, color=color)
+                    continue
+
+                orig_bbox = edit.get("bbox") or edit.get("orig_bbox")
+                if not orig_bbox or len(orig_bbox) != 4:
+                    raise HTTPException(status_code=422, detail=f"Invalid bbox for edit on page {page_idx}.")
+
+                x0, y0, x1, y1 = [float(v) for v in orig_bbox]
+                new_text = str(edit.get("new_text") if "new_text" in edit else edit.get("text", ""))
+                font_size = float(edit.get("font_size") or edit.get("fontsize") or edit.get("size") or 11)
+                font_family = str(edit.get("font_family") or edit.get("font") or "sans")
+                is_bold = bool(edit.get("bold") if "bold" in edit else edit.get("is_bold"))
+                is_italic = bool(edit.get("italic") if "italic" in edit else edit.get("is_italic"))
+                font_name = map_to_standard_font(font_family, is_bold, is_italic)
+                color = parse_color(edit.get("color", "#000000"))
+                bg_color = parse_color(edit.get("bg_color", "#FFFFFF"))
+
+                is_paragraph_op = edit.get("op") == "replace_paragraph" or "\n" in new_text
+                if is_paragraph_op:
+                    box_w = max(20.0, x1 - x0)
                 else:
-                    orig_bbox = edit.get("orig_bbox") or edit.get("bbox")
-                    rect = fitz.Rect(orig_bbox)
-                    font_name = map_to_standard_font(
-                        edit.get("font", "helv"),
-                        bool(edit.get("is_bold")),
-                        bool(edit.get("is_italic"))
-                    )
+                    # Legacy single-line span edits expand horizontally when text grows
+                    approx_w = fitz.Font(fontname=font_name).text_length(new_text, fontsize=font_size) + 6.0
+                    box_w = max(20.0, x1 - x0, approx_w)
 
-                    # Use insert_textbox which shrinks or fits into the bounding rectangle
-                    # If text overflows original rect, widen rect slightly to fit
-                    text_len = len(new_text)
-                    approx_width = text_len * fontsize * 0.55
-                    target_rect = fitz.Rect(
-                        rect.x0,
-                        rect.y0,
-                        max(rect.x1, rect.x0 + approx_width),
-                        rect.y1 + 4
-                    )
+                if new_text.strip():
+                    needed_h = _measure_wrapped_height(fitz, new_text, box_w, font_name, font_size, line_height=1.25)
+                    expanded_y1 = min(float(page.rect.y1), max(y1 + 2.0, y0 + needed_h))
+                else:
+                    expanded_y1 = y1
 
+                redact_rect = fitz.Rect(x0, y0, min(float(page.rect.x1), x0 + box_w), expanded_y1)
+                page.add_redact_annot(redact_rect, fill=bg_color)
+                prepared_replacements.append({
+                    "rect": redact_rect,
+                    "new_text": new_text,
+                    "font_name": font_name,
+                    "font_size": font_size,
+                    "color": color,
+                })
+
+            if prepared_replacements:
+                page.apply_redactions(images=fitz.PDF_REDACT_IMAGE_NONE)
+
+            # Step 2: Insert replacement paragraphs and newly added text cleanly
+            for rep in prepared_replacements:
+                new_text = rep["new_text"]
+                if not new_text or not new_text.strip():
+                    continue
+                target_rect = fitz.Rect(rep["rect"])
+                font_name = rep["font_name"]
+                font_size = rep["font_size"]
+                color = rep["color"]
+
+                rc = page.insert_textbox(
+                    target_rect,
+                    new_text,
+                    fontname=font_name,
+                    fontsize=font_size,
+                    color=color,
+                    align=0,
+                    lineheight=1.25,
+                )
+                if rc < 0:
+                    taller_rect = fitz.Rect(
+                        target_rect.x0,
+                        target_rect.y0,
+                        target_rect.x1,
+                        min(float(page.rect.y1), target_rect.y1 + font_size * 3.0),
+                    )
                     rc = page.insert_textbox(
-                        target_rect,
+                        taller_rect,
                         new_text,
                         fontname=font_name,
-                        fontsize=fontsize,
+                        fontsize=font_size,
                         color=color,
-                        align=0
+                        align=0,
+                        lineheight=1.25,
                     )
-                    # If textbox overflowed, insert with adjusted font size
                     if rc < 0:
-                        scaled_size = max(6.0, fontsize * 0.8)
+                        scaled_size = max(6.0, font_size * 0.85)
                         page.insert_textbox(
-                            target_rect,
+                            taller_rect,
                             new_text,
                             fontname=font_name,
                             fontsize=scaled_size,
                             color=color,
-                            align=0
+                            align=0,
+                            lineheight=1.25,
                         )
+
+            for edit in page_edits:
+                is_new = bool(edit.get("is_new", False)) and edit.get("op") != "replace_paragraph"
+                if not is_new:
+                    continue
+                new_text = str(edit.get("new_text") if "new_text" in edit else edit.get("text", ""))
+                if not new_text:
+                    continue
+                font_size = float(edit.get("font_size") or edit.get("fontsize") or edit.get("size") or 11)
+                color = parse_color(edit.get("color", "#000000"))
+                x = float(edit.get("x", 50))
+                y = float(edit.get("y", 100))
+                font_name = map_to_standard_font(
+                    str(edit.get("font_family") or edit.get("font") or "helv"),
+                    bool(edit.get("bold") if "bold" in edit else edit.get("is_bold")),
+                    bool(edit.get("italic") if "italic" in edit else edit.get("is_italic")),
+                )
+                page.insert_text((x, y), new_text, fontname=font_name, fontsize=font_size, color=color)
 
         doc.save(str(out_pdf), garbage=3, deflate=True)
 
 
+@app.post("/api/pdf-edit")
 @app.post("/api/apply-pdf-edits")
 async def apply_pdf_edits(
     file: UploadFile = File(...),
