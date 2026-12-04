@@ -93,6 +93,15 @@ app.add_middleware(
 )
 
 
+@app.middleware("http")
+async def gc_after_request(request: Any, call_next: Any) -> Any:
+    """Trigger garbage collection after every request to keep RSS under 512 MB."""
+    try:
+        return await call_next(request)
+    finally:
+        gc.collect()
+
+
 # ---------------------------------------------------------------------------
 # Zero-retention helpers
 # ---------------------------------------------------------------------------
@@ -423,8 +432,8 @@ def map_to_standard_font(orig_font: str, is_bold: bool, is_italic: bool) -> str:
 # Route: Health Probe
 # ---------------------------------------------------------------------------
 
-@app.get("/")
-@app.get("/health")
+@app.api_route("/", methods=["GET", "HEAD"])
+@app.api_route("/health", methods=["GET", "HEAD"])
 async def health_check():
     """Client pre-flight check and Render wakeup probe (must not block on UNO socket)."""
     soffice_path = shutil.which("soffice")
@@ -462,8 +471,8 @@ def _find_uno_python() -> Optional[str]:
 
 
 def _try_uno_convert(in_path: Path, out_pdf: Path, timeout: int = CONVERSION_TIMEOUT_S) -> bool:
-    """Convert via the persistent LibreOffice listener on 127.0.0.1:2002."""
-    if not UNO_CONVERT_SCRIPT.exists() or not _is_uno_listener_ready():
+    """Convert via UNO helper on 127.0.0.1:2002 (launches LibreOffice on demand)."""
+    if not UNO_CONVERT_SCRIPT.exists():
         return False
     uno_python = _find_uno_python()
     if not uno_python:

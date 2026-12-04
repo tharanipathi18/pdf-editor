@@ -40,7 +40,10 @@ def test_health_endpoint():
     assert data["status"] == "ok"
     assert data["version"] == "2.0.0"
     assert "engines" in data
-    print("✓ Health endpoint OK")
+    for head_path in ("/", "/health"):
+        head_res = client.head(head_path)
+        assert head_res.status_code == 200, f"HEAD {head_path} returned {head_res.status_code}"
+    print("✓ Health endpoint (GET + HEAD / and /health) OK")
 
 def test_magic_bytes_validation_mismatch():
     # Sending fake docx with non-zip bytes
@@ -191,7 +194,7 @@ def test_soffice_convert_flags_env_and_timeout():
         handler = ListHandler()
         logger.addHandler(handler)
         try:
-            with patch("app.LO_TEMPLATE_PROFILE", template_profile), patch("app.subprocess.Popen", side_effect=DummyProc):
+            with patch("app.LO_TEMPLATE_PROFILE", template_profile), patch("app._try_uno_convert", return_value=False), patch("app.subprocess.Popen", side_effect=DummyProc):
                 out_pdf = _run_soffice_convert("soffice", job_dir, in_path)
         finally:
             logger.removeHandler(handler)
@@ -298,6 +301,7 @@ def test_async_jobs_and_chunked_pdf_to_word():
     print("✓ Async 202 job queue, polling, download cleanup, and 10-page chunked pdf2docx OK")
 
 def test_memory_optimizations():
+    import shutil
     import subprocess
     import tempfile
     import types
@@ -400,7 +404,27 @@ def test_memory_optimizations():
         assert filter_map["UseLosslessCompression"] is False
         assert filter_map["Quality"] == 85
 
-    print("✓ Lazy imports, >2 MB soffice recycling, and 150 DPI UNO FilterData OK")
+        # 4. Verify on-demand spawn when port 2002 is not listening + finally cleanup
+        mock_proc = MagicMock()
+        mock_proc.poll.return_value = None
+        port_checks = iter([False, False, True])
+        with (
+            patch.object(uno_convert, "LO_PROFILE_DIR", Path(tmpdir_profile := str(Path.cwd() / "tmp_test_lo_profile"))),
+            patch.object(uno_convert, "_is_port_open", side_effect=lambda *a, **kw: next(port_checks, True)),
+            patch.object(uno_convert.subprocess, "Popen", return_value=mock_proc) as mock_popen,
+            patch.object(uno_convert.subprocess, "run") as mock_pkill,
+            patch.object(uno_convert.shutil, "rmtree") as mock_rmtree,
+        ):
+            uno_convert.convert_to_pdf("input.docx", "output.pdf", spawn_if_needed=True)
+            assert mock_popen.call_count == 1
+            spawn_cmd = mock_popen.call_args[0][0]
+            assert "--accept=socket,host=127.0.0.1,port=2002;urp;StarOffice.ServiceManager" in spawn_cmd
+            assert mock_proc.terminate.call_count == 1
+            assert any(call.args[0] == ["pkill", "-9", "-f", "soffice.bin"] for call in mock_pkill.call_args_list)
+            assert any(str(tmpdir_profile) in str(call.args[0]) for call in mock_rmtree.call_args_list)
+            shutil.rmtree(tmpdir_profile, ignore_errors=True)
+
+    print("✓ Lazy imports, >2 MB soffice recycling, on-demand UNO spawn/cleanup, and 150 DPI FilterData OK")
 
 def test_pdf_layout_and_paragraph_edit():
     # Create a 2-page PDF: page 1 has a vector tinted box, page 2 has plain white text
