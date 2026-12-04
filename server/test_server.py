@@ -403,31 +403,35 @@ def test_memory_optimizations():
     print("✓ Lazy imports, >2 MB soffice recycling, and 150 DPI UNO FilterData OK")
 
 def test_pdf_layout_and_paragraph_edit():
-    # Create a PDF with a colored header banner and a multi-line body paragraph
+    # Create a 2-page PDF: page 1 has a vector tinted box, page 2 has plain white text
     doc = fitz.open()
-    page = doc.new_page(width=595, height=842)
-    # Tinted emerald-slate callout box behind paragraph: RGB (30, 60, 90)
+    page1 = doc.new_page(width=595, height=842)
     box_rect = fitz.Rect(40, 60, 420, 180)
-    page.draw_rect(box_rect, color=(30 / 255, 60 / 255, 90 / 255), fill=(30 / 255, 60 / 255, 90 / 255))
-    page.insert_textbox(
+    page1.draw_rect(box_rect, color=(30 / 255, 60 / 255, 90 / 255), fill=(30 / 255, 60 / 255, 90 / 255))
+    page1.insert_textbox(
         fitz.Rect(50, 72, 410, 170),
         "Original multi-line paragraph inside a tinted box that needs seamless background matching.",
         fontname="tiro",
         fontsize=12,
         color=(1, 1, 1),
     )
+    page2 = doc.new_page(width=595, height=842)
+    page2.insert_text((50, 80), "Second page white background paragraph.", fontsize=12)
     pdf_bytes = doc.tobytes()
     doc.close()
 
     with TestClient(app) as c:
+        # Request only page_num=1
         layout_res = c.post(
             "/api/pdf-layout",
             files={"file": ("tinted.pdf", io.BytesIO(pdf_bytes), "application/pdf")},
+            data={"page_num": "1"},
         )
         assert layout_res.status_code == 200
-        pages = layout_res.json()["pages"]
-        assert len(pages) == 1
-        blocks = pages[0]["blocks"]
+        page1_data = layout_res.json()
+        assert page1_data["page_num"] == 1
+        assert page1_data["total_pages"] == 2
+        blocks = page1_data["blocks"]
         assert len(blocks) >= 1
         blk = blocks[0]
         assert blk["id"] == "p0_b0"
@@ -435,10 +439,27 @@ def test_pdf_layout_and_paragraph_edit():
         assert blk["font_family"] == "serif"
         assert blk["font_size"] > 0
         assert blk["color"] == "#ffffff"
-        # Verify sampled bg_color is close to #1e3c5a (RGB 30, 60, 90), NOT #ffffff
-        bg_hex = blk["bg_color"].lstrip("#")
-        bg_r, bg_g, bg_b = int(bg_hex[0:2], 16), int(bg_hex[2:4], 16), int(bg_hex[4:6], 16)
-        assert abs(bg_r - 30) <= 5 and abs(bg_g - 60) <= 5 and abs(bg_b - 90) <= 5, blk["bg_color"]
+        # Vector drawing inspection matches #1e3c5a (RGB 30, 60, 90) exactly with zero pixmap RAM
+        assert blk["bg_color"] == "#1e3c5a", blk["bg_color"]
+
+        # Request page_num=2 (no vector fill -> #ffffff)
+        layout_p2 = c.post(
+            "/api/pdf-layout",
+            files={"file": ("tinted.pdf", io.BytesIO(pdf_bytes), "application/pdf")},
+            data={"page_num": "2"},
+        )
+        assert layout_p2.status_code == 200
+        p2_data = layout_p2.json()
+        assert p2_data["page_num"] == 2
+        assert p2_data["blocks"][0]["bg_color"] == "#ffffff"
+
+        # Out-of-range page_num returns 422
+        bad_page = c.post(
+            "/api/pdf-layout",
+            files={"file": ("tinted.pdf", io.BytesIO(pdf_bytes), "application/pdf")},
+            data={"page_num": "99"},
+        )
+        assert bad_page.status_code == 422
 
         edits = [
             {
@@ -469,7 +490,7 @@ def test_pdf_layout_and_paragraph_edit():
         assert "Updated paragraph text" in text_after
         assert "Original multi-line paragraph" not in text_after
 
-    print("✓ /api/pdf-layout perimeter bg sampling and /api/pdf-edit lossless paragraph reflow OK")
+    print("✓ /api/pdf-layout per-page vector bg detection and /api/pdf-edit paragraph reflow OK")
 
 if __name__ == "__main__":
     test_health_endpoint()

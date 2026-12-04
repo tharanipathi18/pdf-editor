@@ -314,15 +314,16 @@ export async function convertPdfToWord(file, onProgress) {
 
 /**
  * POST /api/pdf-layout
- * Returns { pages: [{ page, width, height, blocks }] }
+ * Extracts paragraph blocks for a single 1-indexed page_num.
+ * Returns { page, page_num, total_pages, width, height, blocks }
  */
-export async function getPdfLayoutOnServer(file, onProgress) {
+export async function getPdfLayoutOnServer(file, pageNum = 1, onProgress) {
   const formData = new FormData();
   formData.append('file', file);
+  formData.append('page_num', String(pageNum));
 
   const res = await callPrecisionServer('/api/pdf-layout', formData, onProgress, 45000);
-  const data = await res.json();
-  return data.pages || [];
+  return await res.json();
 }
 
 /**

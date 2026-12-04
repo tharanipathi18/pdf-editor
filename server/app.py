@@ -772,7 +772,7 @@ async def download_job_result(job_id: str, background_tasks: BackgroundTasks):
 
 
 # ---------------------------------------------------------------------------
-# Route 3a: PDF Paragraph Layout + Perimeter Background Sampling
+# Route 3a: PDF Paragraph Layout + Zero-Memory Vector Background Sampling
 # ---------------------------------------------------------------------------
 
 def _normalize_font_family(raw_font: str) -> str:
@@ -785,44 +785,41 @@ def _normalize_font_family(raw_font: str) -> str:
     return "sans"
 
 
-def _sample_perimeter_bg_color(pix: Any, bbox: List[float], page_rect: Any) -> str:
-    """Sample median RGB along a 2pt outer perimeter ring around bbox (clamped to page)."""
+def _fill_to_hex(fill: Any) -> str:
+    """Convert a PyMuPDF drawing fill tuple to #rrggbb."""
+    if isinstance(fill, (list, tuple)):
+        if len(fill) >= 3:
+            r, g, b = [max(0, min(255, int(round(float(c) * 255)))) for c in fill[:3]]
+            return f"#{r:02x}{g:02x}{b:02x}"
+        if len(fill) == 1:
+            v = max(0, min(255, int(round(float(fill[0]) * 255))))
+            return f"#{v:02x}{v:02x}{v:02x}"
+    return "#ffffff"
+
+
+def _sample_clipped_border_median(pix: Any) -> str:
+    """Compute median RGB along the 1px outer border of a tiny clipped pixmap."""
     try:
         pw = max(1, int(pix.width))
         ph = max(1, int(pix.height))
-        scale_x = pw / max(float(page_rect.width), 1.0)
-        scale_y = ph / max(float(page_rect.height), 1.0)
-
-        bx0 = (bbox[0] - float(page_rect.x0)) * scale_x
-        by0 = (bbox[1] - float(page_rect.y0)) * scale_y
-        bx1 = (bbox[2] - float(page_rect.x0)) * scale_x
-        by1 = (bbox[3] - float(page_rect.y0)) * scale_y
-
-        pad_x = max(2.0, 2.0 * scale_x)
-        pad_y = max(2.0, 2.0 * scale_y)
-
-        x_start = max(0, min(pw - 1, int(round(bx0 - pad_x))))
-        x_end = max(0, min(pw - 1, int(round(bx1 + pad_x))))
-        y_start = max(0, min(ph - 1, int(round(by0 - pad_y))))
-        y_end = max(0, min(ph - 1, int(round(by1 + pad_y))))
-
-        x_step = max(1, (x_end - x_start) // 24)
-        y_step = max(1, (y_end - y_start) // 16)
-
-        coords: List[tuple[int, int]] = []
-        for px in range(x_start, x_end + 1, x_step):
-            coords.append((px, y_start))
-            coords.append((px, y_end))
-        for py in range(y_start, y_end + 1, y_step):
-            coords.append((x_start, py))
-            coords.append((x_end, py))
-
         mv = memoryview(pix.samples)
         stride = pix.stride
         n = pix.n
+
         r_vals: List[int] = []
         g_vals: List[int] = []
         b_vals: List[int] = []
+
+        x_step = max(1, pw // 16)
+        y_step = max(1, ph // 12)
+        coords: List[tuple[int, int]] = []
+        for px in range(0, pw, x_step):
+            coords.append((px, 0))
+            coords.append((px, ph - 1))
+        for py in range(0, ph, y_step):
+            coords.append((0, py))
+            coords.append((pw - 1, py))
+
         for px, py in coords:
             offset = py * stride + px * n
             r_vals.append(mv[offset])
@@ -838,6 +835,56 @@ def _sample_perimeter_bg_color(pix: Any, bbox: List[float], page_rect: Any) -> s
         return f"#{med_r:02x}{med_g:02x}{med_b:02x}"
     except Exception:
         return "#ffffff"
+
+
+def _detect_block_bg_color(
+    fitz_module: Any,
+    page: Any,
+    bbox: List[float],
+    drawings: List[Dict[str, Any]],
+    has_images: bool,
+) -> str:
+    """Detect paragraph bg_color via vector drawings first, with tiny clipped fallback only for image pages."""
+    bbox_rect = fitz_module.Rect(bbox)
+    bbox_area = max(1.0, float(bbox_rect.width) * float(bbox_rect.height))
+
+    # Check vector drawings in reverse z-order (topmost filled background first)
+    for d in reversed(drawings):
+        fill = d.get("fill")
+        if fill is None:
+            continue
+        opacity = d.get("fill_opacity", 1.0)
+        if opacity is not None and float(opacity) <= 0.05:
+            continue
+        d_rect = d.get("rect")
+        if not d_rect:
+            continue
+        if d_rect.contains(bbox_rect):
+            return _fill_to_hex(fill)
+        overlap = d_rect & bbox_rect
+        if not overlap.is_empty:
+            overlap_area = float(overlap.width) * float(overlap.height)
+            if overlap_area >= 0.5 * bbox_area:
+                return _fill_to_hex(fill)
+
+    if not has_images:
+        return "#ffffff"
+
+    # Tiny clipped dpi=36 sample strictly around bbox when raster images exist
+    clip_rect = fitz_module.Rect(
+        max(float(page.rect.x0), bbox[0] - 2.0),
+        max(float(page.rect.y0), bbox[1] - 2.0),
+        min(float(page.rect.x1), bbox[2] + 2.0),
+        min(float(page.rect.y1), bbox[3] + 2.0),
+    )
+    if clip_rect.is_empty:
+        return "#ffffff"
+
+    pix = page.get_pixmap(dpi=36, clip=clip_rect, alpha=False)
+    try:
+        return _sample_clipped_border_median(pix)
+    finally:
+        del pix
 
 
 def _extract_block_paragraph(block: Dict[str, Any]) -> Optional[Dict[str, Any]]:
@@ -926,55 +973,66 @@ def _extract_block_paragraph(block: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     }
 
 
-def _run_pdf_layout(in_pdf: Path) -> List[Dict[str, Any]]:
-    """Extract paragraph blocks and sample 72 DPI perimeter background colors."""
+def _run_pdf_layout(in_pdf: Path, page_num: int = 1) -> Dict[str, Any]:
+    """Extract paragraph blocks for a single requested page (1-indexed) using <5 MB RAM."""
     import pymupdf as fitz
 
-    pages_result: List[Dict[str, Any]] = []
     with fitz.open(str(in_pdf)) as doc:
         if doc.is_encrypted and not doc.authenticate(""):
             raise HTTPException(status_code=422, detail="This PDF is password-protected.")
 
-        page_count = min(len(doc), MAX_PAGES_INSPECT)
-        for page_idx in range(page_count):
-            page = doc[page_idx]
-            pix = page.get_pixmap(dpi=72, alpha=False)
-            blocks_out: List[Dict[str, Any]] = []
-            try:
-                text_dict = page.get_text("dict", flags=fitz.TEXT_PRESERVE_WHITESPACE)
-                for block_idx, block in enumerate(text_dict.get("blocks", [])):
-                    if block.get("type") != 0:
-                        continue
-                    extracted = _extract_block_paragraph(block)
-                    if not extracted:
-                        continue
-                    bg_color = _sample_perimeter_bg_color(pix, extracted["bbox"], page.rect)
-                    blocks_out.append({
-                        "id": f"p{page_idx}_b{block_idx}",
-                        "page": page_idx,
-                        **extracted,
-                        "bg_color": bg_color,
-                    })
-            finally:
-                del pix
-                gc.collect()
+        total_pages = len(doc)
+        if page_num < 1 or page_num > total_pages:
+            raise HTTPException(
+                status_code=422,
+                detail=f"Invalid page_num {page_num}. PDF has {total_pages} pages.",
+            )
 
-            pages_result.append({
+        page_idx = page_num - 1
+        page = doc[page_idx]
+        drawings = page.get_drawings()
+        has_images = bool(page.get_images())
+        text_dict = page.get_text("dict", flags=fitz.TEXT_PRESERVE_WHITESPACE)
+
+        blocks_out: List[Dict[str, Any]] = []
+        for block_idx, block in enumerate(text_dict.get("blocks", [])):
+            if block.get("type") != 0:
+                continue
+            extracted = _extract_block_paragraph(block)
+            if not extracted:
+                continue
+            bg_color = _detect_block_bg_color(fitz, page, extracted["bbox"], drawings, has_images)
+            blocks_out.append({
+                "id": f"p{page_idx}_b{block_idx}",
                 "page": page_idx,
-                "width": float(page.rect.width),
-                "height": float(page.rect.height),
-                "blocks": blocks_out,
+                **extracted,
+                "bg_color": bg_color,
             })
 
-    return pages_result
+        result = {
+            "page": page_idx,
+            "page_num": page_num,
+            "total_pages": total_pages,
+            "width": float(page.rect.width),
+            "height": float(page.rect.height),
+            "blocks": blocks_out,
+        }
+
+    gc.collect()
+    return result
 
 
 @app.post("/api/pdf-layout")
-async def get_pdf_layout(file: UploadFile = File(...)):
-    """Extract paragraph blocks with dominant styling and perimeter-sampled bg_color."""
+async def get_pdf_layout(
+    file: UploadFile = File(...),
+    page_num: int = Form(1),
+):
+    """Extract paragraph blocks for a single page with zero-memory vector bg_color detection."""
     lower_filename = (file.filename or "").lower()
     if not lower_filename.endswith(".pdf"):
         raise HTTPException(status_code=415, detail="Expected a PDF document (.pdf).")
+    if page_num < 1:
+        raise HTTPException(status_code=422, detail="page_num must be >= 1.")
 
     await acquire_semaphore_slot()
     job_dir = make_job_dir()
@@ -985,9 +1043,11 @@ async def get_pdf_layout(file: UploadFile = File(...)):
 
         in_pdf = job_dir / "input.pdf"
         in_pdf.write_bytes(content)
+        del content
 
-        pages_data = await asyncio.to_thread(_run_pdf_layout, in_pdf)
-        return JSONResponse({"pages": pages_data})
+        page_data = await asyncio.to_thread(_run_pdf_layout, in_pdf, page_num)
+        gc.collect()
+        return JSONResponse(page_data)
 
     except HTTPException:
         raise

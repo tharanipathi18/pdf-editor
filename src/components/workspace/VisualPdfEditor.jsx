@@ -141,11 +141,14 @@ const VisualPdfEditor = forwardRef(function VisualPdfEditor(
   const [currentPage, setCurrentPage] = useState(1);
   const [totalPages, setTotalPages] = useState(1);
   const [isLoadingPage, setIsLoadingPage] = useState(true);
+  const [isLoadingLayout, setIsLoadingLayout] = useState(false);
 
   const canvasRef = useRef(null);
   const canvasContainerRef = useRef(null);
   const pdfDocRef = useRef(null);
   const renderTaskRef = useRef(null);
+  const layoutCacheRef = useRef(new Map());
+  const inFlightLayoutPagesRef = useRef(new Set());
   const [canvasDimensions, setCanvasDimensions] = useState({});
 
   const [elements, setElements] = useState([]);
@@ -251,11 +254,14 @@ const VisualPdfEditor = forwardRef(function VisualPdfEditor(
 
   const loadDocumentAndLayout = useCallback(async () => {
     setIsLoadingPage(true);
+    setIsLoadingLayout(false);
     setServerError(null);
     setElements([]);
     setSelectedId(null);
     setUndoStack([]);
     setRedoStack([]);
+    layoutCacheRef.current.clear();
+    inFlightLayoutPagesRef.current.clear();
     lastTypingTargetRef.current = null;
 
     if (pdfDocRef.current) {
@@ -268,68 +274,104 @@ const VisualPdfEditor = forwardRef(function VisualPdfEditor(
     }
 
     try {
-      setStatusMessage(isEditTextTool ? 'Extracting paragraph layout...' : 'Rendering PDF pages...');
+      setStatusMessage('Rendering PDF page...');
       const buffer = await file.arrayBuffer();
-      const [pdfDoc, layoutPages] = await Promise.all([
-        loadPdfDocument(buffer),
-        isEditTextTool ? getPdfLayoutOnServer(file, (msg) => setStatusMessage(msg)) : Promise.resolve([]),
-      ]);
+      const pdfDoc = await loadPdfDocument(buffer);
 
       pdfDocRef.current = pdfDoc;
-      const pageCount = pdfDoc.numPages || layoutPages.length || 1;
+      const pageCount = pdfDoc.numPages || 1;
       setTotalPages(pageCount);
       setCurrentPage(1);
-
-      if (isEditTextTool && Array.isArray(layoutPages)) {
-        const paragraphElements = [];
-        for (const pageData of layoutPages) {
-          const pageNum = (pageData.page || 0) + 1;
-          for (const block of pageData.blocks || []) {
-            const [x0, y0, x1, y1] = block.bbox || [0, 0, 100, 20];
-            const family = normalizeFontFamily(block.font_family);
-            const ptSize = Number(block.font_size) || 11;
-            const color = block.color || '#111827';
-            const bold = Boolean(block.bold);
-            const italic = Boolean(block.italic);
-
-            paragraphElements.push({
-              id: `para_${pageNum}_${block.id}`,
-              type: 'existing-text',
-              pageNumber: pageNum,
-              originalText: block.text,
-              text: block.text,
-              isModified: false,
-              pdfX: x0,
-              pdfY: y0,
-              pdfWidth: Math.max(20, x1 - x0),
-              pdfHeight: Math.max(14, y1 - y0),
-              orig_bbox: block.bbox,
-              pdfFontSize: ptSize,
-              originalFontSize: ptSize,
-              fontSize: ptSize,
-              fontFamily: family,
-              originalFontFamily: family,
-              font: getLegacyFontName(family),
-              isBold: bold,
-              originalBold: bold,
-              isItalic: italic,
-              originalItalic: italic,
-              color,
-              originalColor: color,
-              bgColor: block.bg_color || '#ffffff',
-            });
-          }
-        }
-        setElements(paragraphElements);
-      }
-
       setIsLoadingPage(false);
     } catch (err) {
       console.error('Failed to load PDF workspace:', err);
-      setServerError(err.message || 'Precision server is unreachable.');
+      setServerError(err.message || 'Failed to load PDF document.');
       setIsLoadingPage(false);
     }
-  }, [file, isEditTextTool]);
+  }, [file]);
+
+  // Fetch and cache /api/pdf-layout per page only when Edit Text mode is active
+  useEffect(() => {
+    if (!isEditTextTool || activeTool !== 'select' || !pdfDocRef.current || serverError || isLoadingPage) {
+      return;
+    }
+    if (layoutCacheRef.current.has(currentPage) || inFlightLayoutPagesRef.current.has(currentPage)) {
+      return;
+    }
+
+    let isCancelled = false;
+    const targetPage = currentPage;
+    inFlightLayoutPagesRef.current.add(targetPage);
+    queueMicrotask(() => {
+      if (!isCancelled) setIsLoadingLayout(true);
+    });
+
+    getPdfLayoutOnServer(file, targetPage, (msg) => {
+      if (!isCancelled) setStatusMessage(msg);
+    })
+      .then((pageData) => {
+        if (isCancelled) return;
+        const blocks = pageData?.blocks || [];
+        layoutCacheRef.current.set(targetPage, blocks);
+
+        const mappedElements = blocks.map((block) => {
+          const [x0, y0, x1, y1] = block.bbox || [0, 0, 100, 20];
+          const family = normalizeFontFamily(block.font_family);
+          const ptSize = Number(block.font_size) || 11;
+          const color = block.color || '#111827';
+          const bold = Boolean(block.bold);
+          const italic = Boolean(block.italic);
+
+          return {
+            id: `para_${targetPage}_${block.id}`,
+            type: 'existing-text',
+            pageNumber: targetPage,
+            originalText: block.text,
+            text: block.text,
+            isModified: false,
+            pdfX: x0,
+            pdfY: y0,
+            pdfWidth: Math.max(20, x1 - x0),
+            pdfHeight: Math.max(14, y1 - y0),
+            orig_bbox: block.bbox,
+            pdfFontSize: ptSize,
+            originalFontSize: ptSize,
+            fontSize: ptSize,
+            fontFamily: family,
+            originalFontFamily: family,
+            font: getLegacyFontName(family),
+            isBold: bold,
+            originalBold: bold,
+            isItalic: italic,
+            originalItalic: italic,
+            color,
+            originalColor: color,
+            bgColor: block.bg_color || '#ffffff',
+          };
+        });
+
+        setElements((prev) => {
+          if (prev.some((el) => el.pageNumber === targetPage && el.type === 'existing-text')) {
+            return prev;
+          }
+          return [...prev, ...mappedElements];
+        });
+      })
+      .catch((err) => {
+        if (!isCancelled) {
+          console.error(`Failed to extract layout for page ${targetPage}:`, err);
+          setServerError(err.message || 'Precision server is unreachable.');
+        }
+      })
+      .finally(() => {
+        inFlightLayoutPagesRef.current.delete(targetPage);
+        if (!isCancelled) setIsLoadingLayout(false);
+      });
+
+    return () => {
+      isCancelled = true;
+    };
+  }, [file, currentPage, activeTool, isEditTextTool, serverError, isLoadingPage]);
 
   useEffect(() => {
     let isCancelled = false;
@@ -1146,6 +1188,13 @@ const VisualPdfEditor = forwardRef(function VisualPdfEditor(
             <div className="absolute inset-0 bg-[#0B0E0D]/85 z-20 flex flex-col items-center justify-center text-xs text-[#9CA3AF] space-y-2 rounded-lg">
               <Loader2 className="w-7 h-7 animate-spin text-[#10B981]" />
               <span className="font-semibold text-[#F9FAFB] px-4 text-center">{statusMessage || 'Loading document...'}</span>
+            </div>
+          )}
+
+          {isLoadingLayout && !isLoadingPage && !serverError && (
+            <div className="absolute top-3 right-3 z-30 flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#131816]/90 border border-[#2E3B36] text-[11px] font-semibold text-[#10B981] shadow-md pointer-events-none">
+              <Loader2 className="w-3 h-3 animate-spin" />
+              <span>Detecting paragraphs...</span>
             </div>
           )}
 
