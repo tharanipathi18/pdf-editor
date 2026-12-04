@@ -20,6 +20,12 @@ export function getApiUrl() {
 }
 
 const WAKE_STORAGE_KEY = 'doom_server_woken';
+const DEPLOY_RETRY_ATTEMPTS = 3;
+const DEPLOY_RETRY_DELAY_MS = 3000;
+const TRANSIENT_DEPLOY_STATUSES = new Set([404, 502, 503]);
+const RECONNECT_MESSAGE = 'Server updating, reconnecting...';
+
+const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /**
  * Silent, non-blocking wake-up ping on initial site visit.
@@ -75,9 +81,9 @@ export async function pingHealth(apiUrl, timeoutMs = 4000) {
 }
 
 /**
- * Ensures the precision server is awake (polling with retries if sleeping on Hugging Face / Render).
+ * Ensures the precision server is awake (polling with retries if sleeping or rolling on Render).
  */
-export async function ensureServerAwake(apiUrl, onProgress, maxAttempts = 3) {
+export async function ensureServerAwake(apiUrl, onProgress, maxAttempts = DEPLOY_RETRY_ATTEMPTS) {
   if (!apiUrl) {
     throw new Error(
       'Precision server URL is not configured. Please set VITE_API_URL in your environment.'
@@ -91,21 +97,76 @@ export async function ensureServerAwake(apiUrl, onProgress, maxAttempts = 3) {
     if (attempt < maxAttempts) {
       if (onProgress) {
         onProgress(
-          `Waking up precision server (attempt ${attempt}/${maxAttempts})... This may take a few seconds.`
+          `${RECONNECT_MESSAGE} (attempt ${attempt}/${maxAttempts})`
         );
       }
-      // Wait 3 seconds before next retry to give cold containers time to boot
-      await new Promise((r) => setTimeout(r, 3000));
+      // Wait 3 seconds before next retry to give cold or rolling containers time to boot
+      await delay(DEPLOY_RETRY_DELAY_MS);
     }
   }
 
   throw new Error(
-    'Unable to connect to the DOOM PDF precision server. The server may be booting up or offline. Please check your connection and retry.'
+    `${RECONNECT_MESSAGE} Unable to reach the DOOM PDF precision server. Please retry in a few seconds.`
   );
 }
 
 /**
- * Executes a direct API request to the precision backend with timeout and error handling.
+ * Shared fetch helper that retries transient deploy/rollout errors
+ * (HTTP 404, 502, 503 or network failures) up to 3 attempts with 3s backoff.
+ */
+async function fetchWithDeployRetry(url, options = {}, onProgress, timeoutMs = 120000) {
+  for (let attempt = 1; attempt <= DEPLOY_RETRY_ATTEMPTS; attempt++) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+
+    try {
+      const res = await fetch(url, {
+        ...options,
+        signal: controller.signal,
+      });
+      clearTimeout(timer);
+
+      if (TRANSIENT_DEPLOY_STATUSES.has(res.status)) {
+        if (attempt < DEPLOY_RETRY_ATTEMPTS) {
+          if (onProgress) {
+            onProgress(RECONNECT_MESSAGE);
+          }
+          await delay(DEPLOY_RETRY_DELAY_MS);
+          continue;
+        }
+        throw new Error(`${RECONNECT_MESSAGE} (HTTP ${res.status}). Please retry in a moment.`);
+      }
+
+      return res;
+    } catch (err) {
+      clearTimeout(timer);
+
+      if (err?.name === 'AbortError') {
+        throw new Error(`Operation timed out on the precision conversion server (${Math.round(timeoutMs / 1000)}s limit).`);
+      }
+
+      const isTransientStatusError = err?.message?.startsWith(RECONNECT_MESSAGE);
+      if (isTransientStatusError) {
+        throw err;
+      }
+
+      if (attempt < DEPLOY_RETRY_ATTEMPTS) {
+        if (onProgress) {
+          onProgress(RECONNECT_MESSAGE);
+        }
+        await delay(DEPLOY_RETRY_DELAY_MS);
+        continue;
+      }
+
+      throw new Error(`${RECONNECT_MESSAGE} (${err?.message || 'Network connection failed'}). Please retry in a moment.`);
+    }
+  }
+
+  throw new Error(RECONNECT_MESSAGE);
+}
+
+/**
+ * Executes a direct API request to the precision backend with deploy retry, timeout, and error handling.
  */
 export async function callPrecisionServer(endpoint, formData, onProgress, timeoutMs = 120000) {
   const apiUrl = getApiUrl();
@@ -115,24 +176,15 @@ export async function callPrecisionServer(endpoint, formData, onProgress, timeou
     onProgress('Processing on DOOM Precision Engine...');
   }
 
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-
-  let res;
-  try {
-    res = await fetch(`${apiUrl}${endpoint}`, {
+  const res = await fetchWithDeployRetry(
+    `${apiUrl}${endpoint}`,
+    {
       method: 'POST',
       body: formData,
-      signal: controller.signal,
-    });
-  } catch (err) {
-    if (err.name === 'AbortError') {
-      throw new Error(`Operation timed out on the precision conversion server (${Math.round(timeoutMs / 1000)}s limit).`);
-    }
-    throw new Error(`Network failure while contacting precision server: ${err.message || 'Connection failed'}`);
-  } finally {
-    clearTimeout(timer);
-  }
+    },
+    onProgress,
+    timeoutMs
+  );
 
   // Handle client/input errors (4xx)
   if (res.status >= 400 && res.status < 500) {
@@ -230,6 +282,19 @@ async function runAsyncConversionJob(endpoint, file, defaultFilename, onProgress
       const pollRes = await fetchWithTimeout(`${apiUrl}/api/jobs/${encodeURIComponent(jobId)}`, {
         method: 'GET',
       }, 15000);
+
+      if (TRANSIENT_DEPLOY_STATUSES.has(pollRes.status)) {
+        consecutiveNetworkErrors += 1;
+        if (onProgress) {
+          onProgress(RECONNECT_MESSAGE);
+        }
+        if (consecutiveNetworkErrors >= DEPLOY_RETRY_ATTEMPTS) {
+          throw new Error(`${RECONNECT_MESSAGE} (HTTP ${pollRes.status}). Please retry in a moment.`);
+        }
+        await delay(DEPLOY_RETRY_DELAY_MS);
+        continue;
+      }
+
       consecutiveNetworkErrors = 0;
 
       if (!pollRes.ok) {
@@ -241,14 +306,26 @@ async function runAsyncConversionJob(endpoint, file, defaultFilename, onProgress
       }
       jobStatus = await pollRes.json();
     } catch (err) {
-      // Fail immediately on explicit HTTP/application errors; tolerate brief network blips
-      if (err.name !== 'AbortError' && !/failed to fetch|network/i.test(err.message || '')) {
+      // Fail immediately on explicit HTTP/application errors; retry transient network/rollout errors
+      const isTransientErr =
+        err?.name === 'AbortError' ||
+        /failed to fetch|network/i.test(err?.message || '') ||
+        err?.message?.startsWith(RECONNECT_MESSAGE);
+      if (!isTransientErr) {
+        throw err;
+      }
+      if (err?.message?.startsWith(RECONNECT_MESSAGE)) {
         throw err;
       }
       consecutiveNetworkErrors += 1;
-      if (consecutiveNetworkErrors >= 3) {
-        throw new Error(`Lost connection while polling conversion status: ${err.message || 'Network error'}`);
+      if (onProgress) {
+        onProgress(RECONNECT_MESSAGE);
       }
+      if (consecutiveNetworkErrors >= DEPLOY_RETRY_ATTEMPTS) {
+        throw new Error(`${RECONNECT_MESSAGE} (${err.message || 'Network error'}).`);
+      }
+      await delay(DEPLOY_RETRY_DELAY_MS);
+      continue;
     }
 
     if (jobStatus?.status === 'done') {
@@ -258,7 +335,7 @@ async function runAsyncConversionJob(endpoint, file, defaultFilename, onProgress
       throw new Error(jobStatus.error || 'Document conversion failed on the precision server.');
     }
 
-    await new Promise((resolve) => setTimeout(resolve, JOB_POLL_INTERVAL_MS));
+    await delay(JOB_POLL_INTERVAL_MS);
   }
 
   if (Date.now() >= deadline) {
@@ -269,19 +346,12 @@ async function runAsyncConversionJob(endpoint, file, defaultFilename, onProgress
     onProgress('Downloading converted document...');
   }
 
-  let downloadRes;
-  try {
-    downloadRes = await fetchWithTimeout(
-      `${apiUrl}/api/jobs/${encodeURIComponent(jobId)}/download`,
-      { method: 'GET' },
-      120000
-    );
-  } catch (err) {
-    if (err.name === 'AbortError') {
-      throw new Error('Timed out while downloading converted document.');
-    }
-    throw new Error(`Network failure while downloading converted document: ${err.message || 'Connection failed'}`);
-  }
+  const downloadRes = await fetchWithDeployRetry(
+    `${apiUrl}/api/jobs/${encodeURIComponent(jobId)}/download`,
+    { method: 'GET' },
+    onProgress,
+    120000
+  );
 
   if (!downloadRes.ok) {
     const detail = await readErrorDetail(
