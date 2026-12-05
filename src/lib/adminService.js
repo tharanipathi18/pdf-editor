@@ -1,0 +1,490 @@
+import { createClient } from '@supabase/supabase-js';
+import { APP_CONFIG } from '../config/appConfig';
+
+const SUPABASE_URL = String(import.meta.env.VITE_SUPABASE_URL || '').trim();
+const SUPABASE_ANON_KEY = String(import.meta.env.VITE_SUPABASE_ANON_KEY || '').trim();
+
+export const isSupabaseConfigured = Boolean(SUPABASE_URL && SUPABASE_ANON_KEY);
+
+export const supabase = isSupabaseConfigured
+  ? createClient(SUPABASE_URL, SUPABASE_ANON_KEY)
+  : null;
+
+export const SERVER_ENGINE_TOOLS = new Set(['word-to-pdf', 'pdf-to-word', 'edit-pdf']);
+
+export const AD_SLOT_DEFINITIONS = [
+  { key: 'home_banner', label: 'Home Banner', placement: 'Below tool grid on Home' },
+  { key: 'tool_top', label: 'Tool Top Banner', placement: 'Above upload dropzone on tool pages' },
+  { key: 'result_banner', label: 'Result Banner', placement: 'Below conversion / download card' },
+  { key: 'editor_bottom', label: 'Editor Bottom Banner', placement: 'Bottom of PDF Editor workspace' },
+];
+
+const SITE_CONFIG_STORAGE_KEY = 'doom_admin_site_config';
+const AD_SLOTS_STORAGE_KEY = 'doom_admin_ad_slots';
+const TELEMETRY_STORAGE_KEY = 'doom_admin_telemetry_events';
+const SESSION_STORAGE_KEY = 'doom_anon_session_id';
+
+export function normalizeBackendUrl(rawUrl) {
+  const cleaned = String(rawUrl || '').trim().replace(/\/+$/, '');
+  return cleaned;
+}
+
+const FALLBACK_RENDER_URL = normalizeBackendUrl(
+  import.meta.env.VITE_API_URL || APP_CONFIG?.apiUrl || 'https://doom-pdf.onrender.com'
+);
+
+export const DEFAULT_SITE_CONFIG = {
+  id: 1,
+  maintenance_mode: false,
+  maintenance_message:
+    'DOOM PDF is undergoing brief scheduled upgrades. Back online momentarily.',
+  active_backend: 'render',
+  cloudrun_url: '',
+  render_url: FALLBACK_RENDER_URL,
+};
+
+function buildDefaultAdSlots() {
+  return AD_SLOT_DEFINITIONS.map((def) => ({
+    slot_key: def.key,
+    label: def.label,
+    placement: def.placement,
+    enabled: false,
+    ad_type: 'banner',
+    image_url: '',
+    link_url: '',
+    script_code: '',
+    impressions: 0,
+    clicks: 0,
+  }));
+}
+
+let cachedSiteConfig = readLocalJson(SITE_CONFIG_STORAGE_KEY) || { ...DEFAULT_SITE_CONFIG };
+let cachedAdSlots = normalizeAdSlotsList(readLocalJson(AD_SLOTS_STORAGE_KEY));
+
+const siteConfigListeners = new Set();
+const adSlotsListeners = new Set();
+
+function readLocalJson(key) {
+  if (typeof localStorage === 'undefined') return null;
+  try {
+    const raw = localStorage.getItem(key);
+    return raw ? JSON.parse(raw) : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeLocalJson(key, value) {
+  if (typeof localStorage === 'undefined') return;
+  try {
+    localStorage.setItem(key, JSON.stringify(value));
+  } catch {
+    // Ignore localStorage quota / private browsing errors
+  }
+}
+
+function normalizeSiteConfig(raw) {
+  const merged = { ...DEFAULT_SITE_CONFIG, ...(raw || {}) };
+  merged.active_backend = merged.active_backend === 'cloudrun' ? 'cloudrun' : 'render';
+  merged.cloudrun_url = normalizeBackendUrl(merged.cloudrun_url);
+  merged.render_url = normalizeBackendUrl(merged.render_url);
+  merged.maintenance_mode = Boolean(merged.maintenance_mode);
+  merged.maintenance_message =
+    String(merged.maintenance_message || '').trim() || DEFAULT_SITE_CONFIG.maintenance_message;
+  return merged;
+}
+
+function normalizeAdSlotsList(rawList) {
+  const byKey = new Map();
+  if (Array.isArray(rawList)) {
+    for (const item of rawList) {
+      if (item?.slot_key) {
+        byKey.set(item.slot_key, item);
+      }
+    }
+  }
+  return buildDefaultAdSlots().map((def) => {
+    const existing = byKey.get(def.slot_key);
+    if (!existing) return def;
+    return {
+      ...def,
+      ...existing,
+      slot_key: def.slot_key,
+      label: def.label,
+      placement: def.placement,
+      enabled: Boolean(existing.enabled),
+      ad_type: existing.ad_type === 'script' ? 'script' : 'banner',
+      image_url: existing.image_url || '',
+      link_url: existing.link_url || '',
+      script_code: existing.script_code || '',
+      impressions: Number(existing.impressions) || 0,
+      clicks: Number(existing.clicks) || 0,
+    };
+  });
+}
+
+function notifySiteConfigListeners(config) {
+  siteConfigListeners.forEach((cb) => {
+    try {
+      cb(config);
+    } catch {
+      // Ignore subscriber errors
+    }
+  });
+}
+
+function notifyAdSlotsListeners(slots) {
+  adSlotsListeners.forEach((cb) => {
+    try {
+      cb(slots);
+    } catch {
+      // Ignore subscriber errors
+    }
+  });
+}
+
+export function subscribeSiteConfig(callback) {
+  siteConfigListeners.add(callback);
+  return () => siteConfigListeners.delete(callback);
+}
+
+export function subscribeAdSlots(callback) {
+  adSlotsListeners.add(callback);
+  return () => adSlotsListeners.delete(callback);
+}
+
+export function getCachedSiteConfig() {
+  return cachedSiteConfig;
+}
+
+export function getCachedAdSlots() {
+  return cachedAdSlots;
+}
+
+/**
+ * Dynamically resolve the active backend base URL from site_config,
+ * falling back to VITE_API_URL / Render default when empty.
+ */
+export function getActiveBackendUrl(configOverride = null) {
+  const cfg = normalizeSiteConfig(configOverride || cachedSiteConfig);
+  const chosen = cfg.active_backend === 'cloudrun' ? cfg.cloudrun_url : cfg.render_url;
+  const normalizedChosen = normalizeBackendUrl(chosen);
+  if (normalizedChosen) return normalizedChosen;
+
+  const secondary = normalizeBackendUrl(
+    cfg.active_backend === 'cloudrun' ? cfg.render_url : cfg.cloudrun_url
+  );
+  if (secondary) return secondary;
+
+  return FALLBACK_RENDER_URL;
+}
+
+export function getAnonymousSessionId() {
+  if (typeof localStorage === 'undefined') return 'anon-ssr';
+  try {
+    let existing = localStorage.getItem(SESSION_STORAGE_KEY);
+    if (!existing) {
+      existing =
+        typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+          ? crypto.randomUUID()
+          : `sess_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
+      localStorage.setItem(SESSION_STORAGE_KEY, existing);
+    }
+    return existing;
+  } catch {
+    return `sess_${Date.now().toString(36)}`;
+  }
+}
+
+export function getDeviceType() {
+  if (typeof window === 'undefined') return 'desktop';
+  return window.innerWidth < 768 ? 'mobile' : 'desktop';
+}
+
+/**
+ * Load site_config from Supabase with seamless localStorage fallback.
+ */
+export async function getSiteConfig() {
+  if (supabase) {
+    try {
+      const { data, error } = await supabase
+        .from('site_config')
+        .select('*')
+        .eq('id', 1)
+        .maybeSingle();
+
+      if (!error && data) {
+        const normalized = normalizeSiteConfig(data);
+        cachedSiteConfig = normalized;
+        writeLocalJson(SITE_CONFIG_STORAGE_KEY, normalized);
+        notifySiteConfigListeners(normalized);
+        return normalized;
+      }
+    } catch {
+      // Fall back to local cache gracefully
+    }
+  }
+
+  const localCfg = normalizeSiteConfig(readLocalJson(SITE_CONFIG_STORAGE_KEY));
+  cachedSiteConfig = localCfg;
+  writeLocalJson(SITE_CONFIG_STORAGE_KEY, localCfg);
+  notifySiteConfigListeners(localCfg);
+  return localCfg;
+}
+
+/**
+ * Persist site_config patch to Supabase & local cache.
+ */
+export async function updateSiteConfig(patch) {
+  const current = await getSiteConfig();
+  const next = normalizeSiteConfig({ ...current, ...(patch || {}), id: 1 });
+
+  cachedSiteConfig = next;
+  writeLocalJson(SITE_CONFIG_STORAGE_KEY, next);
+  notifySiteConfigListeners(next);
+
+  if (supabase) {
+    const { data, error } = await supabase
+      .from('site_config')
+      .upsert(
+        {
+          id: 1,
+          maintenance_mode: next.maintenance_mode,
+          maintenance_message: next.maintenance_message,
+          active_backend: next.active_backend,
+          cloudrun_url: next.cloudrun_url,
+          render_url: next.render_url,
+          updated_at: new Date().toISOString(),
+        },
+        { onConflict: 'id' }
+      )
+      .select()
+      .maybeSingle();
+
+    if (error) {
+      throw new Error(error.message || 'Failed to update site_config in Supabase.');
+    }
+    if (data) {
+      const saved = normalizeSiteConfig(data);
+      cachedSiteConfig = saved;
+      writeLocalJson(SITE_CONFIG_STORAGE_KEY, saved);
+      notifySiteConfigListeners(saved);
+      return saved;
+    }
+  }
+
+  return next;
+}
+
+/**
+ * Fetch all 4 ad slots from Supabase with localStorage fallback.
+ */
+export async function getAdSlots() {
+  if (supabase) {
+    try {
+      const { data, error } = await supabase.from('ad_slots').select('*');
+      if (!error && Array.isArray(data)) {
+        const normalized = normalizeAdSlotsList(data);
+        cachedAdSlots = normalized;
+        writeLocalJson(AD_SLOTS_STORAGE_KEY, normalized);
+        notifyAdSlotsListeners(normalized);
+        return normalized;
+      }
+    } catch {
+      // Fall back to local cache gracefully
+    }
+  }
+
+  const localSlots = normalizeAdSlotsList(readLocalJson(AD_SLOTS_STORAGE_KEY));
+  cachedAdSlots = localSlots;
+  writeLocalJson(AD_SLOTS_STORAGE_KEY, localSlots);
+  notifyAdSlotsListeners(localSlots);
+  return localSlots;
+}
+
+/**
+ * Save updates for a specific ad slot (upsert by slot_key).
+ */
+export async function updateAdSlot(slotKey, patch) {
+  const baseList = cachedAdSlots.length ? cachedAdSlots : await getAdSlots();
+  const nextList = baseList.map((slot) =>
+    slot.slot_key === slotKey
+      ? {
+          ...slot,
+          ...patch,
+          slot_key: slotKey,
+          enabled: patch.enabled !== undefined ? Boolean(patch.enabled) : slot.enabled,
+          ad_type: (patch.ad_type || slot.ad_type) === 'script' ? 'script' : 'banner',
+        }
+      : slot
+  );
+  const updatedSlot = nextList.find((s) => s.slot_key === slotKey);
+  if (!updatedSlot) {
+    throw new Error(`Unknown ad slot: ${slotKey}`);
+  }
+
+  cachedAdSlots = nextList;
+  writeLocalJson(AD_SLOTS_STORAGE_KEY, nextList);
+  notifyAdSlotsListeners(nextList);
+
+  if (supabase) {
+    const { data, error } = await supabase
+      .from('ad_slots')
+      .upsert(
+        {
+          slot_key: updatedSlot.slot_key,
+          enabled: updatedSlot.enabled,
+          ad_type: updatedSlot.ad_type,
+          image_url: updatedSlot.image_url,
+          link_url: updatedSlot.link_url,
+          script_code: updatedSlot.script_code,
+          updated_at: new Date().toISOString(),
+        },
+        { onConflict: 'slot_key' }
+      )
+      .select()
+      .maybeSingle();
+
+    if (error) {
+      throw new Error(error.message || `Failed to save ad slot "${slotKey}" in Supabase.`);
+    }
+    if (data) {
+      const merged = normalizeAdSlotsList(
+        nextList.map((s) => (s.slot_key === slotKey ? { ...s, ...data } : s))
+      );
+      cachedAdSlots = merged;
+      writeLocalJson(AD_SLOTS_STORAGE_KEY, merged);
+      notifyAdSlotsListeners(merged);
+      return merged.find((s) => s.slot_key === slotKey);
+    }
+  }
+
+  return updatedSlot;
+}
+
+/**
+ * Upload an ad banner image to Supabase Storage bucket `ad-banners`
+ * (`${slotKey}-${Date.now()}.${ext}`) and persist getPublicUrl() to ad_slots.image_url.
+ */
+export async function uploadAdBanner(slotKey, file) {
+  if (!file) throw new Error('No image file selected.');
+  const ext = (file.name?.split('.').pop() || 'png').toLowerCase().replace(/[^a-z0-9]/g, '') || 'png';
+  const filePath = `${slotKey}-${Date.now()}.${ext}`;
+
+  if (supabase) {
+    const { error: uploadErr } = await supabase.storage
+      .from('ad-banners')
+      .upload(filePath, file, {
+        cacheControl: '3600',
+        upsert: true,
+        contentType: file.type || undefined,
+      });
+
+    if (uploadErr) {
+      throw new Error(uploadErr.message || 'Failed to upload banner to Supabase Storage.');
+    }
+
+    const { data: urlData } = supabase.storage.from('ad-banners').getPublicUrl(filePath);
+    const publicUrl = urlData?.publicUrl;
+    if (!publicUrl) {
+      throw new Error('Could not resolve public URL for uploaded banner.');
+    }
+
+    await updateAdSlot(slotKey, { image_url: publicUrl, ad_type: 'banner' });
+    return publicUrl;
+  }
+
+  // Local fallback preview data URL when Supabase env vars are absent
+  if (file.size > 1500 * 1024) {
+    throw new Error('Local fallback banner preview supports images up to 1.5 MB when Supabase is unconfigured.');
+  }
+
+  const dataUrl = await new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ''));
+    reader.onerror = () => reject(new Error('Failed to read image file.'));
+    reader.readAsDataURL(file);
+  });
+
+  await updateAdSlot(slotKey, { image_url: dataUrl, ad_type: 'banner' });
+  return dataUrl;
+}
+
+/**
+ * Non-blocking anonymous telemetry logger for page views, tool runs, and ad events.
+ */
+export function trackEvent({
+  event_type,
+  page_path = typeof window !== 'undefined' ? window.location.pathname : '/',
+  tool_name = null,
+  status = null,
+  duration_ms = null,
+} = {}) {
+  if (!event_type) return;
+
+  const entry = {
+    event_type,
+    page_path,
+    tool_name: tool_name || null,
+    status: status || null,
+    duration_ms: typeof duration_ms === 'number' && Number.isFinite(duration_ms) ? Math.round(duration_ms) : null,
+    session_id: getAnonymousSessionId(),
+    device_type: getDeviceType(),
+    created_at: new Date().toISOString(),
+  };
+
+  // Persist compact rolling log locally so local/fallback analytics work immediately
+  try {
+    const existing = readLocalJson(TELEMETRY_STORAGE_KEY);
+    const list = Array.isArray(existing) ? existing : [];
+    list.push(entry);
+    if (list.length > 2000) {
+      list.splice(0, list.length - 2000);
+    }
+    writeLocalJson(TELEMETRY_STORAGE_KEY, list);
+  } catch {
+    // Ignore local logging failures
+  }
+
+  // Also update ad counter cache immediately
+  if ((event_type === 'ad_impression' || event_type === 'ad_click') && tool_name) {
+    const field = event_type === 'ad_click' ? 'clicks' : 'impressions';
+    cachedAdSlots = cachedAdSlots.map((slot) =>
+      slot.slot_key === tool_name ? { ...slot, [field]: (Number(slot[field]) || 0) + 1 } : slot
+    );
+    writeLocalJson(AD_SLOTS_STORAGE_KEY, cachedAdSlots);
+    notifyAdSlotsListeners(cachedAdSlots);
+  }
+
+  if (supabase) {
+    Promise.resolve()
+      .then(() => supabase.from('analytics_events').insert(entry))
+      .catch(() => {
+        // Non-blocking: never interrupt PDF workflows
+      });
+  }
+}
+
+/**
+ * Load analytics events for the Pro Analytics dashboard & Ad CTR calculation.
+ */
+export async function getAnalyticsEvents() {
+  if (supabase) {
+    try {
+      const { data, error } = await supabase
+        .from('analytics_events')
+        .select('*')
+        .order('created_at', { ascending: false })
+        .limit(10000);
+
+      if (!error && Array.isArray(data)) {
+        return data;
+      }
+    } catch {
+      // Fall back to local log gracefully
+    }
+  }
+
+  const localEvents = readLocalJson(TELEMETRY_STORAGE_KEY);
+  return Array.isArray(localEvents) ? [...localEvents].reverse() : [];
+}

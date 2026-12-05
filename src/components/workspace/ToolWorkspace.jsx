@@ -15,9 +15,11 @@ import ProcessedDocumentPreview from './ProcessedDocumentPreview';
 import FilePreviewCard from './FilePreviewCard';
 import ToolIcon from '../common/ToolIcon';
 import EditableFileName from '../common/EditableFileName';
+import AdSlot from '../AdSlot';
 import { executeToolEngine } from '../../engines';
 import { formatBytes, resolveOutputFilename, splitFilename } from '../../utils/formatters';
 import { APP_CONFIG } from '../../config/appConfig';
+import { trackEvent } from '../../lib/adminService';
 
 const VISUAL_STUDIO_TOOLS = ['edit-pdf', 'sign-pdf'];
 
@@ -259,10 +261,20 @@ export default function ToolWorkspace({ tool, activePdfFile = null, onActivePdfC
     setProcessingStatus(null);
 
     const mergedConfig = { ...configState, ...extraConfig };
+    const startedAt = performance.now();
 
     try {
       const result = await executeToolEngine(tool.id, files, mergedConfig, (status) => {
         setProcessingStatus(status);
+      });
+
+      const elapsedMs = Math.round(performance.now() - startedAt);
+      trackEvent({
+        event_type: 'tool_run',
+        page_path: location.pathname,
+        tool_name: tool.id,
+        status: 'success',
+        duration_ms: elapsedMs,
       });
 
       setProgressPercent(100);
@@ -301,6 +313,14 @@ export default function ToolWorkspace({ tool, activePdfFile = null, onActivePdfC
 
       setStage('download');
     } catch (err) {
+      const elapsedMs = Math.round(performance.now() - startedAt);
+      trackEvent({
+        event_type: 'tool_run',
+        page_path: location.pathname,
+        tool_name: tool.id,
+        status: 'error',
+        duration_ms: elapsedMs,
+      });
       console.error(`Error processing tool ${tool.id}:`, err);
       setErrorMsg(err.message || 'An unexpected error occurred while processing the document.');
     } finally {
@@ -339,8 +359,14 @@ export default function ToolWorkspace({ tool, activePdfFile = null, onActivePdfC
       });
       setIsScanCameraOpen(false);
       setStage('download');
+      trackEvent({
+        event_type: 'tool_run',
+        page_path: location.pathname,
+        tool_name: tool.id,
+        status: 'success',
+      });
     },
-    [onActivePdfChange]
+    [onActivePdfChange, location.pathname, tool.id]
   );
 
   const handleVisualEditorSave = useCallback(
@@ -487,48 +513,51 @@ export default function ToolWorkspace({ tool, activePdfFile = null, onActivePdfC
 
       {/* EMPTY STATE DROP BOX */}
       {stage === 'upload' && !isScanCameraOpen && (
-        <div
-          onDragEnter={() => setIsDropZoneHover(true)}
-          onDragLeave={() => setIsDropZoneHover(false)}
-          onClick={triggerUpload}
-          className={`rounded-[22px] border-[1.5px] border-dashed px-6 py-14 sm:py-20 flex flex-col items-center justify-center text-center transition-colors duration-150 cursor-pointer ${
-            isBoxHighlighted
-              ? 'border-[var(--acc)] bg-[var(--s2)]'
-              : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:border-[var(--card-hover-border)]'
-          }`}
-        >
-          <div className="w-16 h-16 rounded-[18px] bg-[var(--s2)] border border-[var(--line)] text-[var(--acc)] flex items-center justify-center mb-6">
-            <ToolIcon name={tool.icon} className="w-7 h-7" strokeWidth={1.75} />
-          </div>
-
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              triggerUpload();
-            }}
-            className="px-7 py-[18px] rounded-[14px] bg-[var(--acc)] hover:bg-[var(--acc2)] text-[var(--ink)] font-display font-bold text-sm sm:text-base transition-all duration-150 active:scale-[0.97] cursor-pointer"
+        <div className="space-y-4">
+          <AdSlot slotKey="tool_top" />
+          <div
+            onDragEnter={() => setIsDropZoneHover(true)}
+            onDragLeave={() => setIsDropZoneHover(false)}
+            onClick={triggerUpload}
+            className={`rounded-[22px] border-[1.5px] border-dashed px-6 py-14 sm:py-20 flex flex-col items-center justify-center text-center transition-colors duration-150 cursor-pointer ${
+              isBoxHighlighted
+                ? 'border-[var(--acc)] bg-[var(--s2)]'
+                : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:border-[var(--card-hover-border)]'
+            }`}
           >
-            {getSelectButtonLabel(tool.id)}
-          </button>
+            <div className="w-16 h-16 rounded-[18px] bg-[var(--s2)] border border-[var(--line)] text-[var(--acc)] flex items-center justify-center mb-6">
+              <ToolIcon name={tool.icon} className="w-7 h-7" strokeWidth={1.75} />
+            </div>
 
-          <p className="text-xs text-[var(--mu)] mt-3.5">
-            {isBoxHighlighted ? 'Drop files to open' : 'or drop files here'}
-          </p>
-
-          {tool.id === 'scan-pdf' && (
             <button
               type="button"
               onClick={(e) => {
                 e.stopPropagation();
-                setIsScanCameraOpen(true);
+                triggerUpload();
               }}
-              className="mt-5 inline-flex items-center gap-1.5 px-4 py-2 rounded-[99px] bg-[var(--s2)] border border-[var(--line)] hover:border-[var(--acc)] text-xs font-semibold text-[var(--tx)] cursor-pointer transition-colors duration-150"
+              className="px-7 py-[18px] rounded-[14px] bg-[var(--acc)] hover:bg-[var(--acc2)] text-[var(--ink)] font-display font-bold text-sm sm:text-base transition-all duration-150 active:scale-[0.97] cursor-pointer"
             >
-              <Camera className="w-3.5 h-3.5 text-[var(--acc)]" />
-              <span>Use camera</span>
+              {getSelectButtonLabel(tool.id)}
             </button>
-          )}
+
+            <p className="text-xs text-[var(--mu)] mt-3.5">
+              {isBoxHighlighted ? 'Drop files to open' : 'or drop files here'}
+            </p>
+
+            {tool.id === 'scan-pdf' && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setIsScanCameraOpen(true);
+                }}
+                className="mt-5 inline-flex items-center gap-1.5 px-4 py-2 rounded-[99px] bg-[var(--s2)] border border-[var(--line)] hover:border-[var(--acc)] text-xs font-semibold text-[var(--tx)] cursor-pointer transition-colors duration-150"
+              >
+                <Camera className="w-3.5 h-3.5 text-[var(--acc)]" />
+                <span>Use camera</span>
+              </button>
+            )}
+          </div>
         </div>
       )}
 
@@ -764,6 +793,10 @@ export default function ToolWorkspace({ tool, activePdfFile = null, onActivePdfC
             )}
           </aside>
         </div>
+      )}
+
+      {stage === 'download' && downloadInfo && (
+        <AdSlot slotKey="result_banner" />
       )}
     </div>
   );

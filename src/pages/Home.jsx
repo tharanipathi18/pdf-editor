@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Search, MousePointerClick, Upload, Download, X } from 'lucide-react';
 import { CATEGORIES, TOOLS_REGISTRY, getToolsByCategory } from '../config/toolsRegistry';
 import ToolCard from '../components/common/ToolCard';
+import AdSlot from '../components/AdSlot';
 
 const HOW_IT_WORKS = [
   {
@@ -161,6 +162,8 @@ export default function Home() {
           </div>
         )}
       </section>
+
+      <AdSlot slotKey="home_banner" />
 
       {/* 3-Step How It Works Strip */}
       <section aria-label="How it works" className="pt-4">

@@ -11,12 +11,15 @@
  */
 
 import { APP_CONFIG } from '../config/appConfig.js';
+import { getActiveBackendUrl } from '../lib/adminService.js';
 
 export const SERVER_TOOLS = ['pdf-to-word', 'word-to-pdf', 'edit-pdf'];
 
 const DEFAULT_PRECISION_API_URL = 'https://doom-pdf.onrender.com';
 
 export function getApiUrl() {
+  const dynamicUrl = getActiveBackendUrl();
+  if (dynamicUrl) return dynamicUrl;
   const envUrl =
     (typeof import.meta !== 'undefined' && import.meta.env?.VITE_API_URL) ||
     APP_CONFIG?.apiUrl ||

@@ -1,19 +1,68 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { BrowserRouter as Router, Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import Navbar from './components/Navbar';
 import MobileBottomNav from './components/MobileBottomNav';
 import Footer from './components/Footer';
 import RouteTransition from './components/common/RouteTransition';
+import MaintenanceScreen from './components/common/MaintenanceScreen';
 import ScrollToTop from './components/common/ScrollToTop';
 import Home from './pages/Home';
 import AllTools from './pages/AllTools';
+import AdminPanel from './pages/AdminPanel';
 import DynamicToolPage from './pages/DynamicToolPage';
 import { PrivacyPolicy, TermsOfService, AboutPage } from './pages/LegalPages';
 import { wakePrecisionServer } from './services/serverApi';
+import {
+  getAdSlots,
+  getCachedSiteConfig,
+  getSiteConfig,
+  subscribeSiteConfig,
+  trackEvent,
+} from './lib/adminService';
 
 function AppShell() {
   const location = useLocation();
   const [activePdfFile, setActivePdfFile] = useState(null);
+  const [siteConfig, setSiteConfig] = useState(() => getCachedSiteConfig());
+  const lastTrackedPathRef = useRef('');
+
+  const refreshSiteConfig = useCallback(async () => {
+    const cfg = await getSiteConfig();
+    setSiteConfig(cfg);
+    return cfg;
+  }, []);
+
+  useEffect(() => {
+    const unsubscribe = subscribeSiteConfig((nextCfg) => {
+      setSiteConfig(nextCfg);
+    });
+
+    (async () => {
+      await Promise.allSettled([refreshSiteConfig(), getAdSlots()]);
+      wakePrecisionServer();
+    })();
+
+    return unsubscribe;
+  }, [refreshSiteConfig]);
+
+  useEffect(() => {
+    if (location.pathname === '/admin') return;
+    if (lastTrackedPathRef.current === location.pathname) return;
+    lastTrackedPathRef.current = location.pathname;
+    trackEvent({
+      event_type: 'page_view',
+      page_path: location.pathname,
+    });
+  }, [location.pathname]);
+
+  if (siteConfig?.maintenance_mode && location.pathname !== '/admin') {
+    return (
+      <MaintenanceScreen
+        message={siteConfig.maintenance_message}
+        onRetry={refreshSiteConfig}
+      />
+    );
+  }
 
   return (
     <div className="min-h-screen flex flex-col bg-[var(--bg)] text-[var(--tx)] overflow-x-hidden">
@@ -24,6 +73,7 @@ function AppShell() {
         <Routes location={location}>
           <Route path="/" element={<Home />} />
           <Route path="/all-tools" element={<AllTools />} />
+          <Route path="/admin" element={<AdminPanel />} />
           <Route path="/privacy" element={<PrivacyPolicy />} />
           <Route path="/privacy-policy" element={<PrivacyPolicy />} />
           <Route path="/terms" element={<TermsOfService />} />
@@ -51,10 +101,6 @@ function AppShell() {
 }
 
 export default function App() {
-  useEffect(() => {
-    wakePrecisionServer();
-  }, []);
-
   return (
     <Router>
       <ScrollToTop />
