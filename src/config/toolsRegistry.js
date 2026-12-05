@@ -410,7 +410,12 @@ export const TOOLS_REGISTRY = [
     serverPowered: true,
     icon: "FileType",
     multipleFiles: false,
-    acceptedTypes: [".docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"],
+    acceptedTypes: [
+      ".doc",
+      ".docx",
+      "application/msword",
+      "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+    ],
     actionLabel: "Convert to PDF",
     seoSteps: [
       {

@@ -1,27 +1,19 @@
 @import "tailwindcss";
 
-@theme {
-  --color-canvas-obsidian: #0B0E0D;
-  --color-surface-slate: #131816;
-  --color-surface-gunmetal: #1C2421;
-  --color-border-steel: #232D29;
-  --color-border-steel-light: #2E3B36;
-  --color-emerald-latveria: #10B981;
-  --color-emerald-hover: #059669;
-  --color-emerald-dark: #047857;
-  --color-emerald-glow: #34D399;
-  --color-ink-titanium: #F9FAFB;
-  --color-ink-silver: #D1D5DB;
-  --color-ink-steel: #9CA3AF;
-  --color-ink-dark: #050807;
-}
-
 :root {
+  --bg: #0B0B0C;
+  --s: #131315;
+  --s2: #1B1B1E;
+  --line: #262629;
+  --tx: #F1ECE4;
+  --mu: #8E8D8A;
+  --acc: #FF4D2E;
+  --acc2: #FF7650;
+  --ink: #180804;
   color-scheme: dark;
-  background-color: #0B0E0D;
-  color: #F9FAFB;
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
-  letter-spacing: -0.012em;
+  background-color: var(--bg);
+  color: var(--tx);
+  font-family: "Instrument Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
 }
 
 html,
@@ -29,8 +21,8 @@ body {
   margin: 0;
   padding: 0;
   min-height: 100vh;
-  background-color: #0B0E0D;
-  color: #F9FAFB;
+  background-color: var(--bg);
+  color: var(--tx);
   overflow-x: hidden;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
@@ -40,115 +32,103 @@ body {
   min-height: 100vh;
   display: flex;
   flex-direction: column;
-  background-color: #0B0E0D;
+  background-color: var(--bg);
   overflow-x: hidden;
 }
 
-/* Sleek obsidian scrollbars */
+.font-display {
+  font-family: "Syne", sans-serif;
+}
+
+.font-mono {
+  font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+/* Scrollbar styling */
 ::-webkit-scrollbar {
-  width: 7px;
-  height: 7px;
+  width: 6px;
+  height: 6px;
 }
+
 ::-webkit-scrollbar-track {
-  background: #0B0E0D;
+  background: var(--bg);
 }
+
 ::-webkit-scrollbar-thumb {
-  background: #232D29;
-  border-radius: 4px;
+  background: var(--line);
+  border-radius: 99px;
 }
+
 ::-webkit-scrollbar-thumb:hover {
-  background: #10B981;
+  background: var(--acc);
 }
 
-/* Selection color in Latverian Emerald */
 ::selection {
-  background-color: #10B981;
-  color: #050807;
+  background-color: var(--acc);
+  color: var(--ink);
 }
 
-/* Display typography preserving brand fonts */
-.font-brand {
-  font-family: 'Orbitron', 'Cinzel', 'Russo One', sans-serif;
-  letter-spacing: 0.04em;
+/* Hide scrollbars on horizontal chip strips while preserving scroll */
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
 }
 
-.font-cinzel {
-  font-family: 'Cinzel', serif;
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
 }
 
-.font-orbitron {
-  font-family: 'Orbitron', sans-serif;
+/* Smooth transform/opacity easing */
+.tool-card-motion {
+  transition-property: transform, opacity, border-color;
+  transition-duration: 240ms;
+  transition-timing-function: cubic-bezier(0.2, 0.8, 0.2, 1);
 }
 
-.brand-top-badge {
-  font-family: 'Orbitron', -apple-system, sans-serif;
-  font-size: 0.72rem;
-  font-weight: 700;
-  letter-spacing: 0.22em;
-  text-transform: uppercase;
-  color: #D1D5DB;
-  border: 1px solid #2E3B36;
-  background: #131816;
-  padding: 5px 16px;
-  border-radius: 9999px;
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
+.tool-card-icon-box {
+  transition-property: transform, opacity, background-color, color;
+  transition-duration: 220ms;
+  transition-timing-function: cubic-bezier(0.2, 0.8, 0.2, 1);
 }
 
-/* Clean metallic hero wordmark (GPU-light, zero chained filters or infinite loops) */
-.brand-metal-title {
-  font-family: 'Russo One', 'Orbitron', 'Cinzel', sans-serif;
-  font-weight: 900;
-  font-style: italic;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-  background: linear-gradient(
-    180deg,
-    #FFFFFF 0%,
-    #E5E7EB 38%,
-    #9CA3AF 75%,
-    #6B7280 100%
-  );
-  -webkit-background-clip: text;
-  -webkit-text-fill-color: transparent;
-  position: relative;
-  display: inline-block;
+.bottom-nav-indicator {
+  transition: transform 600ms cubic-bezier(0.76, 0, 0.24, 1);
 }
 
-.brand-rail-bar {
-  width: 100%;
-  max-width: 360px;
-  height: 2px;
-  margin: 0 auto;
-  background: linear-gradient(
-    90deg,
-    transparent 0%,
-    #047857 18%,
-    #10B981 50%,
-    #047857 82%,
-    transparent 100%
-  );
-  border-radius: 2px;
+@keyframes routeSlatSweep {
+  0% {
+    transform: scaleY(0);
+    transform-origin: bottom;
+  }
+  42% {
+    transform: scaleY(1);
+    transform-origin: bottom;
+  }
+  58% {
+    transform: scaleY(1);
+    transform-origin: top;
+  }
+  100% {
+    transform: scaleY(0);
+    transform-origin: top;
+  }
 }
 
-/* Navbar Brand Wordmark */
-.nav-brand-title {
-  font-family: 'Orbitron', 'Cinzel', sans-serif;
-  font-weight: 900;
-  font-style: italic;
-  letter-spacing: 0.07em;
-  text-transform: uppercase;
-  color: #F9FAFB;
+.route-slat {
+  transform: scaleY(0);
+  will-change: transform;
+  animation: routeSlatSweep 380ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
 }
 
-/* Crisp hardware-accelerated 150ms interactive transitions */
-.ui-interactive {
-  transition-property: transform, opacity;
-  transition-duration: 150ms;
-  transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
-}
+@media (prefers-reduced-motion: reduce) {
+  .tool-card-motion,
+  .tool-card-icon-box,
+  .bottom-nav-indicator {
+    transition-duration: 1ms !important;
+  }
 
-.ui-interactive:active {
-  transform: scale(0.98);
+  .route-slat {
+    animation: none !important;
+    display: none !important;
+  }
 }

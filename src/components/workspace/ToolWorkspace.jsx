@@ -1,42 +1,23 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import {
-  ArrowLeft,
-  ArrowLeftRight,
-  Download,
-  Check,
-  ArrowRight,
-  Loader2,
   AlertCircle,
-  Plus,
-  UploadCloud,
-  RotateCcw,
-  PenTool,
+  Camera,
+  CheckCircle2,
+  Download,
   PenLine,
-  Layers,
-  X,
-  ChevronLeft,
-  ChevronRight,
-  Type,
-  Image as ImageIcon,
-  MousePointer,
-  Undo2,
-  Redo2,
-  ZoomIn,
-  ZoomOut,
-  Upload,
-  FileText
+  Plus,
 } from 'lucide-react';
 import ToolConfigPanel from './ToolConfigPanel';
 import VisualPdfEditor from './VisualPdfEditor';
 import ScanToPdfWorkspace from './ScanToPdfWorkspace';
 import ProcessedDocumentPreview from './ProcessedDocumentPreview';
+import FilePreviewCard from './FilePreviewCard';
 import ToolIcon from '../common/ToolIcon';
-import { TOOLS_REGISTRY } from '../../config/toolsRegistry';
+import EditableFileName from '../common/EditableFileName';
 import { executeToolEngine } from '../../engines';
 import { formatBytes, resolveOutputFilename, splitFilename } from '../../utils/formatters';
 import { APP_CONFIG } from '../../config/appConfig';
-import EditableFileName from '../common/EditableFileName.jsx';
 
 const VISUAL_STUDIO_TOOLS = ['edit-pdf', 'sign-pdf'];
 
@@ -48,53 +29,32 @@ function isPdfBlobOrName(blobOrFile, filename = '') {
 
 function toPdfFile(blobOrFile, suggestedName = 'document.pdf') {
   const rawName = suggestedName || blobOrFile?.name || 'document.pdf';
-  const pdfName = rawName.toLowerCase().endsWith('.pdf') ? rawName : `${rawName.replace(/\.[^/.]+$/, '')}.pdf`;
+  const pdfName = rawName.toLowerCase().endsWith('.pdf')
+    ? rawName
+    : `${rawName.replace(/\.[^/.]+$/, '')}.pdf`;
   return new File([blobOrFile], pdfName, {
     type: 'application/pdf',
     lastModified: Date.now(),
   });
 }
 
-const WORKSPACE_TOOL_GROUPS = [
-  {
-    id: 'convert',
-    label: 'PDF ↔ Word Convert',
-    slugs: ['word-to-pdf', 'pdf-to-word', 'jpg-to-pdf', 'pdf-to-jpg', 'scan-pdf'],
-  },
-  {
-    id: 'edit',
-    label: 'Edit Text / Redact',
-    slugs: ['edit-pdf', 'sign-pdf', 'watermark-pdf'],
-  },
-  {
-    id: 'pages',
-    label: 'Page Tools',
-    slugs: ['merge-pdf', 'split-pdf', 'organize-pdf', 'compress-pdf', 'protect-pdf'],
-  },
-];
+function getSelectButtonLabel(toolId) {
+  if (toolId === 'word-to-pdf') return 'Select Word files';
+  if (toolId === 'jpg-to-pdf' || toolId === 'scan-pdf') return 'Select images';
+  return 'Select PDF files';
+}
 
-function BrandShieldMark() {
+function renderAccentedTitle(title) {
+  const words = String(title || '').trim().split(/\s+/);
+  if (words.length <= 1) {
+    return <span className="text-[var(--acc)]">{title}</span>;
+  }
+  const lastWord = words.pop();
   return (
-    <div className="w-8 h-8 rounded-lg bg-[#0B0E0D] border border-[#232D29] flex items-center justify-center shrink-0">
-      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
-        <path
-          d="M12 2.5L19.5 5.5V11.5C19.5 16.2 16.2 20.3 12 21.5C7.8 20.3 4.5 16.2 4.5 11.5V5.5L12 2.5Z"
-          fill="#0B0E0D"
-          stroke="#10B981"
-          strokeWidth="1.4"
-        />
-        <path
-          d="M8.5 7H12C14.3 7 16 8.7 16 11C16 13.3 14.3 15 12 15H8.5V7Z"
-          stroke="#F9FAFB"
-          strokeWidth="1.75"
-          strokeLinejoin="round"
-        />
-        <path
-          d="M10.5 9.2H12C13 9.2 13.8 9.9 13.8 11C13.8 12.1 13 12.8 12 12.8H10.5V9.2Z"
-          fill="#10B981"
-        />
-      </svg>
-    </div>
+    <>
+      {words.join(' ')}{' '}
+      <span className="text-[var(--acc)]">{lastWord}</span>
+    </>
   );
 }
 
@@ -105,7 +65,7 @@ export default function ToolWorkspace({ tool, activePdfFile = null, onActivePdfC
     tool.id === 'edit-pdf' && location.state?.autoOpenEditor && activePdfFile
   );
 
-  // Stage state machine: 'upload' | 'editor' | 'configure' | 'download'
+  // Stage machine: 'upload' | 'editor' | 'configure' | 'download'
   const [stage, setStage] = useState(() => (shouldAutoOpenTransferred ? 'editor' : 'upload'));
   const [files, setFiles] = useState(() => (shouldAutoOpenTransferred ? [activePdfFile] : []));
   const [customFileStem, setCustomFileStem] = useState(() =>
@@ -113,42 +73,15 @@ export default function ToolWorkspace({ tool, activePdfFile = null, onActivePdfC
   );
   const [outputExt, setOutputExt] = useState('.pdf');
   const [isProcessing, setIsProcessing] = useState(false);
+  const [progressPercent, setProgressPercent] = useState(0);
   const [processingStatus, setProcessingStatus] = useState(null);
   const [errorMsg, setErrorMsg] = useState(null);
   const [configState, setConfigState] = useState({});
   const [downloadInfo, setDownloadInfo] = useState(null);
   const [downloadUrl, setDownloadUrl] = useState(null);
   const [isWindowDragging, setIsWindowDragging] = useState(false);
-
-  useEffect(() => {
-    if (shouldAutoOpenTransferred) {
-      navigate(location.pathname, { replace: true, state: null });
-    }
-  }, [shouldAutoOpenTransferred, location.pathname, navigate]);
-
-  // Synced document state from VisualPdfEditor or ProcessedDocumentPreview
-  const [editorState, setEditorState] = useState({
-    currentPage: 1,
-    totalPages: 1,
-    zoom: 100,
-    activeTool: 'select',
-    canUndo: false,
-    canRedo: false,
-    selectedElement: null,
-  });
-  const [previewState, setPreviewState] = useState({
-    currentPage: 1,
-    totalPages: 1,
-    zoom: 100,
-    fileType: 'pdf',
-  });
-
-  // Mobile bottom sheet tab: null | 'convert' | 'edit' | 'pages' | 'export'
-  const [mobileSheetTab, setMobileSheetTab] = useState(null);
-
-  // Desktop quick convert dropdown
-  const [isConvertOpen, setIsConvertOpen] = useState(false);
-  const convertDropdownRef = useRef(null);
+  const [isDropZoneHover, setIsDropZoneHover] = useState(false);
+  const [isScanCameraOpen, setIsScanCameraOpen] = useState(false);
 
   const downloadUrlRef = useRef(null);
   const fileInputRef = useRef(null);
@@ -156,6 +89,12 @@ export default function ToolWorkspace({ tool, activePdfFile = null, onActivePdfC
   const editorRef = useRef(null);
   const previewRef = useRef(null);
   const scanRef = useRef(null);
+
+  useEffect(() => {
+    if (shouldAutoOpenTransferred) {
+      navigate(location.pathname, { replace: true, state: null });
+    }
+  }, [shouldAutoOpenTransferred, location.pathname, navigate]);
 
   useEffect(() => {
     downloadUrlRef.current = downloadUrl;
@@ -169,15 +108,18 @@ export default function ToolWorkspace({ tool, activePdfFile = null, onActivePdfC
     };
   }, []);
 
+  // Smooth simulated progress bar ramp while client/server engines run
   useEffect(() => {
-    function handleOutside(e) {
-      if (convertDropdownRef.current && !convertDropdownRef.current.contains(e.target)) {
-        setIsConvertOpen(false);
-      }
-    }
-    document.addEventListener('mousedown', handleOutside);
-    return () => document.removeEventListener('mousedown', handleOutside);
-  }, []);
+    if (!isProcessing) return undefined;
+    const timer = setInterval(() => {
+      setProgressPercent((prev) => {
+        if (prev >= 92) return prev;
+        const step = prev < 45 ? 9 : prev < 75 ? 4 : 1.5;
+        return Math.min(92, prev + step);
+      });
+    }, 220);
+    return () => clearInterval(timer);
+  }, [isProcessing]);
 
   const validateIncomingFile = (file) => {
     const maxSizeBytes = APP_CONFIG.maxFileSizeMB * 1024 * 1024;
@@ -190,6 +132,10 @@ export default function ToolWorkspace({ tool, activePdfFile = null, onActivePdfC
 
     const isValid = acceptedExts.some((pattern) => {
       if (pattern.startsWith('.')) return fileName.endsWith(pattern);
+      if (pattern.endsWith('/*')) {
+        const prefix = pattern.slice(0, -1);
+        return fileType.startsWith(prefix);
+      }
       return fileType.includes(pattern) || fileType === pattern;
     });
 
@@ -201,7 +147,7 @@ export default function ToolWorkspace({ tool, activePdfFile = null, onActivePdfC
 
   const handleFilesChange = (incomingList) => {
     setErrorMsg(null);
-    const newFiles = Array.from(incomingList);
+    const newFiles = Array.from(incomingList || []);
     if (!newFiles.length) return;
 
     for (const f of newFiles) {
@@ -214,9 +160,14 @@ export default function ToolWorkspace({ tool, activePdfFile = null, onActivePdfC
 
     const finalFileList = tool.multipleFiles ? [...files, ...newFiles] : [newFiles[0]];
     setFiles(finalFileList);
+    setIsScanCameraOpen(false);
+
     if (finalFileList.length === 1 && finalFileList[0]?.name) {
       setCustomFileStem(splitFilename(finalFileList[0].name, '.pdf').stem);
+    } else if (finalFileList.length > 1) {
+      setCustomFileStem(splitFilename(finalFileList[0]?.name || 'merged.pdf', '.pdf').stem);
     }
+
     if (onActivePdfChange && finalFileList[0] && isPdfBlobOrName(finalFileList[0], finalFileList[0].name)) {
       onActivePdfChange(finalFileList[0]);
     }
@@ -228,6 +179,26 @@ export default function ToolWorkspace({ tool, activePdfFile = null, onActivePdfC
         setStage('configure');
       }
     }
+  };
+
+  const handleRemoveFile = (indexToRemove) => {
+    const next = files.filter((_, idx) => idx !== indexToRemove);
+    setFiles(next);
+    if (fileInputRef.current) fileInputRef.current.value = '';
+    if (next.length === 0) {
+      setStage('upload');
+      setCustomFileStem('');
+    }
+  };
+
+  const handleMoveFile = (index, direction) => {
+    const targetIdx = index + direction;
+    if (targetIdx < 0 || targetIdx >= files.length) return;
+    const next = [...files];
+    const tmp = next[index];
+    next[index] = next[targetIdx];
+    next[targetIdx] = tmp;
+    setFiles(next);
   };
 
   const handleFilesChangeRef = useRef(handleFilesChange);
@@ -260,11 +231,10 @@ export default function ToolWorkspace({ tool, activePdfFile = null, onActivePdfC
     const handleDrop = (e) => {
       e.preventDefault();
       setIsWindowDragging(false);
+      setIsDropZoneHover(false);
       dragCounterRef.current = 0;
       if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length > 0) {
-        if (handleFilesChangeRef.current) {
-          handleFilesChangeRef.current(Array.from(e.dataTransfer.files));
-        }
+        handleFilesChangeRef.current?.(Array.from(e.dataTransfer.files));
       }
     };
 
@@ -284,6 +254,7 @@ export default function ToolWorkspace({ tool, activePdfFile = null, onActivePdfC
   const handleStartProcess = async (extraConfig = {}) => {
     if (!files.length) return;
     setIsProcessing(true);
+    setProgressPercent(12);
     setErrorMsg(null);
     setProcessingStatus(null);
 
@@ -293,6 +264,8 @@ export default function ToolWorkspace({ tool, activePdfFile = null, onActivePdfC
       const result = await executeToolEngine(tool.id, files, mergedConfig, (status) => {
         setProcessingStatus(status);
       });
+
+      setProgressPercent(100);
 
       if (downloadUrl) {
         URL.revokeObjectURL(downloadUrl);
@@ -327,53 +300,59 @@ export default function ToolWorkspace({ tool, activePdfFile = null, onActivePdfC
       });
 
       setStage('download');
-      setMobileSheetTab(null);
     } catch (err) {
       console.error(`Error processing tool ${tool.id}:`, err);
       setErrorMsg(err.message || 'An unexpected error occurred while processing the document.');
     } finally {
       setIsProcessing(false);
       setProcessingStatus(null);
+      setProgressPercent(0);
     }
   };
 
-  const handleScanComplete = useCallback((result) => {
-    if (downloadUrlRef.current) {
-      URL.revokeObjectURL(downloadUrlRef.current);
-    }
-    const url = URL.createObjectURL(result.blob);
-    const resolvedExt = splitFilename(result.filename, '.pdf').ext;
-    const initialStem = splitFilename(result.filename, resolvedExt).stem;
-    const initialFullName = resolveOutputFilename(initialStem, resolvedExt);
+  const handleScanComplete = useCallback(
+    (result) => {
+      if (downloadUrlRef.current) {
+        URL.revokeObjectURL(downloadUrlRef.current);
+      }
+      const url = URL.createObjectURL(result.blob);
+      const resolvedExt = splitFilename(result.filename, '.pdf').ext;
+      const initialStem = splitFilename(result.filename, resolvedExt).stem;
+      const initialFullName = resolveOutputFilename(initialStem, resolvedExt);
 
-    const outputPdfFile = isPdfBlobOrName(result.blob, initialFullName)
-      ? toPdfFile(result.blob, initialFullName)
-      : null;
-    if (outputPdfFile && onActivePdfChange) {
-      onActivePdfChange(outputPdfFile);
-    }
-    setCustomFileStem(initialStem);
-    setOutputExt(resolvedExt);
-    setDownloadUrl(url);
-    setDownloadInfo({
-      filename: initialFullName,
-      size: result.blob.size,
-      stats: null,
-      isZip: false,
-      blob: result.blob,
-      pdfFile: outputPdfFile,
-    });
-    setStage('download');
-    setMobileSheetTab(null);
-  }, [onActivePdfChange]);
+      const outputPdfFile = isPdfBlobOrName(result.blob, initialFullName)
+        ? toPdfFile(result.blob, initialFullName)
+        : null;
+      if (outputPdfFile && onActivePdfChange) {
+        onActivePdfChange(outputPdfFile);
+      }
+      setCustomFileStem(initialStem);
+      setOutputExt(resolvedExt);
+      setDownloadUrl(url);
+      setDownloadInfo({
+        filename: initialFullName,
+        size: result.blob.size,
+        stats: null,
+        isZip: false,
+        blob: result.blob,
+        pdfFile: outputPdfFile,
+      });
+      setIsScanCameraOpen(false);
+      setStage('download');
+    },
+    [onActivePdfChange]
+  );
 
-  const handleVisualEditorSave = useCallback(async ({ elements, canvasDimensionsByPage, outputFilename }) => {
-    await handleStartProcess({
-      elements,
-      canvasDimensionsByPage,
-      outputFilename,
-    });
-  }, [files, configState, downloadUrl]); // eslint-disable-line react-hooks/exhaustive-deps
+  const handleVisualEditorSave = useCallback(
+    async ({ elements, canvasDimensionsByPage, outputFilename }) => {
+      await handleStartProcess({
+        elements,
+        canvasDimensionsByPage,
+        outputFilename,
+      });
+    },
+    [files, configState, downloadUrl] // eslint-disable-line react-hooks/exhaustive-deps
+  );
 
   const resolvedDownloadFilename = downloadInfo
     ? resolveOutputFilename(customFileStem, outputExt)
@@ -416,131 +395,87 @@ export default function ToolWorkspace({ tool, activePdfFile = null, onActivePdfC
     setFiles([]);
     setCustomFileStem('');
     setOutputExt('.pdf');
+    setIsScanCameraOpen(false);
     if (onActivePdfChange) {
       onActivePdfChange(null);
     }
     setStage('upload');
     setIsProcessing(false);
+    setProgressPercent(0);
     setProcessingStatus(null);
     setErrorMsg(null);
     setConfigState({});
-    setMobileSheetTab(null);
     if (fileInputRef.current) fileInputRef.current.value = '';
   };
 
   const triggerUpload = () => {
-    if (tool.id === 'scan-pdf' && stage !== 'download') {
-      scanRef.current?.openUpload();
-    } else {
-      fileInputRef.current?.click();
-    }
+    fileInputRef.current?.click();
   };
 
-  const handlePrimaryExport = () => {
-    if (stage === 'editor') {
-      editorRef.current?.save();
-    } else if (stage === 'configure') {
-      handleStartProcess();
-    } else if (tool.id === 'scan-pdf' && stage !== 'download') {
-      if (scanRef.current?.pageCount > 0) {
-        scanRef.current.save();
-      } else {
-        scanRef.current?.openUpload();
-      }
-    } else if (stage === 'upload') {
-      triggerUpload();
-    }
-  };
+  const fileCountLabel = `${files.length} ${files.length === 1 ? 'file' : 'files'}`;
+  const isBoxHighlighted = isWindowDragging || isDropZoneHover;
 
-  const getCtaLabel = () => {
-    if (tool.id === 'jpg-to-pdf') return 'Select Images';
-    if (tool.id === 'word-to-pdf') return 'Select Word File';
-    return tool.multipleFiles ? 'Select PDF Files' : 'Select PDF File';
-  };
+  return (
+    <div className="w-full max-w-6xl mx-auto px-4 sm:px-6 pt-6 sm:pt-10 pb-14 space-y-6">
+      <input
+        ref={fileInputRef}
+        type="file"
+        multiple={Boolean(tool.multipleFiles)}
+        accept={tool.acceptedTypes.join(',')}
+        onChange={(e) => handleFilesChange(e.target.files)}
+        className="hidden"
+      />
 
-  const activeDocLabel = (() => {
-    if (stage === 'download' && resolvedDownloadFilename) return resolvedDownloadFilename;
-    if (files.length === 1) return files[0].name;
-    if (files.length > 1) return `${files.length} files loaded`;
-    return tool.title;
-  })();
+      {/* Breadcrumb + Title Header */}
+      <header className="space-y-2">
+        <div className="font-mono text-[11px] uppercase tracking-wider text-[var(--mu)] flex items-center gap-2">
+          <Link to="/" className="hover:text-[var(--tx)] transition-colors duration-150">
+            Home
+          </Link>
+          <span>/</span>
+          <Link to="/all-tools" className="hover:text-[var(--tx)] transition-colors duration-150">
+            {tool.category}
+          </Link>
+        </div>
 
-  const activePageInfo = (() => {
-    if (stage === 'editor') return { current: editorState.currentPage, total: editorState.totalPages };
-    if (stage === 'download' && previewState.fileType === 'pdf') {
-      return { current: previewState.currentPage, total: previewState.totalPages };
-    }
-    return null;
-  })();
+        <h1 className="font-display font-extrabold text-3xl sm:text-4xl uppercase tracking-tight text-[var(--tx)]">
+          {renderAccentedTitle(tool.title)}
+        </h1>
 
-  const handleToolSwitch = (slug) => {
-    setMobileSheetTab(null);
-    setIsConvertOpen(false);
-    navigate(`/${slug}`);
-  };
+        <p className="text-sm text-[var(--mu)] max-w-2xl">
+          {tool.description}
+        </p>
+      </header>
 
-  const getPrimaryActionLabel = () => {
-    if (isProcessing) return 'Exporting...';
-    if (stage === 'download') return 'Download';
-    if (stage === 'editor') return tool.id === 'edit-pdf' ? 'Apply & Download' : 'Export PDF';
-    if (stage === 'configure') return tool.id === 'pdf-to-word' ? 'Convert' : 'Export';
-    if (tool.id === 'scan-pdf') return 'Export PDF';
-    return 'Upload';
-  };
-
-  const toggleSheetTab = (tab) => {
-    setMobileSheetTab((prev) => (prev === tab ? null : tab));
-  };
-
-  const convertGroup = WORKSPACE_TOOL_GROUPS[0];
-  const editGroup = WORKSPACE_TOOL_GROUPS[1];
-  const pagesGroup = WORKSPACE_TOOL_GROUPS[2];
-
-  const renderGroupTools = (group, onSelect) => {
-    return group.slugs
-      .map((slug) => TOOLS_REGISTRY.find((t) => t.slug === slug))
-      .filter(Boolean)
-      .map((item) => {
-        const active = item.slug === tool.slug;
-        return (
-          <button
-            key={item.id}
-            type="button"
-            onClick={() => onSelect(item.slug)}
-            className={`w-full min-h-[42px] px-3 py-2 rounded-lg text-xs font-semibold flex items-center gap-2.5 text-left transition-colors duration-150 cursor-pointer ${
-              active
-                ? 'bg-[#1C2421] text-[#10B981] border border-[#2E3B36]'
-                : 'text-[#D1D5DB] hover:bg-[#1C2421] hover:text-[#F9FAFB] border border-transparent'
-            }`}
-          >
-            <ToolIcon name={item.icon} className={`w-4 h-4 shrink-0 ${active ? 'text-[#10B981]' : 'text-[#9CA3AF]'}`} />
-            <span className="truncate">{item.title}</span>
-          </button>
-        );
-      });
-  };
-
-  const renderWorkspaceStage = () => (
-    <>
+      {/* Error Alert Banner */}
       {errorMsg && (
-        <div className="mb-4 max-w-4xl mx-auto w-full p-3.5 rounded-xl bg-red-950/40 border border-red-800 text-red-200 text-xs sm:text-sm flex items-center justify-between gap-3">
+        <div className="p-4 rounded-[14px] bg-[var(--s)] border border-[var(--acc)] text-xs sm:text-sm text-[var(--tx)] flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 min-w-0">
-            <AlertCircle className="w-4 h-4 text-red-400 shrink-0" />
+            <AlertCircle className="w-4 h-4 text-[var(--acc)] shrink-0" />
             <span className="break-words">{errorMsg}</span>
           </div>
           <button
             type="button"
             onClick={() => setErrorMsg(null)}
-            className="min-h-[36px] px-2 text-xs font-bold underline hover:text-red-100 shrink-0 cursor-pointer"
+            className="text-xs font-semibold text-[var(--acc)] hover:underline shrink-0 cursor-pointer"
           >
             Dismiss
           </button>
         </div>
       )}
 
-      {/* SCAN TO PDF */}
-      {tool.id === 'scan-pdf' && stage !== 'download' && (
-        <div className="w-full max-w-5xl mx-auto">
+      {/* SCAN CAMERA MODE */}
+      {tool.id === 'scan-pdf' && isScanCameraOpen && stage !== 'download' && (
+        <div className="space-y-3">
+          <div className="flex items-center justify-between">
+            <button
+              type="button"
+              onClick={() => setIsScanCameraOpen(false)}
+              className="text-xs font-semibold text-[var(--mu)] hover:text-[var(--tx)] cursor-pointer"
+            >
+              ← Back to upload box
+            </button>
+          </div>
           <ScanToPdfWorkspace
             ref={scanRef}
             tool={tool}
@@ -550,43 +485,75 @@ export default function ToolWorkspace({ tool, activePdfFile = null, onActivePdfC
         </div>
       )}
 
-      {/* UPLOAD STAGE */}
-      {tool.id !== 'scan-pdf' && stage === 'upload' && (
-        <div className="flex-1 flex flex-col items-center justify-center min-h-[58vh] md:min-h-[68vh] text-center px-3 sm:px-6 max-w-2xl mx-auto">
-          <div className="w-12 h-12 rounded-xl bg-[#10B981]/15 border border-[#10B981]/30 text-[#10B981] flex items-center justify-center mb-4">
-            <ToolIcon name={tool.icon} className="w-6 h-6" />
+      {/* EMPTY STATE DROP BOX */}
+      {stage === 'upload' && !isScanCameraOpen && (
+        <div
+          onDragEnter={() => setIsDropZoneHover(true)}
+          onDragLeave={() => setIsDropZoneHover(false)}
+          onClick={triggerUpload}
+          className={`rounded-[22px] border-[1.5px] border-dashed px-6 py-14 sm:py-20 flex flex-col items-center justify-center text-center transition-colors duration-150 cursor-pointer ${
+            isBoxHighlighted
+              ? 'border-[var(--acc)] bg-[var(--s2)]'
+              : 'border-[var(--line)] bg-[var(--s)] hover:border-[#5A2F24]'
+          }`}
+        >
+          <div className="w-16 h-16 rounded-[18px] bg-[var(--s2)] border border-[var(--line)] text-[var(--acc)] flex items-center justify-center mb-6">
+            <ToolIcon name={tool.icon} className="w-7 h-7" strokeWidth={1.75} />
           </div>
-
-          <h1 className="text-2xl sm:text-4xl md:text-5xl font-brand font-black text-[#F9FAFB] tracking-wider leading-tight">
-            {tool.title}
-          </h1>
-
-          <p className="text-sm sm:text-base text-[#9CA3AF] mt-2.5 mb-7 max-w-lg leading-relaxed">
-            {tool.description}
-          </p>
 
           <button
             type="button"
-            onClick={triggerUpload}
-            className="ui-interactive min-h-[52px] bg-[#10B981] hover:bg-[#059669] text-[#050807] text-sm sm:text-base font-brand font-black tracking-wider px-8 sm:px-10 py-3.5 rounded-xl flex items-center gap-2.5 cursor-pointer select-none"
+            onClick={(e) => {
+              e.stopPropagation();
+              triggerUpload();
+            }}
+            className="px-7 py-[18px] rounded-[14px] bg-[var(--acc)] hover:bg-[var(--acc2)] text-[var(--ink)] font-display font-bold text-sm sm:text-base transition-all duration-150 active:scale-[0.97] cursor-pointer"
           >
-            <Plus className="w-5 h-5 stroke-[2.75]" />
-            <span>{getCtaLabel()}</span>
+            {getSelectButtonLabel(tool.id)}
           </button>
 
-          <p className="text-xs text-[#9CA3AF] mt-3.5 font-medium hidden sm:block">
-            or drop files anywhere on this workspace
+          <p className="text-xs text-[var(--mu)] mt-3.5">
+            {isBoxHighlighted ? 'Drop files to open' : 'or drop files here'}
           </p>
 
-          <div className="mt-6 inline-flex items-center gap-2 px-3 py-1.5 rounded-full text-[11px] font-semibold bg-[#131816] text-[#34D399] border border-[#232D29]">
-            <span>{tool.serverPowered ? 'Zero-Retention Precision Engine • Auto-Purged' : '100% Client-Side • Files stay on device'}</span>
-          </div>
+          {tool.id === 'scan-pdf' && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                setIsScanCameraOpen(true);
+              }}
+              className="mt-5 inline-flex items-center gap-1.5 px-4 py-2 rounded-[99px] bg-[var(--s2)] border border-[var(--line)] hover:border-[var(--acc)] text-xs font-semibold text-[var(--tx)] cursor-pointer transition-colors duration-150"
+            >
+              <Camera className="w-3.5 h-3.5 text-[var(--acc)]" />
+              <span>Use camera</span>
+            </button>
+          )}
         </div>
       )}
 
-      {/* VISUAL PDF EDITOR STAGE */}
+      {/* EDIT / SIGN WORKSPACE STAGE */}
       {stage === 'editor' && files.length > 0 && (
-        <div className="w-full max-w-5xl mx-auto">
+        <div className="w-full space-y-4">
+          {isProcessing && (
+            <div className="w-full max-w-5xl mx-auto p-5 rounded-[18px] bg-[var(--s)] border border-[var(--line)] space-y-3">
+              <div className="flex items-center justify-between text-xs">
+                <span className="font-semibold text-[var(--tx)]">
+                  {processingStatus || 'Generating PDF...'}
+                </span>
+                <span className="font-mono font-bold text-[var(--acc)]">
+                  {Math.round(progressPercent)}%
+                </span>
+              </div>
+              <div className="h-2 w-full rounded-[99px] bg-[var(--s2)] overflow-hidden">
+                <div
+                  style={{ transform: `scaleX(${progressPercent / 100})` }}
+                  className="h-full w-full origin-left bg-[var(--acc)] transition-transform duration-200"
+                />
+              </div>
+            </div>
+          )}
+
           <VisualPdfEditor
             ref={editorRef}
             file={files[0]}
@@ -594,113 +561,19 @@ export default function ToolWorkspace({ tool, activePdfFile = null, onActivePdfC
             onSave={handleVisualEditorSave}
             onCancel={handleReset}
             isProcessing={isProcessing}
-            hideActionButtons
-            onStateChange={setEditorState}
+            hideActionButtons={false}
             outputFileStem={customFileStem}
             onOutputFileStemChange={setCustomFileStem}
           />
         </div>
       )}
 
-      {/* CONFIGURE STAGE */}
-      {stage === 'configure' && (
-        <div className="w-full max-w-4xl mx-auto space-y-5">
-          <div className="flex items-center justify-between gap-3">
-            <button
-              type="button"
-              onClick={handleReset}
-              className="min-h-[40px] inline-flex items-center gap-1.5 text-xs sm:text-sm font-bold text-[#9CA3AF] hover:text-[#10B981] transition-colors duration-150 cursor-pointer"
-            >
-              <ArrowLeft className="w-4 h-4" />
-              <span>Change files</span>
-            </button>
-
-            {tool.multipleFiles && (
-              <button
-                type="button"
-                onClick={triggerUpload}
-                className="ui-interactive min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-[#1C2421] border border-[#232D29] text-[#10B981] hover:border-[#10B981] transition-colors duration-150 cursor-pointer"
-              >
-                <Plus className="w-4 h-4" />
-                <span>Add files</span>
-              </button>
-            )}
-          </div>
-
-          <div className="p-4 sm:p-8 rounded-2xl bg-[#131816] border border-[#232D29] space-y-6">
-            <ToolConfigPanel
-              tool={tool}
-              files={files}
-              onFilesChange={setFiles}
-              configState={configState}
-              setConfigState={setConfigState}
-            />
-
-            <div className="pt-5 border-t border-[#232D29] flex flex-col sm:flex-row items-center justify-between gap-3">
-              <span className="text-xs text-[#9CA3AF]">
-                {files.length} {files.length === 1 ? 'file' : 'files'} ready
-              </span>
-
-              <button
-                type="button"
-                disabled={isProcessing || files.length === 0}
-                onClick={() => handleStartProcess()}
-                className="ui-interactive w-full sm:w-auto min-h-[48px] inline-flex items-center justify-center gap-2 px-8 rounded-xl font-brand font-black text-xs sm:text-sm tracking-wider bg-[#10B981] hover:bg-[#059669] text-[#050807] transition-colors duration-150 disabled:opacity-50 cursor-pointer"
-              >
-                {isProcessing ? (
-                  <>
-                    <Loader2 className="w-4 h-4 animate-spin" />
-                    <span>{processingStatus || 'Processing...'}</span>
-                  </>
-                ) : (
-                  <>
-                    <span>
-                      {tool.id === 'protect-pdf'
-                        ? (configState.mode === 'unlock' ? 'Unlock PDF' : 'Protect PDF')
-                        : (tool.actionLabel || `Process ${tool.title}`)}
-                    </span>
-                    <ArrowRight className="w-4 h-4" />
-                  </>
-                )}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* DOWNLOAD STAGE */}
-      {stage === 'download' && downloadInfo && downloadUrl && (
-        <div className="w-full max-w-6xl mx-auto space-y-5">
-          <div className="flex items-center justify-between gap-3">
-            <button
-              type="button"
-              onClick={() => {
-                if (VISUAL_STUDIO_TOOLS.includes(tool.id)) {
-                  setStage('editor');
-                } else if (tool.id === 'scan-pdf') {
-                  setStage('upload');
-                } else {
-                  setStage('configure');
-                }
-              }}
-              className="min-h-[40px] inline-flex items-center gap-1.5 text-xs sm:text-sm font-bold text-[#9CA3AF] hover:text-[#10B981] transition-colors duration-150 cursor-pointer"
-            >
-              <ArrowLeft className="w-4 h-4" />
-              <span>Back to {VISUAL_STUDIO_TOOLS.includes(tool.id) ? 'Editor' : 'Options'}</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={handleReset}
-              className="min-h-[40px] inline-flex items-center gap-1.5 text-xs sm:text-sm font-bold text-[#9CA3AF] hover:text-[#10B981] transition-colors duration-150 cursor-pointer"
-            >
-              <RotateCcw className="w-3.5 h-3.5" />
-              <span>New file</span>
-            </button>
-          </div>
-
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-            <div className="lg:col-span-8 space-y-3 min-w-0">
+      {/* TWO-COLUMN WORKSPACE: WITH FILES OR DOWNLOAD READY */}
+      {(stage === 'configure' || stage === 'download') && (
+        <div className="flex flex-col min-[960px]:flex-row items-start gap-6">
+          {/* Left Column: File Cards Grid or Live Multi-Page Output Preview */}
+          <div className="flex-1 min-w-0 w-full">
+            {stage === 'download' && downloadInfo && downloadUrl ? (
               <ProcessedDocumentPreview
                 ref={previewRef}
                 blob={downloadInfo.blob}
@@ -708,51 +581,106 @@ export default function ToolWorkspace({ tool, activePdfFile = null, onActivePdfC
                 downloadUrl={downloadUrl}
                 isZip={downloadInfo.isZip}
                 password={configState?.password || null}
-                onPageStateChange={setPreviewState}
                 onEditPdf={isPdfOutput ? handleEditOutputPdf : null}
                 onBackToEdit={() => {
                   if (VISUAL_STUDIO_TOOLS.includes(tool.id)) {
                     setStage('editor');
-                  } else if (tool.id === 'scan-pdf') {
-                    setStage('upload');
                   } else {
                     setStage('configure');
                   }
                 }}
               />
-            </div>
+            ) : tool.id === 'organize-pdf' ? (
+              <ToolConfigPanel
+                tool={tool}
+                files={files}
+                configState={configState}
+                setConfigState={setConfigState}
+                renderPart="organize-grid"
+              />
+            ) : (
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-4">
+                {files.map((file, idx) => (
+                  <FilePreviewCard
+                    key={`${file.name}-${file.size}-${idx}`}
+                    file={file}
+                    index={idx}
+                    total={files.length}
+                    showReorder={tool.id === 'merge-pdf'}
+                    onMove={handleMoveFile}
+                    onRemove={handleRemoveFile}
+                  />
+                ))}
 
-            <div className="lg:col-span-4 space-y-4">
-              <div className="p-5 sm:p-6 rounded-2xl bg-[#131816] border border-[#232D29] text-center space-y-5">
-                <div className="w-12 h-12 rounded-full bg-[#10B981] text-[#050807] flex items-center justify-center mx-auto">
-                  <Check className="w-6 h-6 stroke-[3]" />
-                </div>
-
-                <div className="space-y-1">
-                  <h2 className="text-lg sm:text-xl font-brand font-black text-[#F9FAFB] tracking-wider">
-                    EXPORT READY
-                  </h2>
-                  <p className="text-xs text-[#9CA3AF]">
-                    {tool.serverPowered ? 'Verified & purged from temporary storage.' : 'Processed locally in your browser.'}
-                  </p>
-                </div>
-
-                {downloadInfo.stats && (
-                  <div className="inline-flex flex-wrap items-center justify-center gap-2 px-3 py-2 rounded-xl bg-[#1C2421] border border-[#232D29] text-xs text-[#D1D5DB]">
-                    <span>Before: <strong>{formatBytes(downloadInfo.stats.beforeBytes)}</strong></span>
-                    <span>→</span>
-                    <span>After: <strong>{formatBytes(downloadInfo.stats.afterBytes)}</strong></span>
-                    {downloadInfo.stats.savingsPercent > 0 && (
-                      <span className="font-bold text-[#050807] bg-[#10B981] px-2 py-0.5 rounded-full text-[11px]">
-                        -{downloadInfo.stats.savingsPercent}%
-                      </span>
-                    )}
-                  </div>
+                {tool.multipleFiles && (
+                  <button
+                    type="button"
+                    onClick={triggerUpload}
+                    className="min-h-[210px] rounded-[18px] border-[1.5px] border-dashed border-[var(--line)] hover:border-[var(--acc)] bg-[var(--s)] flex flex-col items-center justify-center gap-2 text-center p-4 cursor-pointer transition-colors duration-150 group"
+                  >
+                    <span className="w-10 h-10 rounded-[12px] bg-[var(--s2)] text-[var(--acc)] group-hover:bg-[var(--acc)] group-hover:text-[var(--ink)] flex items-center justify-center transition-colors duration-150">
+                      <Plus className="w-5 h-5" />
+                    </span>
+                    <span className="text-xs font-semibold text-[var(--tx)]">Add more</span>
+                  </button>
                 )}
+              </div>
+            )}
+          </div>
 
-                <div className="space-y-1.5 text-left">
-                  <div className="flex items-center justify-between text-[11px] font-mono text-[#9CA3AF] px-0.5">
-                    <span>Output filename</span>
+          {/* Right Column: 340px Sticky Options / Progress / Success Panel */}
+          <aside className="w-full min-[960px]:w-[340px] shrink-0 min-[960px]:sticky min-[960px]:top-24 rounded-[18px] bg-[var(--s)] border border-[var(--line)] p-5 space-y-5">
+            {isProcessing ? (
+              <div className="py-6 space-y-4">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-semibold text-[var(--tx)]">
+                    {processingStatus || 'Processing document...'}
+                  </span>
+                  <span className="font-mono font-bold text-[var(--acc)]">
+                    {Math.round(progressPercent)}%
+                  </span>
+                </div>
+
+                <div className="h-2 w-full rounded-[99px] bg-[var(--s2)] overflow-hidden">
+                  <div
+                    style={{ transform: `scaleX(${progressPercent / 100})` }}
+                    className="h-full w-full origin-left bg-[var(--acc)] transition-transform duration-200"
+                  />
+                </div>
+
+                <div className="flex items-center gap-2 text-[11px] text-[var(--mu)] pt-1">
+                  <span className="w-1.5 h-1.5 rounded-full bg-[var(--acc)] motion-safe:animate-pulse" />
+                  <span>Processed on your device</span>
+                </div>
+              </div>
+            ) : stage === 'download' && downloadInfo && downloadUrl ? (
+              <div className="space-y-5">
+                <div className="flex flex-col items-center text-center space-y-2 pt-1">
+                  <div className="w-12 h-12 rounded-full bg-[var(--acc)] text-[var(--ink)] flex items-center justify-center">
+                    <CheckCircle2 className="w-6 h-6 stroke-[2.25]" />
+                  </div>
+                  <h2 className="font-display font-bold text-lg text-[var(--tx)]">
+                    Your file is ready
+                  </h2>
+                  {downloadInfo.stats && (
+                    <div className="inline-flex flex-wrap items-center justify-center gap-1.5 px-2.5 py-1 rounded-[99px] bg-[var(--s2)] border border-[var(--line)] font-mono text-[11px] text-[var(--mu)]">
+                      <span>{formatBytes(downloadInfo.stats.beforeBytes)}</span>
+                      <span>→</span>
+                      <span className="text-[var(--tx)] font-semibold">
+                        {formatBytes(downloadInfo.stats.afterBytes)}
+                      </span>
+                      {downloadInfo.stats.savingsPercent > 0 && (
+                        <span className="text-[var(--acc)] font-bold">
+                          -{downloadInfo.stats.savingsPercent}%
+                        </span>
+                      )}
+                    </div>
+                  )}
+                </div>
+
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between font-mono text-[10px] uppercase tracking-wider text-[var(--mu)]">
+                    <span>Output file</span>
                     <span>{formatBytes(downloadInfo.size)}</span>
                   </div>
                   <EditableFileName
@@ -763,548 +691,80 @@ export default function ToolWorkspace({ tool, activePdfFile = null, onActivePdfC
                 </div>
 
                 <div className="space-y-2.5">
-                  <div className={isPdfOutput ? 'grid grid-cols-1 sm:grid-cols-2 gap-2.5' : ''}>
-                    <a
-                      href={downloadUrl}
-                      download={resolvedDownloadFilename}
-                      className="ui-interactive w-full min-h-[48px] inline-flex items-center justify-center gap-2 px-4 rounded-xl font-brand font-black text-xs sm:text-sm tracking-wider bg-[#10B981] hover:bg-[#059669] text-[#050807] transition-colors duration-150 cursor-pointer"
-                    >
-                      <Download className="w-4 h-4 stroke-[2.5]" />
-                      <span>Download {downloadInfo.isZip ? 'ZIP' : (tool.id === 'pdf-to-word' ? 'Word (.docx)' : 'PDF')}</span>
-                    </a>
-
-                    {isPdfOutput && (
-                      <button
-                        type="button"
-                        onClick={handleEditOutputPdf}
-                        className="ui-interactive w-full min-h-[48px] inline-flex items-center justify-center gap-2 px-4 rounded-xl font-brand font-black text-xs sm:text-sm tracking-wider bg-[#1C2421] hover:bg-[#232D29] text-[#10B981] border border-[#10B981]/60 transition-colors duration-150 cursor-pointer"
-                      >
-                        <PenLine className="w-4 h-4" />
-                        <span>Edit PDF</span>
-                      </button>
-                    )}
-                  </div>
-
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (VISUAL_STUDIO_TOOLS.includes(tool.id)) {
-                        setStage('editor');
-                      } else if (tool.id === 'scan-pdf') {
-                        setStage('upload');
-                      } else {
-                        setStage('configure');
-                      }
-                    }}
-                    className="w-full min-h-[42px] py-2 px-4 rounded-xl text-xs font-bold text-[#10B981] bg-[#1C2421] border border-[#232D29] hover:border-[#10B981] transition-colors duration-150 cursor-pointer"
+                  <a
+                    href={downloadUrl}
+                    download={resolvedDownloadFilename}
+                    className="w-full min-h-[48px] px-5 py-3 rounded-[14px] bg-[var(--acc)] hover:bg-[var(--acc2)] text-[var(--ink)] font-display font-bold text-sm inline-flex items-center justify-center gap-2 transition-all duration-150 active:scale-[0.97]"
                   >
-                    Adjust & Re-export
-                  </button>
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
-    </>
-  );
+                    <Download className="w-4 h-4" />
+                    <span>
+                      Download {downloadInfo.isZip ? 'ZIP' : tool.id === 'pdf-to-word' ? 'Word' : 'PDF'}
+                    </span>
+                  </a>
 
-  return (
-    <div className="flex-1 w-full bg-[#0B0E0D] flex flex-col min-h-screen overflow-x-hidden">
-      <input
-        ref={fileInputRef}
-        type="file"
-        multiple={tool.multipleFiles}
-        accept={tool.acceptedTypes.join(',')}
-        onChange={(e) => handleFilesChange(e.target.files)}
-        className="hidden"
-      />
-
-      {/* Full-Window Drag-and-Drop Overlay */}
-      {isWindowDragging && (
-        <div className="fixed inset-0 z-50 bg-[#0B0E0D]/90 border-4 border-dashed border-[#10B981] flex flex-col items-center justify-center pointer-events-none p-6 text-center">
-          <div className="w-16 h-16 rounded-2xl bg-[#10B981] text-[#050807] flex items-center justify-center mb-3">
-            <UploadCloud className="w-8 h-8" />
-          </div>
-          <h2 className="text-2xl font-black text-[#10B981]">Drop files to load</h2>
-          <p className="text-sm text-[#D1D5DB] mt-1">Open directly in {tool.title}</p>
-        </div>
-      )}
-
-      {/* ==================== DESKTOP WORKSPACE TOP BAR (md+) ==================== */}
-      <header className="hidden md:flex sticky top-0 z-40 h-16 px-5 border-b border-[#232D29] bg-[#131816] items-center justify-between gap-4 shrink-0">
-        {/* Left: Brand Mark + Active Tool */}
-        <div className="flex items-center gap-3 min-w-0">
-          <Link to="/" className="flex items-center gap-2.5 group shrink-0">
-            <BrandShieldMark />
-            <span className="nav-brand-title text-base tracking-wider">
-              DOOM <span className="text-[#10B981]">PDF</span>
-            </span>
-          </Link>
-          <span className="text-[#2E3B36]">/</span>
-          <span className="text-xs font-bold text-[#D1D5DB] bg-[#1C2421] border border-[#232D29] px-2.5 py-1 rounded-lg truncate">
-            {tool.title}
-          </span>
-        </div>
-
-        {/* Center: Active Document Name & Page Indicator */}
-        <div className="flex items-center gap-2.5 min-w-0 max-w-md">
-          <FileText className="w-4 h-4 text-[#10B981] shrink-0" />
-          <span className="text-xs font-medium text-[#F9FAFB] truncate" title={activeDocLabel}>
-            {activeDocLabel}
-          </span>
-          {activePageInfo && activePageInfo.total > 0 && (
-            <span className="text-[11px] font-mono font-bold text-[#34D399] bg-[#1C2421] border border-[#232D29] px-2 py-0.5 rounded-md shrink-0">
-              Page {activePageInfo.current} / {activePageInfo.total}
-            </span>
-          )}
-        </div>
-
-        {/* Right: Upload, Convert, Export/Download */}
-        <div className="flex items-center gap-2 shrink-0">
-          <button
-            type="button"
-            onClick={triggerUpload}
-            className="h-9 px-3 rounded-lg bg-[#0B0E0D] border border-[#232D29] hover:border-[#10B981] text-xs font-bold text-[#D1D5DB] hover:text-[#10B981] inline-flex items-center gap-1.5 transition-colors duration-150 cursor-pointer"
-          >
-            <Upload className="w-3.5 h-3.5" />
-            <span>Upload</span>
-          </button>
-
-          <div className="relative" ref={convertDropdownRef}>
-            <button
-              type="button"
-              onClick={() => setIsConvertOpen((v) => !v)}
-              className="h-9 px-3 rounded-lg bg-[#0B0E0D] border border-[#232D29] hover:border-[#10B981] text-xs font-bold text-[#D1D5DB] hover:text-[#10B981] inline-flex items-center gap-1.5 transition-colors duration-150 cursor-pointer"
-            >
-              <ArrowLeftRight className="w-3.5 h-3.5 text-[#10B981]" />
-              <span>Convert</span>
-            </button>
-
-            {isConvertOpen && (
-              <div className="absolute right-0 mt-2 w-56 bg-[#131816] border border-[#232D29] rounded-xl shadow-lg p-1.5 z-50 space-y-0.5">
-                {renderGroupTools(convertGroup, handleToolSwitch)}
-              </div>
-            )}
-          </div>
-
-          {stage === 'download' && downloadUrl && downloadInfo ? (
-            <div className="flex items-center gap-2">
-              {isPdfOutput && (
-                <button
-                  type="button"
-                  onClick={handleEditOutputPdf}
-                  className="ui-interactive h-9 px-3.5 rounded-lg bg-[#1C2421] hover:bg-[#232D29] border border-[#10B981]/60 text-[#10B981] text-xs font-bold inline-flex items-center gap-1.5 transition-colors duration-150 cursor-pointer"
-                >
-                  <PenLine className="w-3.5 h-3.5" />
-                  <span>Edit PDF</span>
-                </button>
-              )}
-              <a
-                href={downloadUrl}
-                download={resolvedDownloadFilename}
-                className="ui-interactive h-9 px-4 rounded-lg bg-[#10B981] hover:bg-[#059669] text-[#050807] text-xs font-black inline-flex items-center gap-1.5 transition-colors duration-150 cursor-pointer"
-              >
-                <Download className="w-3.5 h-3.5" />
-                <span>Download</span>
-              </a>
-            </div>
-          ) : (
-            <div className="flex items-center gap-2">
-              {stage === 'editor' && (
-                <EditableFileName
-                  stem={customFileStem}
-                  extension=".pdf"
-                  onChange={setCustomFileStem}
-                  compact
-                  inputWidthClass="w-28 lg:w-40"
-                />
-              )}
-              <button
-                type="button"
-                disabled={isProcessing}
-                onClick={handlePrimaryExport}
-                className="ui-interactive h-9 px-4 rounded-lg bg-[#10B981] hover:bg-[#059669] text-[#050807] text-xs font-black inline-flex items-center gap-1.5 transition-colors duration-150 disabled:opacity-50 cursor-pointer"
-              >
-                {isProcessing ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Download className="w-3.5 h-3.5" />}
-                <span>{getPrimaryActionLabel()}</span>
-              </button>
-            </div>
-          )}
-        </div>
-      </header>
-
-      {/* ==================== DESKTOP WORKSPACE BODY (md+) ==================== */}
-      <div className="hidden md:flex flex-1 min-h-0 flex-col lg:flex-row">
-        {/* Tablet Top Tool Strip (md only) */}
-        <div className="lg:hidden border-b border-[#232D29] bg-[#131816] px-4 py-2 flex items-center gap-2 overflow-x-auto">
-          {TOOLS_REGISTRY.map((item) => {
-            const active = item.slug === tool.slug;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => handleToolSwitch(item.slug)}
-                className={`px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap flex items-center gap-1.5 shrink-0 cursor-pointer transition-colors duration-150 ${
-                  active
-                    ? 'bg-[#10B981] text-[#050807] font-bold'
-                    : 'bg-[#0B0E0D] text-[#9CA3AF] border border-[#232D29] hover:text-[#F9FAFB]'
-                }`}
-              >
-                <ToolIcon name={item.icon} className="w-3.5 h-3.5" />
-                <span>{item.title}</span>
-              </button>
-            );
-          })}
-        </div>
-
-        {/* Desktop Left Tool Rail (lg+) */}
-        <aside className="hidden lg:flex w-60 xl:w-64 shrink-0 border-r border-[#232D29] bg-[#131816] flex-col justify-between p-3.5 overflow-y-auto">
-          <div className="space-y-5">
-            {WORKSPACE_TOOL_GROUPS.map((group) => (
-              <div key={group.id} className="space-y-1.5">
-                <div className="px-2.5 text-[10px] font-mono font-bold uppercase tracking-wider text-[#9CA3AF]">
-                  {group.label}
-                </div>
-                <div className="space-y-0.5">
-                  {renderGroupTools(group, handleToolSwitch)}
-                </div>
-              </div>
-            ))}
-          </div>
-
-          <div className="pt-4 mt-4 border-t border-[#232D29] px-2 text-[11px] text-[#6B7280] flex items-center justify-between">
-            <span>DOOM PDF</span>
-            <Link to="/" className="text-[#10B981] font-semibold hover:underline">
-              All Tools
-            </Link>
-          </div>
-        </aside>
-
-        {/* Center Canvas Viewport with Generous Breathing Room */}
-        <main className="flex-1 min-w-0 overflow-y-auto bg-[#0B0E0D] p-6 lg:p-10 flex flex-col">
-          {renderWorkspaceStage()}
-        </main>
-      </div>
-
-      {/* ==================== DEDICATED MOBILE VIEW (< 768px) ==================== */}
-      <div className="flex flex-col md:hidden min-h-screen bg-[#0B0E0D]">
-        {/* Compact Mobile Header (52px height) */}
-        <header className="sticky top-0 z-40 h-[52px] px-3 border-b border-[#232D29] bg-[#131816] flex items-center justify-between gap-2 shrink-0">
-          <Link to="/" className="flex items-center gap-2 min-h-[44px] pr-2 min-w-0">
-            <BrandShieldMark />
-            <div className="flex flex-col leading-none min-w-0">
-              <span className="nav-brand-title text-sm tracking-wider">
-                DOOM <span className="text-[#10B981]">PDF</span>
-              </span>
-              <span className="text-[10px] text-[#9CA3AF] truncate">{tool.title}</span>
-            </div>
-          </Link>
-
-          {stage === 'download' && downloadUrl && downloadInfo ? (
-            <div className="flex items-center gap-1.5 shrink-0">
-              {isPdfOutput && (
-                <button
-                  type="button"
-                  onClick={handleEditOutputPdf}
-                  className="ui-interactive min-h-[40px] px-3 rounded-lg bg-[#1C2421] border border-[#10B981]/60 text-[#10B981] text-xs font-bold inline-flex items-center gap-1"
-                >
-                  <PenLine className="w-3.5 h-3.5" />
-                  <span>Edit PDF</span>
-                </button>
-              )}
-              <a
-                href={downloadUrl}
-                download={resolvedDownloadFilename}
-                className="ui-interactive min-h-[40px] px-3.5 rounded-lg bg-[#10B981] text-[#050807] text-xs font-black inline-flex items-center gap-1.5"
-              >
-                <Download className="w-3.5 h-3.5" />
-                <span>Download</span>
-              </a>
-            </div>
-          ) : (
-            <button
-              type="button"
-              disabled={isProcessing}
-              onClick={handlePrimaryExport}
-              className="ui-interactive min-h-[40px] px-3.5 rounded-lg bg-[#10B981] text-[#050807] text-xs font-black inline-flex items-center gap-1.5 disabled:opacity-50 shrink-0 cursor-pointer"
-            >
-              {isProcessing ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Download className="w-3.5 h-3.5" />}
-              <span>{getPrimaryActionLabel()}</span>
-            </button>
-          )}
-        </header>
-
-        {/* Full-Width Distraction-Free Canvas Area */}
-        <main className="flex-1 w-full min-w-0 px-3 pt-3 pb-[calc(88px+env(safe-area-inset-bottom))] overflow-x-hidden flex flex-col">
-          {renderWorkspaceStage()}
-        </main>
-
-        {/* Floating Mobile Page Switcher Pill (Page X / Y) */}
-        {activePageInfo && activePageInfo.total > 0 && (
-          <div className="fixed left-1/2 -translate-x-1/2 bottom-[calc(68px+env(safe-area-inset-bottom))] z-30 flex items-center gap-1 bg-[#131816] border border-[#2E3B36] rounded-full px-1.5 py-1 shadow-md">
-            <button
-              type="button"
-              disabled={activePageInfo.current <= 1}
-              onClick={() => (stage === 'editor' ? editorRef.current?.prevPage() : previewRef.current?.prevPage())}
-              className="min-h-[36px] min-w-[36px] rounded-full flex items-center justify-center text-[#D1D5DB] disabled:opacity-30"
-              aria-label="Previous page"
-            >
-              <ChevronLeft className="w-4 h-4" />
-            </button>
-            <span className="px-2 text-xs font-mono font-bold text-[#F9FAFB] whitespace-nowrap">
-              Page {activePageInfo.current} / {activePageInfo.total}
-            </span>
-            <button
-              type="button"
-              disabled={activePageInfo.current >= activePageInfo.total}
-              onClick={() => (stage === 'editor' ? editorRef.current?.nextPage() : previewRef.current?.nextPage())}
-              className="min-h-[36px] min-w-[36px] rounded-full flex items-center justify-center text-[#D1D5DB] disabled:opacity-30"
-              aria-label="Next page"
-            >
-              <ChevronRight className="w-4 h-4" />
-            </button>
-          </div>
-        )}
-
-        {/* Mobile Bottom Sheet Backdrop & Drawer (only when tapped) */}
-        {mobileSheetTab && (
-          <>
-            <div
-              onClick={() => setMobileSheetTab(null)}
-              className="fixed inset-0 z-40 bg-black/55"
-            />
-            <div className="fixed inset-x-0 bottom-[calc(58px+env(safe-area-inset-bottom))] z-50 bg-[#131816] border-t border-[#2E3B36] rounded-t-2xl max-h-[54vh] overflow-y-auto p-4 space-y-4">
-              <div className="flex items-center justify-between border-b border-[#232D29] pb-2.5">
-                <span className="text-xs font-brand font-bold uppercase tracking-wider text-[#10B981]">
-                  {mobileSheetTab === 'convert' && 'Convert Tools'}
-                  {mobileSheetTab === 'edit' && (stage === 'editor' ? 'Editor Controls' : 'Edit & Redact Tools')}
-                  {mobileSheetTab === 'pages' && 'Page Tools & View'}
-                  {mobileSheetTab === 'export' && 'Export & File Actions'}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => setMobileSheetTab(null)}
-                  className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-lg text-[#9CA3AF] hover:text-[#F9FAFB]"
-                  aria-label="Close sheet"
-                >
-                  <X className="w-5 h-5" />
-                </button>
-              </div>
-
-              {mobileSheetTab === 'convert' && (
-                <div className="space-y-1.5">
-                  {renderGroupTools(convertGroup, handleToolSwitch)}
-                </div>
-              )}
-
-              {mobileSheetTab === 'edit' && (
-                <div className="space-y-4">
-                  {stage === 'editor' && (
-                    <div className="grid grid-cols-3 gap-2">
-                      <button
-                        type="button"
-                        onClick={() => { editorRef.current?.setActiveTool('select'); setMobileSheetTab(null); }}
-                        className={`min-h-[44px] px-2 rounded-xl border text-xs font-bold flex flex-col items-center justify-center gap-1 ${
-                          editorState.activeTool === 'select' ? 'bg-[#1C2421] border-[#10B981] text-[#10B981]' : 'bg-[#0B0E0D] border-[#232D29] text-[#D1D5DB]'
-                        }`}
-                      >
-                        <MousePointer className="w-4 h-4" />
-                        <span>Select</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => { editorRef.current?.setActiveTool('add-text'); setMobileSheetTab(null); }}
-                        className={`min-h-[44px] px-2 rounded-xl border text-xs font-bold flex flex-col items-center justify-center gap-1 ${
-                          editorState.activeTool === 'add-text' ? 'bg-[#10B981] border-[#10B981] text-[#050807]' : 'bg-[#0B0E0D] border-[#232D29] text-[#D1D5DB]'
-                        }`}
-                      >
-                        <Type className="w-4 h-4" />
-                        <span>Add Text</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => { setMobileSheetTab(null); editorRef.current?.openSignatureModal(); }}
-                        className="min-h-[44px] px-2 rounded-xl border border-[#232D29] bg-[#0B0E0D] text-[#D1D5DB] text-xs font-bold flex flex-col items-center justify-center gap-1"
-                      >
-                        <PenTool className="w-4 h-4 text-[#10B981]" />
-                        <span>Sign</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => { setMobileSheetTab(null); editorRef.current?.triggerImageUpload(); }}
-                        className="min-h-[44px] px-2 rounded-xl border border-[#232D29] bg-[#0B0E0D] text-[#D1D5DB] text-xs font-bold flex flex-col items-center justify-center gap-1"
-                      >
-                        <ImageIcon className="w-4 h-4 text-[#10B981]" />
-                        <span>Image</span>
-                      </button>
-                      <button
-                        type="button"
-                        disabled={!editorState.canUndo}
-                        onClick={() => editorRef.current?.undo()}
-                        className="min-h-[44px] px-2 rounded-xl border border-[#232D29] bg-[#0B0E0D] text-[#D1D5DB] disabled:opacity-30 text-xs font-bold flex flex-col items-center justify-center gap-1"
-                      >
-                        <Undo2 className="w-4 h-4" />
-                        <span>Undo</span>
-                      </button>
-                      <button
-                        type="button"
-                        disabled={!editorState.canRedo}
-                        onClick={() => editorRef.current?.redo()}
-                        className="min-h-[44px] px-2 rounded-xl border border-[#232D29] bg-[#0B0E0D] text-[#D1D5DB] disabled:opacity-30 text-xs font-bold flex flex-col items-center justify-center gap-1"
-                      >
-                        <Redo2 className="w-4 h-4" />
-                        <span>Redo</span>
-                      </button>
-                    </div>
-                  )}
-                  <div className="space-y-1.5">
-                    {renderGroupTools(editGroup, handleToolSwitch)}
-                  </div>
-                </div>
-              )}
-
-              {mobileSheetTab === 'pages' && (
-                <div className="space-y-4">
-                  {(stage === 'editor' || (stage === 'download' && previewState.fileType === 'pdf')) && (
-                    <div className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-[#0B0E0D] border border-[#232D29]">
-                      <span className="text-xs font-bold text-[#D1D5DB]">Zoom</span>
-                      <div className="flex items-center gap-2">
-                        <button
-                          type="button"
-                          onClick={() => (stage === 'editor' ? editorRef.current?.zoomOut() : previewRef.current?.zoomOut())}
-                          className="min-h-[40px] min-w-[40px] rounded-lg bg-[#1C2421] border border-[#232D29] flex items-center justify-center text-[#F9FAFB]"
-                          aria-label="Zoom out"
-                        >
-                          <ZoomOut className="w-4 h-4" />
-                        </button>
-                        <span className="text-xs font-mono font-bold text-[#10B981] w-12 text-center">
-                          {stage === 'editor' ? editorState.zoom : previewState.zoom}%
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => (stage === 'editor' ? editorRef.current?.zoomIn() : previewRef.current?.zoomIn())}
-                          className="min-h-[40px] min-w-[40px] rounded-lg bg-[#1C2421] border border-[#232D29] flex items-center justify-center text-[#F9FAFB]"
-                          aria-label="Zoom in"
-                        >
-                          <ZoomIn className="w-4 h-4" />
-                        </button>
-                      </div>
-                    </div>
-                  )}
-                  <div className="space-y-1.5">
-                    {renderGroupTools(pagesGroup, handleToolSwitch)}
-                  </div>
-                </div>
-              )}
-
-              {mobileSheetTab === 'export' && (
-                <div className="space-y-3">
-                  <div className="p-3 rounded-xl bg-[#0B0E0D] border border-[#232D29] flex items-center justify-between text-xs">
-                    <span className="text-[#9CA3AF]">Active File</span>
-                    <span className="font-mono font-semibold text-[#F9FAFB] truncate max-w-[200px]">{activeDocLabel}</span>
-                  </div>
-
-                  <div className="grid grid-cols-2 gap-2">
+                  {isPdfOutput && (
                     <button
                       type="button"
-                      onClick={() => { setMobileSheetTab(null); triggerUpload(); }}
-                      className="min-h-[44px] px-3 rounded-xl bg-[#1C2421] border border-[#232D29] text-xs font-bold text-[#F9FAFB] flex items-center justify-center gap-1.5"
+                      onClick={handleEditOutputPdf}
+                      className="w-full min-h-[44px] px-4 py-2.5 rounded-[14px] bg-[var(--s2)] border border-[var(--line)] hover:border-[var(--acc)] text-[var(--tx)] font-semibold text-xs inline-flex items-center justify-center gap-2 transition-colors duration-150 cursor-pointer"
                     >
-                      <Upload className="w-4 h-4 text-[#10B981]" />
-                      <span>Upload New</span>
+                      <PenLine className="w-3.5 h-3.5 text-[var(--acc)]" />
+                      <span>Edit PDF</span>
                     </button>
+                  )}
+
+                  <div className="pt-1 text-center">
                     <button
                       type="button"
                       onClick={handleReset}
-                      className="min-h-[44px] px-3 rounded-xl bg-[#1C2421] border border-[#232D29] text-xs font-bold text-[#9CA3AF] flex items-center justify-center gap-1.5"
+                      className="text-xs font-medium text-[var(--mu)] hover:text-[var(--tx)] underline underline-offset-4 cursor-pointer"
                     >
-                      <RotateCcw className="w-4 h-4" />
-                      <span>Reset</span>
+                      Start over
                     </button>
                   </div>
-
-                  {(stage === 'editor' || (stage === 'download' && downloadInfo)) && (
-                    <EditableFileName
-                      stem={customFileStem}
-                      extension={stage === 'download' ? outputExt : '.pdf'}
-                      onChange={setCustomFileStem}
-                    />
-                  )}
-
-                  {stage === 'download' && downloadUrl && downloadInfo ? (
-                    <a
-                      href={downloadUrl}
-                      download={resolvedDownloadFilename}
-                      className="ui-interactive w-full min-h-[48px] rounded-xl bg-[#10B981] text-[#050807] text-sm font-black flex items-center justify-center gap-2"
-                    >
-                      <Download className="w-4 h-4" />
-                      <span className="truncate">Download {resolvedDownloadFilename}</span>
-                    </a>
-                  ) : (
-                    <button
-                      type="button"
-                      disabled={isProcessing}
-                      onClick={handlePrimaryExport}
-                      className="ui-interactive w-full min-h-[48px] rounded-xl bg-[#10B981] text-[#050807] text-sm font-black flex items-center justify-center gap-2 disabled:opacity-50"
-                    >
-                      {isProcessing ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />}
-                      <span>{getPrimaryActionLabel()}</span>
-                    </button>
-                  )}
                 </div>
-              )}
-            </div>
-          </>
-        )}
+              </div>
+            ) : (
+              <div className="space-y-5">
+                <div className="flex items-center justify-between border-b border-[var(--line)] pb-3">
+                  <h2 className="font-display font-bold text-base text-[var(--tx)]">Options</h2>
+                  <button
+                    type="button"
+                    onClick={handleReset}
+                    className="text-xs font-medium text-[var(--mu)] hover:text-[var(--acc)] cursor-pointer"
+                  >
+                    Clear
+                  </button>
+                </div>
 
-        {/* Fixed Bottom Navigation Dock (44px+ touch targets, safe-area aware) */}
-        <nav className="fixed bottom-0 inset-x-0 z-50 bg-[#131816] border-t border-[#232D29] px-2 pt-1 pb-[max(0.25rem,env(safe-area-inset-bottom))] grid grid-cols-4 gap-1">
-          <button
-            type="button"
-            onClick={() => toggleSheetTab('convert')}
-            className={`min-h-[48px] rounded-xl flex flex-col items-center justify-center gap-0.5 text-[10px] font-bold transition-colors duration-150 ${
-              mobileSheetTab === 'convert' ? 'bg-[#1C2421] text-[#10B981]' : 'text-[#9CA3AF]'
-            }`}
-          >
-            <ArrowLeftRight className="w-5 h-5" />
-            <span>Convert</span>
-          </button>
+                <ToolConfigPanel
+                  tool={tool}
+                  files={files}
+                  configState={configState}
+                  setConfigState={setConfigState}
+                  renderPart="options"
+                />
 
-          <button
-            type="button"
-            onClick={() => toggleSheetTab('edit')}
-            className={`min-h-[48px] rounded-xl flex flex-col items-center justify-center gap-0.5 text-[10px] font-bold transition-colors duration-150 ${
-              mobileSheetTab === 'edit' ? 'bg-[#1C2421] text-[#10B981]' : 'text-[#9CA3AF]'
-            }`}
-          >
-            <PenTool className="w-5 h-5" />
-            <span>Edit</span>
-          </button>
+                <div className="space-y-3 pt-1">
+                  <button
+                    type="button"
+                    disabled={isProcessing || (tool.id === 'protect-pdf' && !configState.password)}
+                    onClick={() => handleStartProcess()}
+                    className="w-full min-h-[48px] px-5 py-3.5 rounded-[14px] bg-[var(--acc)] hover:bg-[var(--acc2)] text-[var(--ink)] font-display font-bold text-sm transition-all duration-150 active:scale-[0.97] disabled:opacity-45 disabled:pointer-events-none cursor-pointer"
+                  >
+                    {tool.title} ({fileCountLabel})
+                  </button>
 
-          <button
-            type="button"
-            onClick={() => toggleSheetTab('pages')}
-            className={`min-h-[48px] rounded-xl flex flex-col items-center justify-center gap-0.5 text-[10px] font-bold transition-colors duration-150 ${
-              mobileSheetTab === 'pages' ? 'bg-[#1C2421] text-[#10B981]' : 'text-[#9CA3AF]'
-            }`}
-          >
-            <Layers className="w-5 h-5" />
-            <span>Pages</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => toggleSheetTab('export')}
-            className={`min-h-[48px] rounded-xl flex flex-col items-center justify-center gap-0.5 text-[10px] font-bold transition-colors duration-150 ${
-              mobileSheetTab === 'export' ? 'bg-[#1C2421] text-[#10B981]' : 'text-[#9CA3AF]'
-            }`}
-          >
-            <Download className="w-5 h-5" />
-            <span>Export</span>
-          </button>
-        </nav>
-      </div>
+                  <div className="flex items-center justify-center gap-2 text-[11px] text-[var(--mu)]">
+                    <span className="w-1.5 h-1.5 rounded-full bg-[var(--acc)] motion-safe:animate-pulse shrink-0" />
+                    <span>Processed on your device</span>
+                  </div>
+                </div>
+              </div>
+            )}
+          </aside>
+        </div>
+      )}
     </div>
   );
 }

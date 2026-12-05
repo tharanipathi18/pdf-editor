@@ -870,16 +870,16 @@ const VisualPdfEditor = forwardRef(function VisualPdfEditor(
         className="hidden"
       />
 
-      {/* Desktop Action & Formatting Toolbar */}
-      <div className="hidden md:block w-full max-w-5xl bg-[#131816] border border-[#232D29] rounded-xl p-3 space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center flex-wrap gap-2">
-            <div className="flex items-center gap-1 border-r border-[#232D29] pr-2">
+      {/* Pill Tool Chips Toolbar (Desktop & Mobile) */}
+      <div className="w-full max-w-5xl bg-[var(--s)] border border-[var(--line)] rounded-[18px] p-3 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2.5">
+          <div className="flex items-center flex-wrap gap-1.5">
+            <div className="flex items-center gap-1 border-r border-[var(--line)] pr-2 mr-0.5">
               <button
                 type="button"
                 disabled={undoStack.length === 0}
                 onClick={handleUndo}
-                className="h-9 w-9 rounded-lg bg-[#0B0E0D] border border-[#232D29] hover:border-[#10B981] text-[#9CA3AF] hover:text-[#10B981] flex items-center justify-center disabled:opacity-25 disabled:pointer-events-none cursor-pointer transition-colors duration-150"
+                className="h-9 w-9 rounded-[99px] bg-[var(--s2)] border border-[var(--line)] hover:border-[var(--acc)] text-[var(--mu)] hover:text-[var(--tx)] flex items-center justify-center disabled:opacity-25 disabled:pointer-events-none cursor-pointer transition-colors duration-150"
                 title="Undo (Ctrl+Z)"
               >
                 <Undo2 className="w-4 h-4" />
@@ -888,7 +888,7 @@ const VisualPdfEditor = forwardRef(function VisualPdfEditor(
                 type="button"
                 disabled={redoStack.length === 0}
                 onClick={handleRedo}
-                className="h-9 w-9 rounded-lg bg-[#0B0E0D] border border-[#232D29] hover:border-[#10B981] text-[#9CA3AF] hover:text-[#10B981] flex items-center justify-center disabled:opacity-25 disabled:pointer-events-none cursor-pointer transition-colors duration-150"
+                className="h-9 w-9 rounded-[99px] bg-[var(--s2)] border border-[var(--line)] hover:border-[var(--acc)] text-[var(--mu)] hover:text-[var(--tx)] flex items-center justify-center disabled:opacity-25 disabled:pointer-events-none cursor-pointer transition-colors duration-150"
                 title="Redo (Ctrl+Y)"
               >
                 <Redo2 className="w-4 h-4" />
@@ -898,10 +898,10 @@ const VisualPdfEditor = forwardRef(function VisualPdfEditor(
             <button
               type="button"
               onClick={() => setActiveTool('select')}
-              className={`h-9 px-3 rounded-lg border text-xs font-bold flex items-center gap-1.5 transition-colors duration-150 cursor-pointer ${
+              className={`h-9 px-3.5 rounded-[99px] border text-xs font-semibold inline-flex items-center gap-1.5 transition-colors duration-150 cursor-pointer ${
                 activeTool === 'select'
-                  ? 'bg-[#1C2421] text-[#10B981] border-[#10B981]'
-                  : 'bg-[#0B0E0D] border-[#232D29] text-[#9CA3AF] hover:text-[#F9FAFB] hover:border-[#10B981]'
+                  ? 'bg-[var(--tx)] text-[#0B0B0C] border-[var(--tx)]'
+                  : 'bg-[var(--s2)] border-[var(--line)] text-[var(--mu)] hover:text-[var(--tx)]'
               }`}
             >
               <MousePointer className="w-3.5 h-3.5" />
@@ -911,42 +911,42 @@ const VisualPdfEditor = forwardRef(function VisualPdfEditor(
             <button
               type="button"
               onClick={() => setActiveTool(activeTool === 'add-text' ? 'select' : 'add-text')}
-              className={`h-9 px-3 rounded-lg border text-xs font-bold flex items-center gap-1.5 transition-colors duration-150 cursor-pointer ${
+              className={`h-9 px-3.5 rounded-[99px] border text-xs font-semibold inline-flex items-center gap-1.5 transition-colors duration-150 cursor-pointer ${
                 activeTool === 'add-text'
-                  ? 'bg-[#10B981] text-[#050807] border-[#10B981]'
-                  : 'bg-[#0B0E0D] border-[#232D29] text-[#D1D5DB] hover:border-[#10B981] hover:text-[#10B981]'
+                  ? 'bg-[var(--acc)] text-[var(--ink)] border-[var(--acc)]'
+                  : 'bg-[var(--s2)] border-[var(--line)] text-[var(--mu)] hover:text-[var(--tx)]'
               }`}
             >
               <Type className="w-3.5 h-3.5" />
-              <span>{activeTool === 'add-text' ? 'Click Canvas' : 'Add Text'}</span>
+              <span>{activeTool === 'add-text' ? 'Tap Canvas' : 'Add Text'}</span>
             </button>
 
             <button
               type="button"
               onClick={() => setIsSigModalOpen(true)}
-              className="h-9 px-3 rounded-lg bg-[#0B0E0D] border border-[#232D29] hover:border-[#10B981] hover:text-[#10B981] text-xs font-bold text-[#D1D5DB] flex items-center gap-1.5 transition-colors duration-150 cursor-pointer"
+              className="h-9 px-3.5 rounded-[99px] bg-[var(--s2)] border border-[var(--line)] hover:border-[var(--acc)] text-xs font-semibold text-[var(--mu)] hover:text-[var(--tx)] inline-flex items-center gap-1.5 transition-colors duration-150 cursor-pointer"
             >
-              <PenTool className="w-3.5 h-3.5 text-[#10B981]" />
+              <PenTool className="w-3.5 h-3.5 text-[var(--acc)]" />
               <span>Signature</span>
             </button>
 
             <button
               type="button"
               onClick={() => imageInputRef.current && imageInputRef.current.click()}
-              className="h-9 px-3 rounded-lg bg-[#0B0E0D] border border-[#232D29] hover:border-[#10B981] hover:text-[#10B981] text-xs font-bold text-[#D1D5DB] flex items-center gap-1.5 transition-colors duration-150 cursor-pointer"
+              className="h-9 px-3.5 rounded-[99px] bg-[var(--s2)] border border-[var(--line)] hover:border-[var(--acc)] text-xs font-semibold text-[var(--mu)] hover:text-[var(--tx)] inline-flex items-center gap-1.5 transition-colors duration-150 cursor-pointer"
             >
-              <ImageIcon className="w-3.5 h-3.5 text-[#10B981]" />
+              <ImageIcon className="w-3.5 h-3.5 text-[var(--acc)]" />
               <span>Image</span>
             </button>
           </div>
 
           <div className="flex items-center gap-2">
-            <div className="flex items-center gap-1 text-xs font-bold text-[#D1D5DB] px-2 py-1 bg-[#0B0E0D] border border-[#232D29] rounded-lg">
+            <div className="flex items-center gap-1 text-xs font-mono font-semibold text-[var(--tx)] px-2 py-1 bg-[var(--bg)] border border-[var(--line)] rounded-[99px]">
               <button
                 type="button"
                 disabled={zoom <= 50}
                 onClick={() => setZoom((z) => Math.max(50, z - 15))}
-                className="p-1 rounded hover:bg-[#1C2421] text-[#9CA3AF] hover:text-[#10B981] disabled:opacity-30 cursor-pointer transition-colors duration-150"
+                className="p-1 rounded-full hover:bg-[var(--s2)] text-[var(--mu)] hover:text-[var(--tx)] disabled:opacity-30 cursor-pointer"
                 title="Zoom Out"
               >
                 <ZoomOut className="w-3.5 h-3.5" />
@@ -954,8 +954,8 @@ const VisualPdfEditor = forwardRef(function VisualPdfEditor(
               <button
                 type="button"
                 onClick={() => setZoom(100)}
-                className="font-mono text-[11px] px-1 hover:text-[#10B981] cursor-pointer"
-                title="Reset zoom to 100%"
+                className="text-[11px] px-1 hover:text-[var(--acc)] cursor-pointer"
+                title="Reset zoom"
               >
                 {zoom}%
               </button>
@@ -963,7 +963,7 @@ const VisualPdfEditor = forwardRef(function VisualPdfEditor(
                 type="button"
                 disabled={zoom >= 200}
                 onClick={() => setZoom((z) => Math.min(200, z + 15))}
-                className="p-1 rounded hover:bg-[#1C2421] text-[#9CA3AF] hover:text-[#10B981] disabled:opacity-30 cursor-pointer transition-colors duration-150"
+                className="p-1 rounded-full hover:bg-[var(--s2)] text-[var(--mu)] hover:text-[var(--tx)] disabled:opacity-30 cursor-pointer"
                 title="Zoom In"
               >
                 <ZoomIn className="w-3.5 h-3.5" />
@@ -971,87 +971,45 @@ const VisualPdfEditor = forwardRef(function VisualPdfEditor(
             </div>
 
             {totalPages > 1 && (
-              <div className="flex items-center gap-1.5 text-xs font-bold text-[#D1D5DB] px-2.5 py-1 bg-[#0B0E0D] border border-[#232D29] rounded-lg">
+              <div className="flex items-center gap-1 text-xs font-mono font-semibold text-[var(--tx)] px-2.5 py-1 bg-[var(--bg)] border border-[var(--line)] rounded-[99px]">
                 <button
                   type="button"
                   disabled={currentPage <= 1}
                   onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
-                  className="p-1 rounded hover:bg-[#1C2421] text-[#9CA3AF] hover:text-[#F9FAFB] disabled:opacity-30 disabled:pointer-events-none cursor-pointer"
+                  className="p-0.5 rounded-full hover:bg-[var(--s2)] text-[var(--mu)] hover:text-[var(--tx)] disabled:opacity-30 disabled:pointer-events-none cursor-pointer"
                   title="Previous page"
                 >
                   <ChevronLeft className="w-4 h-4" />
                 </button>
-                <span className="font-mono">
+                <span>
                   {currentPage} / {totalPages}
                 </span>
                 <button
                   type="button"
                   disabled={currentPage >= totalPages}
                   onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
-                  className="p-1 rounded hover:bg-[#1C2421] text-[#9CA3AF] hover:text-[#F9FAFB] disabled:opacity-30 disabled:pointer-events-none cursor-pointer"
+                  className="p-0.5 rounded-full hover:bg-[var(--s2)] text-[var(--mu)] hover:text-[var(--tx)] disabled:opacity-30 disabled:pointer-events-none cursor-pointer"
                   title="Next page"
                 >
                   <ChevronRight className="w-4 h-4" />
                 </button>
               </div>
             )}
-
-            {!hideActionButtons && (
-              <EditableFileName
-                stem={effectiveFileStem}
-                extension=".pdf"
-                onChange={handleFileStemChange}
-                compact
-                inputWidthClass="w-24 sm:w-36"
-              />
-            )}
-
-            {!hideActionButtons && onCancel && (
-              <button
-                type="button"
-                disabled={isProcessing}
-                onClick={onCancel}
-                className="h-9 px-3 rounded-lg text-xs font-bold text-[#9CA3AF] hover:text-[#F9FAFB] hover:bg-[#1C2421] transition-colors duration-150 cursor-pointer"
-              >
-                Cancel
-              </button>
-            )}
-
-            {!hideActionButtons && (
-              <button
-                type="button"
-                disabled={isProcessing}
-                onClick={handleSaveDocument}
-                className="ui-interactive h-9 px-4 rounded-lg font-bold text-xs bg-[#10B981] hover:bg-[#059669] text-[#050807] flex items-center gap-1.5 disabled:opacity-50 cursor-pointer"
-              >
-                {isProcessing ? (
-                  <>
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                    <span>Applying...</span>
-                  </>
-                ) : (
-                  <>
-                    <Download className="w-3.5 h-3.5" />
-                    <span>{isEditTextTool ? 'Apply & Download' : 'Save PDF'}</span>
-                  </>
-                )}
-              </button>
-            )}
           </div>
         </div>
 
         {/* Desktop Formatting Bar for Added Text */}
         {selectedElement && selectedElement.type === 'added-text' && (
-          <div className="pt-2.5 border-t border-[#232D29] flex flex-wrap items-center gap-2.5 bg-[#0B0E0D] p-2.5 rounded-lg">
-            <span className="text-xs font-bold text-[#F9FAFB] flex items-center gap-1.5 shrink-0">
-              <Type className="w-3.5 h-3.5 text-[#10B981]" />
+          <div className="pt-2.5 border-t border-[var(--line)] flex flex-wrap items-center gap-2.5 bg-[var(--bg)] p-2.5 rounded-[14px]">
+            <span className="text-xs font-semibold text-[var(--tx)] flex items-center gap-1.5 shrink-0">
+              <Type className="w-3.5 h-3.5 text-[var(--acc)]" />
               Format:
             </span>
 
             <select
               value={selectedElement.fontFamily || 'sans'}
               onChange={(e) => updateSelectedElement({ fontFamily: e.target.value })}
-              className="h-8 px-2.5 rounded-lg border border-[#232D29] text-xs bg-[#131816] text-[#F9FAFB] font-medium focus:outline-none focus:border-[#10B981] cursor-pointer"
+              className="h-8 px-2.5 rounded-[10px] border border-[var(--line)] text-xs bg-[var(--s)] text-[var(--tx)] font-medium focus:outline-none focus:border-[var(--acc)] cursor-pointer"
             >
               {FONT_FAMILIES.map((f) => (
                 <option key={f.value} value={f.value}>
@@ -1063,7 +1021,7 @@ const VisualPdfEditor = forwardRef(function VisualPdfEditor(
             <select
               value={Math.round(selectedElement.pdfFontSize || 12)}
               onChange={(e) => updateSelectedElement({ pdfFontSize: Number(e.target.value) })}
-              className="h-8 px-2.5 rounded-lg border border-[#232D29] text-xs bg-[#131816] text-[#F9FAFB] font-medium focus:outline-none focus:border-[#10B981] cursor-pointer"
+              className="h-8 px-2.5 rounded-[10px] border border-[var(--line)] text-xs bg-[var(--s)] text-[var(--tx)] font-medium focus:outline-none focus:border-[var(--acc)] cursor-pointer"
             >
               {FONT_SIZES.map((size) => (
                 <option key={size} value={size}>
@@ -1072,14 +1030,14 @@ const VisualPdfEditor = forwardRef(function VisualPdfEditor(
               ))}
             </select>
 
-            <div className="flex items-center gap-1 pl-2 border-l border-[#232D29]">
+            <div className="flex items-center gap-1 pl-2 border-l border-[var(--line)]">
               <button
                 type="button"
                 onClick={() => updateSelectedElement({ isBold: !selectedElement.isBold })}
-                className={`p-1.5 rounded-lg border transition-colors duration-150 cursor-pointer ${
+                className={`p-1.5 rounded-[10px] border transition-colors duration-150 cursor-pointer ${
                   selectedElement.isBold
-                    ? 'bg-[#10B981] text-[#050807] border-[#10B981]'
-                    : 'bg-[#131816] border-[#232D29] text-[#9CA3AF] hover:text-[#F9FAFB]'
+                    ? 'bg-[var(--acc)] text-[var(--ink)] border-[var(--acc)]'
+                    : 'bg-[var(--s)] border-[var(--line)] text-[var(--mu)] hover:text-[var(--tx)]'
                 }`}
                 title="Bold"
               >
@@ -1089,10 +1047,10 @@ const VisualPdfEditor = forwardRef(function VisualPdfEditor(
               <button
                 type="button"
                 onClick={() => updateSelectedElement({ isItalic: !selectedElement.isItalic })}
-                className={`p-1.5 rounded-lg border transition-colors duration-150 cursor-pointer ${
+                className={`p-1.5 rounded-[10px] border transition-colors duration-150 cursor-pointer ${
                   selectedElement.isItalic
-                    ? 'bg-[#10B981] text-[#050807] border-[#10B981]'
-                    : 'bg-[#131816] border-[#232D29] text-[#9CA3AF] hover:text-[#F9FAFB]'
+                    ? 'bg-[var(--acc)] text-[var(--ink)] border-[var(--acc)]'
+                    : 'bg-[var(--s)] border-[var(--line)] text-[var(--mu)] hover:text-[var(--tx)]'
                 }`}
                 title="Italic"
               >
@@ -1100,14 +1058,14 @@ const VisualPdfEditor = forwardRef(function VisualPdfEditor(
               </button>
             </div>
 
-            <div className="flex items-center gap-1.5 pl-2 border-l border-[#232D29]">
+            <div className="flex items-center gap-1.5 pl-2 border-l border-[var(--line)]">
               {TEXT_COLORS.map((c) => (
                 <button
                   key={c.value}
                   type="button"
                   onClick={() => updateSelectedElement({ color: c.value })}
                   className={`w-5 h-5 rounded-full border transition-transform duration-150 cursor-pointer ${
-                    selectedElement.color === c.value ? 'scale-110 ring-2 ring-[#10B981]' : 'border-[#232D29]'
+                    selectedElement.color === c.value ? 'scale-110 ring-2 ring-[var(--acc)]' : 'border-[var(--line)]'
                   }`}
                   style={{ backgroundColor: c.value }}
                   title={c.name}
@@ -1115,7 +1073,7 @@ const VisualPdfEditor = forwardRef(function VisualPdfEditor(
               ))}
 
               <label
-                className="relative flex items-center justify-center w-5 h-5 rounded-full border border-[#232D29] bg-[#131816] cursor-pointer overflow-hidden"
+                className="relative flex items-center justify-center w-5 h-5 rounded-full border border-[var(--line)] bg-[var(--s)] cursor-pointer overflow-hidden"
                 title="Custom Color"
               >
                 <input
@@ -1124,14 +1082,14 @@ const VisualPdfEditor = forwardRef(function VisualPdfEditor(
                   onChange={(e) => updateSelectedElement({ color: e.target.value })}
                   className="opacity-0 absolute inset-0 w-full h-full cursor-pointer"
                 />
-                <Pipette className="w-3 h-3 text-[#9CA3AF]" />
+                <Pipette className="w-3 h-3 text-[var(--mu)]" />
               </label>
             </div>
 
             <button
               type="button"
               onClick={() => handleDeleteElement(selectedElement.id)}
-              className="ml-auto inline-flex items-center gap-1 text-xs font-semibold text-red-400 hover:text-red-300 px-2 py-1 rounded-lg hover:bg-red-950/30 transition-colors duration-150 cursor-pointer"
+              className="ml-auto inline-flex items-center gap-1 text-xs font-semibold text-[var(--acc)] hover:text-[var(--acc2)] px-2 py-1 rounded-[10px] cursor-pointer"
               title="Remove added text"
             >
               <Trash2 className="w-3.5 h-3.5" />
@@ -1143,12 +1101,12 @@ const VisualPdfEditor = forwardRef(function VisualPdfEditor(
 
       {/* Mobile Tap-to-Edit Inline Formatting Pill */}
       {selectedElement && (selectedElement.type === 'existing-text' || selectedElement.type === 'added-text') && (
-        <div className="md:hidden w-full bg-[#131816] border border-[#232D29] rounded-xl p-2 flex items-center justify-between gap-2 overflow-x-auto">
+        <div className="md:hidden w-full bg-[var(--s)] border border-[var(--line)] rounded-[14px] p-2 flex items-center justify-between gap-2 overflow-x-auto">
           <div className="flex items-center gap-1.5 shrink-0">
             <select
               value={selectedElement.fontFamily || 'sans'}
               onChange={(e) => updateSelectedElement({ fontFamily: e.target.value })}
-              className="min-h-[38px] px-2 rounded-lg border border-[#232D29] text-xs bg-[#0B0E0D] text-[#F9FAFB]"
+              className="min-h-[38px] px-2 rounded-[10px] border border-[var(--line)] text-xs bg-[var(--bg)] text-[var(--tx)]"
             >
               {FONT_FAMILIES.map((f) => (
                 <option key={f.value} value={f.value}>{f.name}</option>
@@ -1157,18 +1115,18 @@ const VisualPdfEditor = forwardRef(function VisualPdfEditor(
             <button
               type="button"
               onClick={() => updateSelectedElement({ pdfFontSize: Math.max(6, Math.round((selectedElement.pdfFontSize || 11) - 1)) })}
-              className="min-h-[38px] min-w-[34px] rounded-lg border border-[#232D29] bg-[#0B0E0D] text-[#F9FAFB] flex items-center justify-center"
+              className="min-h-[38px] min-w-[34px] rounded-[10px] border border-[var(--line)] bg-[var(--bg)] text-[var(--tx)] flex items-center justify-center"
               aria-label="Decrease font size"
             >
               <Minus className="w-3.5 h-3.5" />
             </button>
-            <span className="text-xs font-mono text-[#F9FAFB] px-1">
+            <span className="text-xs font-mono text-[var(--tx)] px-1">
               {Math.round(selectedElement.pdfFontSize || 11)}pt
             </span>
             <button
               type="button"
               onClick={() => updateSelectedElement({ pdfFontSize: Math.min(72, Math.round((selectedElement.pdfFontSize || 11) + 1)) })}
-              className="min-h-[38px] min-w-[34px] rounded-lg border border-[#232D29] bg-[#0B0E0D] text-[#F9FAFB] flex items-center justify-center"
+              className="min-h-[38px] min-w-[34px] rounded-[10px] border border-[var(--line)] bg-[var(--bg)] text-[var(--tx)] flex items-center justify-center"
               aria-label="Increase font size"
             >
               <Plus className="w-3.5 h-3.5" />
@@ -1176,8 +1134,8 @@ const VisualPdfEditor = forwardRef(function VisualPdfEditor(
             <button
               type="button"
               onClick={() => updateSelectedElement({ isBold: !selectedElement.isBold })}
-              className={`min-h-[38px] min-w-[38px] rounded-lg border flex items-center justify-center ${
-                selectedElement.isBold ? 'bg-[#10B981] text-[#050807] border-[#10B981]' : 'bg-[#0B0E0D] border-[#232D29] text-[#9CA3AF]'
+              className={`min-h-[38px] min-w-[38px] rounded-[10px] border flex items-center justify-center ${
+                selectedElement.isBold ? 'bg-[var(--acc)] text-[var(--ink)] border-[var(--acc)]' : 'bg-[var(--bg)] border-[var(--line)] text-[var(--mu)]'
               }`}
               aria-label="Bold"
             >
@@ -1186,8 +1144,8 @@ const VisualPdfEditor = forwardRef(function VisualPdfEditor(
             <button
               type="button"
               onClick={() => updateSelectedElement({ isItalic: !selectedElement.isItalic })}
-              className={`min-h-[38px] min-w-[38px] rounded-lg border flex items-center justify-center ${
-                selectedElement.isItalic ? 'bg-[#10B981] text-[#050807] border-[#10B981]' : 'bg-[#0B0E0D] border-[#232D29] text-[#9CA3AF]'
+              className={`min-h-[38px] min-w-[38px] rounded-[10px] border flex items-center justify-center ${
+                selectedElement.isItalic ? 'bg-[var(--acc)] text-[var(--ink)] border-[var(--acc)]' : 'bg-[var(--bg)] border-[var(--line)] text-[var(--mu)]'
               }`}
               aria-label="Italic"
             >
@@ -1198,7 +1156,7 @@ const VisualPdfEditor = forwardRef(function VisualPdfEditor(
             <button
               type="button"
               onClick={() => handleResetParagraph(selectedElement.id)}
-              className="min-h-[38px] px-2.5 rounded-lg bg-[#1C2421] text-[#D1D5DB] text-xs font-bold flex items-center gap-1 shrink-0"
+              className="min-h-[38px] px-2.5 rounded-[10px] bg-[var(--s2)] text-[var(--tx)] text-xs font-semibold flex items-center gap-1 shrink-0"
             >
               <RotateCcw className="w-3.5 h-3.5" />
               <span>Reset</span>
@@ -1207,7 +1165,7 @@ const VisualPdfEditor = forwardRef(function VisualPdfEditor(
             <button
               type="button"
               onClick={() => handleDeleteElement(selectedElement.id)}
-              className="min-h-[38px] px-2.5 rounded-lg bg-red-950/40 text-red-300 text-xs font-bold flex items-center gap-1 shrink-0"
+              className="min-h-[38px] px-2.5 rounded-[10px] bg-[var(--s2)] text-[var(--acc)] text-xs font-semibold flex items-center gap-1 shrink-0"
             >
               <Trash2 className="w-3.5 h-3.5" />
               <span>Delete</span>
@@ -1216,48 +1174,53 @@ const VisualPdfEditor = forwardRef(function VisualPdfEditor(
         </div>
       )}
 
-      {/* Interactive PDF.js Canvas Workspace */}
-      <div className="w-full flex justify-center overflow-auto touch-pan-x touch-pan-y overscroll-contain p-4 sm:p-8 bg-[#0B0E0D] rounded-2xl border border-[#232D29] min-h-[420px] sm:min-h-[540px]">
-        <div
-          ref={canvasContainerRef}
-          onClick={handleCanvasClick}
-          className={`relative bg-white shadow-sm rounded-lg border border-[#232D29] select-none ${
-            activeTool === 'add-text' ? 'cursor-crosshair' : 'cursor-default'
-          }`}
-          style={{ width: 'fit-content' }}
-        >
-          {serverError && (
-            <div className="absolute inset-0 bg-[#0B0E0D]/95 z-30 flex flex-col items-center justify-center p-6 text-center space-y-3 rounded-lg">
-              <div className="w-12 h-12 rounded-2xl bg-red-500/10 border border-red-500/30 flex items-center justify-center text-red-400">
-                <AlertCircle className="w-6 h-6" />
+      {/* Interactive PDF.js Canvas Workspace with slightly tilted off-white sheet */}
+      <div className="w-full max-w-5xl flex justify-center overflow-auto touch-pan-x touch-pan-y overscroll-contain p-5 sm:p-10 bg-[var(--s)] rounded-[18px] border border-[var(--line)] min-h-[420px] sm:min-h-[540px]">
+        <div className="relative my-auto" style={{ width: 'fit-content' }}>
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0 rounded-[10px] bg-[#E8E2D6] -rotate-[1.1deg] border border-[#D4CEC2]"
+          />
+          <div
+            ref={canvasContainerRef}
+            onClick={handleCanvasClick}
+            className={`relative bg-[#FAF8F5] shadow-md rounded-[8px] border border-[#D8D2C6] select-none ${
+              activeTool === 'add-text' ? 'cursor-crosshair' : 'cursor-default'
+            }`}
+            style={{ width: 'fit-content' }}
+          >
+            {serverError && (
+              <div className="absolute inset-0 bg-[var(--bg)]/95 z-30 flex flex-col items-center justify-center p-6 text-center space-y-3 rounded-[8px]">
+                <div className="w-12 h-12 rounded-[14px] bg-[var(--s2)] border border-[var(--line)] flex items-center justify-center text-[var(--acc)]">
+                  <AlertCircle className="w-6 h-6" />
+                </div>
+                <h3 className="font-display text-base font-bold text-[var(--tx)]">Server Reconnecting</h3>
+                <p className="text-xs text-[var(--mu)] max-w-md">{serverError}</p>
+                <button
+                  type="button"
+                  onClick={loadDocumentAndLayout}
+                  className="min-h-[44px] mt-2 px-5 py-2.5 rounded-[14px] bg-[var(--acc)] hover:bg-[var(--acc2)] text-[var(--ink)] font-bold text-xs transition-colors duration-150 cursor-pointer"
+                >
+                  Retry Connection
+                </button>
               </div>
-              <h3 className="text-base font-bold text-[#F9FAFB]">Precision Server Offline</h3>
-              <p className="text-xs text-[#9CA3AF] max-w-md">{serverError}</p>
-              <button
-                type="button"
-                onClick={loadDocumentAndLayout}
-                className="min-h-[44px] mt-2 px-5 py-2.5 rounded-xl bg-[#10B981] hover:bg-[#059669] text-[#050807] font-bold text-xs transition-colors duration-150 cursor-pointer"
-              >
-                Retry Connection
-              </button>
-            </div>
-          )}
+            )}
 
-          {isLoadingPage && !serverError && (
-            <div className="absolute inset-0 bg-[#0B0E0D]/85 z-20 flex flex-col items-center justify-center text-xs text-[#9CA3AF] space-y-2 rounded-lg">
-              <Loader2 className="w-7 h-7 animate-spin text-[#10B981]" />
-              <span className="font-semibold text-[#F9FAFB] px-4 text-center">{statusMessage || 'Loading document...'}</span>
-            </div>
-          )}
+            {isLoadingPage && !serverError && (
+              <div className="absolute inset-0 bg-[var(--bg)]/85 z-20 flex flex-col items-center justify-center text-xs text-[var(--mu)] space-y-2 rounded-[8px]">
+                <Loader2 className="w-7 h-7 animate-spin text-[var(--acc)]" />
+                <span className="font-semibold text-[var(--tx)] px-4 text-center">{statusMessage || 'Loading document...'}</span>
+              </div>
+            )}
 
-          {isLoadingLayout && !isLoadingPage && !serverError && (
-            <div className="absolute top-3 right-3 z-30 flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#131816]/90 border border-[#2E3B36] text-[11px] font-semibold text-[#10B981] shadow-md pointer-events-none">
-              <Loader2 className="w-3 h-3 animate-spin" />
-              <span>Detecting paragraphs...</span>
-            </div>
-          )}
+            {isLoadingLayout && !isLoadingPage && !serverError && (
+              <div className="absolute top-3 right-3 z-30 flex items-center gap-1.5 px-2.5 py-1 rounded-[99px] bg-[var(--s)] border border-[var(--line)] text-[11px] font-semibold text-[var(--acc)] pointer-events-none">
+                <Loader2 className="w-3 h-3 animate-spin" />
+                <span>Detecting text...</span>
+              </div>
+            )}
 
-          <canvas ref={canvasRef} className="block rounded-lg" />
+            <canvas ref={canvasRef} className="block rounded-[8px]" />
 
           {currentPageElements.map((el) => {
             const isSelected = selectedId === el.id;
@@ -1292,11 +1255,11 @@ const VisualPdfEditor = forwardRef(function VisualPdfEditor(
                   }}
                   className={`group ${
                     isEditing
-                      ? 'ring-2 ring-[#10B981] rounded-[2px]'
+                      ? 'ring-2 ring-[var(--acc)] rounded-[2px]'
                       : hasBeenModified
-                        ? 'hover:outline hover:outline-1 hover:outline-dashed hover:outline-[#10B981] cursor-text rounded-[2px]'
+                        ? 'hover:outline hover:outline-1 hover:outline-dashed hover:outline-[var(--acc)] cursor-text rounded-[2px]'
                         : isEditMode
-                          ? 'hover:outline hover:outline-1 hover:outline-dashed hover:outline-[#10B981] cursor-text rounded-[2px]'
+                          ? 'hover:outline hover:outline-1 hover:outline-dashed hover:outline-[var(--acc)] cursor-text rounded-[2px]'
                           : ''
                   }`}
                 >
@@ -1313,12 +1276,12 @@ const VisualPdfEditor = forwardRef(function VisualPdfEditor(
                           : { bottom: 'calc(100% + 8px)' }),
                         zIndex: 60,
                       }}
-                      className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-[#131816] border border-[#2E3B36] shadow-xl text-[#F9FAFB] whitespace-nowrap"
+                      className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-[14px] bg-[var(--s)] border border-[var(--line)] shadow-xl text-[var(--tx)] whitespace-nowrap"
                     >
                       <select
                         value={el.fontFamily || 'sans'}
                         onChange={(e) => updateElementById(el.id, { fontFamily: e.target.value })}
-                        className="h-7 px-2 rounded-lg border border-[#232D29] bg-[#0B0E0D] text-[11px] font-semibold text-[#F9FAFB] focus:outline-none focus:border-[#10B981] cursor-pointer"
+                        className="h-7 px-2 rounded-[8px] border border-[var(--line)] bg-[var(--bg)] text-[11px] font-semibold text-[var(--tx)] focus:outline-none focus:border-[var(--acc)] cursor-pointer"
                         title="Font family"
                       >
                         {FONT_FAMILIES.map((f) => (
@@ -1328,7 +1291,7 @@ const VisualPdfEditor = forwardRef(function VisualPdfEditor(
                         ))}
                       </select>
 
-                      <div className="flex items-center gap-0.5 border-l border-[#232D29] pl-1.5">
+                      <div className="flex items-center gap-0.5 border-l border-[var(--line)] pl-1.5">
                         <button
                           type="button"
                           onClick={() =>
@@ -1336,12 +1299,12 @@ const VisualPdfEditor = forwardRef(function VisualPdfEditor(
                               pdfFontSize: Math.max(6, Math.round(((el.pdfFontSize || 11) - 1) * 10) / 10),
                             })
                           }
-                          className="h-7 w-6 rounded-md bg-[#0B0E0D] border border-[#232D29] hover:border-[#10B981] text-[#D1D5DB] flex items-center justify-center cursor-pointer"
+                          className="h-7 w-6 rounded-[8px] bg-[var(--bg)] border border-[var(--line)] hover:border-[var(--acc)] text-[var(--tx)] flex items-center justify-center cursor-pointer"
                           title="Decrease font size"
                         >
                           <Minus className="w-3 h-3" />
                         </button>
-                        <span className="font-mono text-[11px] font-bold px-1.5 text-[#D1D5DB] min-w-[36px] text-center">
+                        <span className="font-mono text-[11px] font-bold px-1.5 text-[var(--tx)] min-w-[36px] text-center">
                           {Math.round(el.pdfFontSize || 11)}pt
                         </span>
                         <button
@@ -1351,21 +1314,21 @@ const VisualPdfEditor = forwardRef(function VisualPdfEditor(
                               pdfFontSize: Math.min(72, Math.round(((el.pdfFontSize || 11) + 1) * 10) / 10),
                             })
                           }
-                          className="h-7 w-6 rounded-md bg-[#0B0E0D] border border-[#232D29] hover:border-[#10B981] text-[#D1D5DB] flex items-center justify-center cursor-pointer"
+                          className="h-7 w-6 rounded-[8px] bg-[var(--bg)] border border-[var(--line)] hover:border-[var(--acc)] text-[var(--tx)] flex items-center justify-center cursor-pointer"
                           title="Increase font size"
                         >
                           <Plus className="w-3 h-3" />
                         </button>
                       </div>
 
-                      <div className="flex items-center gap-1 border-l border-[#232D29] pl-1.5">
+                      <div className="flex items-center gap-1 border-l border-[var(--line)] pl-1.5">
                         <button
                           type="button"
                           onClick={() => updateElementById(el.id, { isBold: !el.isBold })}
-                          className={`h-7 w-7 rounded-md border flex items-center justify-center cursor-pointer transition-colors ${
+                          className={`h-7 w-7 rounded-[8px] border flex items-center justify-center cursor-pointer transition-colors ${
                             el.isBold
-                              ? 'bg-[#10B981] text-[#050807] border-[#10B981]'
-                              : 'bg-[#0B0E0D] border-[#232D29] text-[#9CA3AF] hover:text-[#F9FAFB]'
+                              ? 'bg-[var(--acc)] text-[var(--ink)] border-[var(--acc)]'
+                              : 'bg-[var(--bg)] border-[var(--line)] text-[var(--mu)] hover:text-[var(--tx)]'
                           }`}
                           title="Bold"
                         >
@@ -1374,10 +1337,10 @@ const VisualPdfEditor = forwardRef(function VisualPdfEditor(
                         <button
                           type="button"
                           onClick={() => updateElementById(el.id, { isItalic: !el.isItalic })}
-                          className={`h-7 w-7 rounded-md border flex items-center justify-center cursor-pointer transition-colors ${
+                          className={`h-7 w-7 rounded-[8px] border flex items-center justify-center cursor-pointer transition-colors ${
                             el.isItalic
-                              ? 'bg-[#10B981] text-[#050807] border-[#10B981]'
-                              : 'bg-[#0B0E0D] border-[#232D29] text-[#9CA3AF] hover:text-[#F9FAFB]'
+                              ? 'bg-[var(--acc)] text-[var(--ink)] border-[var(--acc)]'
+                              : 'bg-[var(--bg)] border-[var(--line)] text-[var(--mu)] hover:text-[var(--tx)]'
                           }`}
                           title="Italic"
                         >
@@ -1386,7 +1349,7 @@ const VisualPdfEditor = forwardRef(function VisualPdfEditor(
                       </div>
 
                       <label
-                        className="relative h-7 w-7 rounded-md border border-[#232D29] bg-[#0B0E0D] flex items-center justify-center cursor-pointer overflow-hidden ml-0.5"
+                        className="relative h-7 w-7 rounded-[8px] border border-[var(--line)] bg-[var(--bg)] flex items-center justify-center cursor-pointer overflow-hidden ml-0.5"
                         title="Text Color"
                       >
                         <span
@@ -1401,11 +1364,11 @@ const VisualPdfEditor = forwardRef(function VisualPdfEditor(
                         />
                       </label>
 
-                      <div className="flex items-center gap-1 border-l border-[#232D29] pl-1.5">
+                      <div className="flex items-center gap-1 border-l border-[var(--line)] pl-1.5">
                         <button
                           type="button"
                           onClick={() => handleResetParagraph(el.id)}
-                          className="h-7 px-2 rounded-md bg-[#0B0E0D] border border-[#232D29] hover:border-red-400 text-[#9CA3AF] hover:text-red-300 text-[11px] font-bold flex items-center gap-1 cursor-pointer"
+                          className="h-7 px-2 rounded-[8px] bg-[var(--bg)] border border-[var(--line)] hover:border-[var(--acc)] text-[var(--mu)] hover:text-[var(--tx)] text-[11px] font-semibold flex items-center gap-1 cursor-pointer"
                           title="Reset paragraph to original and cancel"
                         >
                           <RotateCcw className="w-3 h-3" />
@@ -1414,7 +1377,7 @@ const VisualPdfEditor = forwardRef(function VisualPdfEditor(
                         <button
                           type="button"
                           onClick={() => setSelectedId(null)}
-                          className="h-7 w-7 rounded-md bg-[#10B981] hover:bg-[#059669] text-[#050807] flex items-center justify-center cursor-pointer"
+                          className="h-7 w-7 rounded-[8px] bg-[var(--acc)] hover:bg-[var(--acc2)] text-[var(--ink)] flex items-center justify-center cursor-pointer"
                           title="Finish editing paragraph"
                         >
                           <Check className="w-3.5 h-3.5" />
@@ -1473,7 +1436,7 @@ const VisualPdfEditor = forwardRef(function VisualPdfEditor(
                   zIndex: isSelected ? 40 : 20,
                 }}
                 className={`group flex items-center justify-center ${
-                  isSelected ? 'ring-2 ring-[#10B981] bg-emerald-500/10 rounded-xs' : 'hover:ring-1 hover:ring-emerald-400/50 rounded-xs'
+                  isSelected ? 'ring-2 ring-[var(--acc)] bg-[var(--acc)]/10 rounded-xs' : 'hover:ring-1 hover:ring-[var(--acc)]/50 rounded-xs'
                 }`}
               >
                 {isSelected && (
@@ -1483,7 +1446,7 @@ const VisualPdfEditor = forwardRef(function VisualPdfEditor(
                       e.stopPropagation();
                       handleDeleteElement(el.id);
                     }}
-                    className="absolute -top-3 -right-3 w-7 h-7 rounded-full bg-[#10B981] text-[#050807] flex items-center justify-center hover:bg-red-600 hover:text-white transition-colors duration-150 z-50 cursor-pointer"
+                    className="absolute -top-3 -right-3 w-7 h-7 rounded-full bg-[var(--acc)] text-[var(--ink)] flex items-center justify-center hover:bg-[var(--acc2)] transition-colors duration-150 z-50 cursor-pointer"
                     title="Remove item"
                   >
                     <X className="w-3.5 h-3.5" />
@@ -1491,7 +1454,7 @@ const VisualPdfEditor = forwardRef(function VisualPdfEditor(
                 )}
 
                 {isSelected && (
-                  <div className="absolute -top-3 -left-3 w-6 h-6 rounded-full bg-[#131816] border border-[#232D29] text-[#10B981] flex items-center justify-center">
+                  <div className="absolute -top-3 -left-3 w-6 h-6 rounded-full bg-[var(--s)] border border-[var(--line)] text-[var(--acc)] flex items-center justify-center">
                     <Move className="w-3 h-3" />
                   </div>
                 )}
@@ -1531,31 +1494,82 @@ const VisualPdfEditor = forwardRef(function VisualPdfEditor(
               </div>
             );
           })}
+          </div>
+        </div>
+      </div>
+
+      {/* Bottom Bar: Device Note + Filename + Download Button */}
+      <div className="w-full max-w-5xl rounded-[18px] bg-[var(--s)] border border-[var(--line)] px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-2 text-xs text-[var(--mu)]">
+          <span className="w-1.5 h-1.5 rounded-full bg-[var(--acc)] motion-safe:animate-pulse shrink-0" />
+          <span>Processed on your device</span>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2.5 ml-auto max-w-full">
+          <EditableFileName
+            stem={effectiveFileStem}
+            extension=".pdf"
+            onChange={handleFileStemChange}
+            compact
+            inputWidthClass="w-28 sm:w-40"
+          />
+
+          {onCancel && (
+            <button
+              type="button"
+              disabled={isProcessing}
+              onClick={onCancel}
+              className="h-9 px-3 rounded-[14px] text-xs font-semibold text-[var(--mu)] hover:text-[var(--tx)] bg-[var(--s2)] border border-[var(--line)] transition-colors duration-150 cursor-pointer"
+            >
+              Start over
+            </button>
+          )}
+
+          {!hideActionButtons && (
+            <button
+              type="button"
+              disabled={isProcessing}
+              onClick={handleSaveDocument}
+              className="h-10 px-5 rounded-[14px] font-display font-bold text-xs sm:text-sm bg-[var(--acc)] hover:bg-[var(--acc2)] text-[var(--ink)] inline-flex items-center gap-2 disabled:opacity-50 cursor-pointer active:scale-[0.97]"
+            >
+              {isProcessing ? (
+                <>
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                  <span>Processing...</span>
+                </>
+              ) : (
+                <>
+                  <Download className="w-4 h-4" />
+                  <span>Download</span>
+                </>
+              )}
+            </button>
+          )}
         </div>
       </div>
 
       {/* Signature Creation Modal */}
       {isSigModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80">
-          <div className="w-full max-w-lg max-h-[90vh] overflow-y-auto bg-[#131816] rounded-2xl border border-[#232D29] p-5 sm:p-7 space-y-5">
-            <div className="flex items-center justify-between border-b border-[#232D29] pb-3.5">
-              <h3 className="text-base sm:text-lg font-black text-[#F9FAFB]">Create Signature</h3>
+          <div className="w-full max-w-lg max-h-[90vh] overflow-y-auto bg-[var(--s)] rounded-[18px] border border-[var(--line)] p-5 sm:p-7 space-y-5">
+            <div className="flex items-center justify-between border-b border-[var(--line)] pb-3.5">
+              <h3 className="font-display text-base sm:text-lg font-bold text-[var(--tx)]">Create Signature</h3>
               <button
                 type="button"
                 onClick={() => setIsSigModalOpen(false)}
-                className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-lg text-[#9CA3AF] hover:text-[#F9FAFB] hover:bg-[#1C2421] cursor-pointer"
+                className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-[14px] text-[var(--mu)] hover:text-[var(--tx)] hover:bg-[var(--s2)] cursor-pointer"
                 aria-label="Close modal"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            <div className="grid grid-cols-2 gap-2 p-1 bg-[#0B0E0D] rounded-xl border border-[#232D29]">
+            <div className="grid grid-cols-2 gap-1.5 p-1 bg-[var(--bg)] rounded-[14px] border border-[var(--line)]">
               <button
                 type="button"
                 onClick={() => setSigMode('draw')}
-                className={`min-h-[44px] py-2 text-xs font-bold rounded-lg transition-colors duration-150 cursor-pointer ${
-                  sigMode === 'draw' ? 'bg-[#10B981] text-[#050807]' : 'text-[#9CA3AF] hover:text-[#F9FAFB]'
+                className={`min-h-[40px] py-2 text-xs font-semibold rounded-[10px] transition-colors duration-150 cursor-pointer ${
+                  sigMode === 'draw' ? 'bg-[var(--acc)] text-[var(--ink)]' : 'text-[var(--mu)] hover:text-[var(--tx)]'
                 }`}
               >
                 Draw Signature
@@ -1563,8 +1577,8 @@ const VisualPdfEditor = forwardRef(function VisualPdfEditor(
               <button
                 type="button"
                 onClick={() => setSigMode('type')}
-                className={`min-h-[44px] py-2 text-xs font-bold rounded-lg transition-colors duration-150 cursor-pointer ${
-                  sigMode === 'type' ? 'bg-[#10B981] text-[#050807]' : 'text-[#9CA3AF] hover:text-[#F9FAFB]'
+                className={`min-h-[40px] py-2 text-xs font-semibold rounded-[10px] transition-colors duration-150 cursor-pointer ${
+                  sigMode === 'type' ? 'bg-[var(--acc)] text-[var(--ink)]' : 'text-[var(--mu)] hover:text-[var(--tx)]'
                 }`}
               >
                 Type Signature
@@ -1573,7 +1587,7 @@ const VisualPdfEditor = forwardRef(function VisualPdfEditor(
 
             {sigMode === 'draw' ? (
               <div className="space-y-2">
-                <div className="relative border-2 border-dashed border-[#232D29] rounded-xl bg-white h-44 overflow-hidden touch-none">
+                <div className="relative border-[1.5px] border-dashed border-[var(--line)] rounded-[14px] bg-[#FAF8F5] h-44 overflow-hidden touch-none">
                   <canvas
                     ref={sigCanvasRef}
                     width={480}
@@ -1588,8 +1602,8 @@ const VisualPdfEditor = forwardRef(function VisualPdfEditor(
                     className="w-full h-full block cursor-crosshair"
                   />
                   {!hasDrawnSig && (
-                    <div className="absolute inset-0 flex items-center justify-center pointer-events-none text-xs text-gray-400">
-                      Sign here using mouse, stylus or touch
+                    <div className="absolute inset-0 flex items-center justify-center pointer-events-none text-xs text-gray-500">
+                      Sign here using mouse, stylus, or touch
                     </div>
                   )}
                 </div>
@@ -1597,7 +1611,7 @@ const VisualPdfEditor = forwardRef(function VisualPdfEditor(
                   <button
                     type="button"
                     onClick={clearSigCanvas}
-                    className="min-h-[40px] px-2 text-xs font-bold text-[#9CA3AF] hover:text-red-400 flex items-center gap-1 cursor-pointer"
+                    className="min-h-[40px] px-2 text-xs font-semibold text-[var(--mu)] hover:text-[var(--acc)] flex items-center gap-1 cursor-pointer"
                   >
                     <Eraser className="w-3.5 h-3.5" />
                     <span>Clear Pad</span>
@@ -1607,17 +1621,19 @@ const VisualPdfEditor = forwardRef(function VisualPdfEditor(
             ) : (
               <div className="space-y-4">
                 <div>
-                  <label className="text-xs font-bold text-[#D1D5DB] block mb-1">Your Full Name:</label>
+                  <label className="font-mono text-[11px] font-semibold uppercase tracking-wider text-[var(--mu)] block mb-1.5">
+                    Your Full Name
+                  </label>
                   <input
                     type="text"
                     value={typedSigName}
                     onChange={(e) => setTypedSigName(e.target.value)}
                     placeholder="e.g. Jane Doe"
-                    className="w-full h-11 px-3 rounded-xl border border-[#232D29] text-sm bg-[#0B0E0D] text-[#F9FAFB] focus:outline-none focus:border-[#10B981]"
+                    className="w-full h-11 px-3.5 rounded-[14px] border border-[var(--line)] text-sm bg-[var(--bg)] text-[var(--tx)] focus:outline-none focus:border-[var(--acc)]"
                   />
                 </div>
 
-                <div className="p-6 rounded-xl bg-white border border-[#232D29] flex items-center justify-center min-h-[110px]">
+                <div className="p-6 rounded-[14px] bg-[#FAF8F5] border border-[var(--line)] flex items-center justify-center min-h-[110px]">
                   <span className="font-serif italic text-3xl text-gray-900 tracking-wide font-normal">
                     {typedSigName || 'Signature Preview'}
                   </span>
@@ -1625,18 +1641,18 @@ const VisualPdfEditor = forwardRef(function VisualPdfEditor(
               </div>
             )}
 
-            <div className="flex items-center justify-end gap-3 pt-3 border-t border-[#232D29]">
+            <div className="flex items-center justify-end gap-3 pt-3 border-t border-[var(--line)]">
               <button
                 type="button"
                 onClick={() => setIsSigModalOpen(false)}
-                className="min-h-[44px] px-4 py-2.5 rounded-xl text-xs font-bold text-[#9CA3AF] hover:bg-[#1C2421] hover:text-[#F9FAFB] cursor-pointer"
+                className="min-h-[44px] px-4 py-2.5 rounded-[14px] text-xs font-semibold text-[var(--mu)] hover:bg-[var(--s2)] hover:text-[var(--tx)] cursor-pointer"
               >
                 Cancel
               </button>
               <button
                 type="button"
                 onClick={handleInsertSignature}
-                className="ui-interactive min-h-[44px] px-5 py-2.5 rounded-xl font-bold text-xs bg-[#10B981] hover:bg-[#059669] text-[#050807] flex items-center gap-1.5 cursor-pointer"
+                className="min-h-[44px] px-5 py-2.5 rounded-[14px] font-display font-bold text-xs bg-[var(--acc)] hover:bg-[var(--acc2)] text-[var(--ink)] flex items-center gap-1.5 cursor-pointer"
               >
                 <Check className="w-4 h-4" />
                 <span>Insert Signature</span>

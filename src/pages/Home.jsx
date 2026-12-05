@@ -1,83 +1,126 @@
-import React, { useState } from 'react';
-import { Link } from 'react-router-dom';
-import { ArrowRight, Search, ShieldCheck, Zap, Lock } from 'lucide-react';
-import { TOOLS_REGISTRY, CATEGORIES, getToolsByCategory } from '../config/toolsRegistry';
-import ToolIcon from '../components/common/ToolIcon';
-import AdBanner from '../components/AdBanner';
+import React, { useEffect, useRef, useState } from 'react';
+import { Search, MousePointerClick, Upload, Download, X } from 'lucide-react';
+import { CATEGORIES, TOOLS_REGISTRY, getToolsByCategory } from '../config/toolsRegistry';
+import ToolCard from '../components/common/ToolCard';
+
+const HOW_IT_WORKS = [
+  {
+    step: '01',
+    title: 'Choose a tool',
+    desc: 'Pick any of the 13 PDF utilities from the grid above.',
+    Icon: MousePointerClick,
+  },
+  {
+    step: '02',
+    title: 'Add your files',
+    desc: 'Select or drop PDFs, images, or Word documents directly in your browser.',
+    Icon: Upload,
+  },
+  {
+    step: '03',
+    title: 'Download',
+    desc: 'Rename your output file if needed and save it immediately.',
+    Icon: Download,
+  },
+];
 
 export default function Home() {
-  const [activeCategory, setActiveCategory] = useState("All");
-  const [searchQuery, setSearchQuery] = useState("");
+  const [activeCategory, setActiveCategory] = useState('All');
+  const [searchQuery, setSearchQuery] = useState('');
+  const searchInputRef = useRef(null);
 
+  useEffect(() => {
+    const handleSlashShortcut = (e) => {
+      if (e.key !== '/' || e.metaKey || e.ctrlKey || e.altKey) return;
+      const tag = document.activeElement?.tagName?.toLowerCase();
+      if (tag === 'input' || tag === 'textarea' || document.activeElement?.isContentEditable) return;
+      e.preventDefault();
+      searchInputRef.current?.focus();
+    };
+    window.addEventListener('keydown', handleSlashShortcut);
+    return () => window.removeEventListener('keydown', handleSlashShortcut);
+  }, []);
+
+  const q = searchQuery.trim().toLowerCase();
   const filteredTools = TOOLS_REGISTRY.filter((tool) => {
-    const matchesCategory = activeCategory === "All" || tool.category === activeCategory;
-    const matchesSearch =
-      tool.title.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      tool.description.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      tool.category.toLowerCase().includes(searchQuery.toLowerCase());
-    return matchesCategory && matchesSearch;
+    const matchesCategory = activeCategory === 'All' || tool.category === activeCategory;
+    if (!matchesCategory) return false;
+    if (!q) return true;
+    return (
+      tool.title.toLowerCase().includes(q) ||
+      tool.description.toLowerCase().includes(q) ||
+      tool.category.toLowerCase().includes(q)
+    );
   });
 
   return (
-    <div className="flex-1 flex flex-col items-center bg-[#0B0E0D]">
-      {/* Executive Hero Section */}
-      <section className="w-full max-w-7xl px-4 sm:px-6 lg:px-8 pt-10 sm:pt-14 pb-8 text-center">
-        <div className="mb-5 flex justify-center">
-          <div className="brand-top-badge">
-            <span className="w-1.5 h-1.5 rounded-full bg-[#10B981]" />
-            <span>10 BROWSER TOOLS • 3 ZERO-RETENTION ENGINES</span>
-          </div>
-        </div>
+    <div className="w-full max-w-7xl mx-auto px-4 sm:px-6 pt-6 sm:pt-8 pb-12 space-y-6">
+      {/* Compact Centred Hero + Live Search */}
+      <section className="text-center max-w-2xl mx-auto space-y-3">
+        <h1 className="font-display font-extrabold text-3xl sm:text-5xl uppercase tracking-tight leading-[1.05] text-[var(--tx)]">
+          Every PDF tool.{' '}
+          <span className="text-[var(--acc)] whitespace-nowrap">One place.</span>
+        </h1>
 
-        <div className="inline-flex flex-col items-center justify-center mb-5 select-none max-w-full">
-          <h1 className="brand-metal-title text-5xl sm:text-7xl md:text-8xl px-4 py-1 leading-tight">
-            DOOM <span className="text-[#10B981]" style={{ WebkitTextFillColor: '#10B981' }}>PDF</span>
-          </h1>
-          <div className="brand-rail-bar mt-2" />
-        </div>
-
-        <p className="mt-2 text-sm sm:text-base md:text-lg text-[#F9FAFB] font-brand font-semibold tracking-wider max-w-2xl mx-auto">
-          PRECISION DOCUMENT EDITING & CONVERSION WITH ZERO RETENTION.
+        <p className="text-sm sm:text-base text-[var(--mu)]">
+          Fast PDF editing, conversion, merging, and security without clutter or uploads getting in the way.
         </p>
 
-        <p className="mt-2 text-xs sm:text-sm text-[#9CA3AF] max-w-xl mx-auto leading-relaxed">
-          Merge, split, compress, convert, edit, and sign PDFs cleanly in a distraction-free workspace.
-        </p>
-
-        {/* Search Input */}
-        <div className="mt-7 max-w-md mx-auto relative">
-          <Search className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-[#9CA3AF]" />
+        <div className="pt-2 relative max-w-xl mx-auto">
+          <Search
+            className="w-4 h-4 text-[var(--mu)] absolute left-4 top-[calc(50%+4px)] -translate-y-1/2 pointer-events-none"
+            strokeWidth={1.75}
+          />
           <input
+            ref={searchInputRef}
             type="text"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Search all 13 tools..."
-            className="w-full h-11 pl-10 pr-4 rounded-xl bg-[#131816] border border-[#232D29] text-[#F9FAFB] placeholder-[#6B7280] text-sm focus:outline-none focus:border-[#10B981] transition-colors duration-150"
+            placeholder="Search PDF tools (merge, compress, word, edit)..."
+            aria-label="Search PDF tools"
+            className="w-full h-14 pl-11 pr-14 rounded-[14px] bg-[var(--s)] border border-[var(--line)] focus:border-[var(--acc)] text-sm text-[var(--tx)] placeholder-[var(--mu)] outline-none transition-colors duration-150"
           />
+          {searchQuery ? (
+            <button
+              type="button"
+              onClick={() => setSearchQuery('')}
+              aria-label="Clear search"
+              className="absolute right-3.5 top-[calc(50%+4px)] -translate-y-1/2 w-7 h-7 rounded-full bg-[var(--s2)] text-[var(--mu)] hover:text-[var(--tx)] flex items-center justify-center cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          ) : (
+            <kbd className="hidden min-[960px]:inline-flex items-center justify-center w-7 h-7 rounded-[8px] bg-[var(--s2)] border border-[var(--line)] font-mono text-[11px] text-[var(--mu)] absolute right-3.5 top-[calc(50%+4px)] -translate-y-1/2 pointer-events-none">
+              /
+            </kbd>
+          )}
         </div>
+      </section>
 
-        {/* Category Filter Bar */}
-        <div className="mt-6 flex items-center justify-center flex-wrap gap-2">
+      {/* Category Filter Chips (Horizontal scroll on mobile) */}
+      <section aria-label="Tool categories" className="-mx-4 px-4 sm:mx-0 sm:px-0">
+        <div className="flex items-center gap-2 overflow-x-auto no-scrollbar sm:flex-wrap sm:justify-center pb-1 sm:pb-0">
           {CATEGORIES.map((category) => {
             const isActive = activeCategory === category;
-            const count = category === "All" ? TOOLS_REGISTRY.length : getToolsByCategory(category).length;
+            const count =
+              category === 'All' ? TOOLS_REGISTRY.length : getToolsByCategory(category).length;
             return (
               <button
                 key={category}
                 type="button"
                 onClick={() => setActiveCategory(category)}
-                className={`min-h-[40px] px-4 py-2 rounded-full text-xs font-brand font-bold tracking-wider transition-colors duration-150 flex items-center gap-2 cursor-pointer select-none ${
+                className={`shrink-0 h-9 px-3.5 rounded-[99px] text-xs font-semibold inline-flex items-center gap-2 transition-colors duration-150 cursor-pointer ${
                   isActive
-                    ? 'bg-[#10B981] text-[#050807]'
-                    : 'bg-[#131816] text-[#9CA3AF] border border-[#232D29] hover:border-[#10B981] hover:text-[#F9FAFB]'
+                    ? 'bg-[var(--tx)] text-[#0B0B0C]'
+                    : 'bg-[var(--s)] border border-[var(--line)] text-[var(--mu)] hover:text-[var(--tx)] hover:border-[#3A3A3F]'
                 }`}
               >
                 <span>{category}</span>
                 <span
-                  className={`text-[10px] font-mono px-1.5 py-0.5 rounded-full ${
+                  className={`font-mono text-[10px] font-semibold px-1.5 py-0.5 rounded-[99px] ${
                     isActive
-                      ? 'bg-[#050807]/20 text-[#050807]'
-                      : 'bg-[#1C2421] text-[#34D399] border border-[#232D29]'
+                      ? 'bg-[#0B0B0C]/15 text-[#0B0B0C]'
+                      : 'bg-[var(--s2)] text-[var(--mu)]'
                   }`}
                 >
                   {count}
@@ -88,111 +131,66 @@ export default function Home() {
         </div>
       </section>
 
-      <div className="w-full max-w-7xl px-4 sm:px-6 lg:px-8 my-2">
-        <AdBanner format="728x90" slotId="home-top-banner" />
-      </div>
-
-      {/* Tool Cards Grid */}
-      <section className="w-full max-w-7xl px-4 sm:px-6 lg:px-8 py-6 sm:py-8">
+      {/* Tool Grid */}
+      <section aria-label="PDF Tools">
         {filteredTools.length === 0 ? (
-          <div className="text-center py-16 bg-[#131816] border border-[#232D29] rounded-2xl p-8 max-w-md mx-auto">
-            <p className="text-[#9CA3AF] text-sm">No tools found matching "{searchQuery}".</p>
+          <div className="max-w-md mx-auto text-center py-12 px-6 rounded-[18px] bg-[var(--s)] border border-[var(--line)] space-y-3">
+            <div className="w-12 h-12 rounded-[14px] bg-[var(--s2)] text-[var(--acc)] flex items-center justify-center mx-auto">
+              <Search className="w-5 h-5" strokeWidth={1.75} />
+            </div>
+            <h2 className="font-display font-bold text-lg text-[var(--tx)]">No tools found</h2>
+            <p className="text-xs text-[var(--mu)]">
+              Nothing matched &ldquo;{searchQuery}&rdquo; in {activeCategory}.
+            </p>
             <button
               type="button"
-              onClick={() => { setSearchQuery(""); setActiveCategory("All"); }}
-              className="mt-3 min-h-[44px] px-4 text-sm font-bold text-[#10B981] underline cursor-pointer"
+              onClick={() => {
+                setSearchQuery('');
+                setActiveCategory('All');
+              }}
+              className="px-4 py-2 rounded-[14px] bg-[var(--acc)] hover:bg-[var(--acc2)] text-[var(--ink)] text-xs font-semibold cursor-pointer transition-colors duration-150"
             >
-              Reset search filters
+              Show all tools
             </button>
           </div>
         ) : (
-          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4 sm:gap-5">
-            {filteredTools.map((tool) => (
-              <Link
-                key={tool.id}
-                to={`/${tool.slug}`}
-                className="group ui-interactive flex flex-col justify-between h-full bg-[#131816] border border-[#232D29] hover:border-[#10B981] rounded-xl p-5 sm:p-6 transition-colors duration-150 text-left"
-              >
-                <div>
-                  <div className="flex items-start justify-between gap-2 mb-4">
-                    <div className="w-10 h-10 rounded-lg bg-[#10B981]/15 border border-[#10B981]/30 text-[#10B981] flex items-center justify-center shrink-0 transition-colors duration-150 group-hover:bg-[#10B981] group-hover:text-[#050807]">
-                      <ToolIcon name={tool.icon} className="w-5 h-5" />
-                    </div>
-                    {tool.serverPowered ? (
-                      <span className="text-[9px] font-mono font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-[#10B981]/15 text-[#34D399] border border-[#10B981]/30">
-                        Precision Engine
-                      </span>
-                    ) : tool.badge ? (
-                      <span className="text-[10px] font-mono font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-[#1C2421] text-[#34D399] border border-[#232D29]">
-                        {tool.badge}
-                      </span>
-                    ) : (
-                      <span className="text-[10px] font-mono font-semibold uppercase tracking-wider text-[#6B7280]">
-                        {tool.category}
-                      </span>
-                    )}
-                  </div>
-
-                  <h3 className="text-base sm:text-lg font-bold text-[#F9FAFB] tracking-tight group-hover:text-[#10B981] transition-colors duration-150">
-                    {tool.title}
-                  </h3>
-
-                  <p className="mt-1.5 text-xs sm:text-sm text-[#9CA3AF] leading-relaxed line-clamp-2">
-                    {tool.description}
-                  </p>
-                </div>
-
-                <div className="mt-5 pt-3.5 border-t border-[#232D29] flex items-center justify-between text-xs">
-                  <span className="font-mono text-[11px] text-[#6B7280]">{tool.category}</span>
-                  <span className="inline-flex items-center gap-1.5 font-bold text-[#10B981] text-xs transition-transform duration-150 group-hover:translate-x-1">
-                    <span>OPEN</span>
-                    <ArrowRight className="w-3.5 h-3.5" />
-                  </span>
-                </div>
-              </Link>
+          <div className="grid grid-cols-2 min-[760px]:grid-cols-3 min-[960px]:grid-cols-4 gap-3 sm:gap-4">
+            {filteredTools.map((tool, index) => (
+              <ToolCard key={tool.id} tool={tool} index={index} />
             ))}
           </div>
         )}
       </section>
 
-      {/* Feature Notes */}
-      <section className="w-full max-w-7xl px-4 sm:px-6 lg:px-8 py-10 border-t border-[#232D29] mt-4">
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-6 text-left">
-          <div className="space-y-1.5 p-5 sm:p-6 rounded-2xl bg-[#131816] border border-[#232D29]">
-            <span className="text-sm font-black text-[#F9FAFB] flex items-center gap-2">
-              <ShieldCheck className="w-4 h-4 text-[#10B981]" />
-              Zero Server Retention
-            </span>
-            <p className="text-xs sm:text-sm text-[#9CA3AF] leading-relaxed">
-              Browser-native tools run completely locally, while precision server engines purge files immediately upon completion.
-            </p>
-          </div>
-
-          <div className="space-y-1.5 p-5 sm:p-6 rounded-2xl bg-[#131816] border border-[#232D29]">
-            <span className="text-sm font-black text-[#F9FAFB] flex items-center gap-2">
-              <Zap className="w-4 h-4 text-[#10B981]" />
-              Instant Processing
-            </span>
-            <p className="text-xs sm:text-sm text-[#9CA3AF] leading-relaxed">
-              Hardware-accelerated canvas rendering and streamlined workflows deliver fast exports on both desktop and mobile.
-            </p>
-          </div>
-
-          <div className="space-y-1.5 p-5 sm:p-6 rounded-2xl bg-[#131816] border border-[#232D29]">
-            <span className="text-sm font-black text-[#F9FAFB] flex items-center gap-2">
-              <Lock className="w-4 h-4 text-[#10B981]" />
-              Private & Free
-            </span>
-            <p className="text-xs sm:text-sm text-[#9CA3AF] leading-relaxed">
-              All 13 utilities are free to use without mandatory subscription paywalls or added watermarks.
-            </p>
-          </div>
+      {/* 3-Step How It Works Strip */}
+      <section aria-label="How it works" className="pt-4">
+        <div className="grid grid-cols-1 min-[760px]:grid-cols-3 gap-3 sm:gap-4">
+          {HOW_IT_WORKS.map((item) => {
+            const StepIcon = item.Icon;
+            return (
+              <div
+                key={item.step}
+                className="p-[18px] rounded-[18px] bg-[var(--s)] border border-[var(--line)] flex items-start gap-3.5"
+              >
+                <div className="w-10 h-10 rounded-[12px] bg-[var(--s2)] text-[var(--acc)] flex items-center justify-center shrink-0">
+                  <StepIcon className="w-5 h-5" strokeWidth={1.75} />
+                </div>
+                <div className="min-w-0 space-y-1">
+                  <div className="flex items-center gap-2">
+                    <span className="font-mono text-[10px] font-semibold uppercase tracking-wider text-[var(--acc)]">
+                      Step {item.step}
+                    </span>
+                    <h2 className="font-display font-bold text-sm text-[var(--tx)]">
+                      {item.title}
+                    </h2>
+                  </div>
+                  <p className="text-xs text-[var(--mu)] leading-relaxed">{item.desc}</p>
+                </div>
+              </div>
+            );
+          })}
         </div>
       </section>
-
-      <div className="w-full max-w-7xl px-4 sm:px-6 lg:px-8 pb-12">
-        <AdBanner format="728x90" slotId="home-bottom-banner" />
-      </div>
     </div>
   );
 }

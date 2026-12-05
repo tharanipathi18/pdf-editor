@@ -248,58 +248,19 @@ const ScanToPdfWorkspace = forwardRef(function ScanToPdfWorkspace({ _tool, onCom
   }), [handleSaveScannedPdf, pages.length]);
 
   return (
-    <div className="w-full max-w-5xl mx-auto space-y-6">
-      {/* Header Info */}
-      <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between pb-4 border-b border-[#232D29] gap-3">
-        <div>
-          <h2 className="text-xl sm:text-2xl font-black text-[#F9FAFB] tracking-tight flex items-center gap-2">
-            <Camera className="w-6 h-6 text-[#10B981]" />
-            <span>Scan to PDF Studio</span>
-          </h2>
-          <p className="text-xs sm:text-sm text-[#9CA3AF] mt-0.5">
-            Capture pages using your webcam or phone camera, apply crisp document filters, and compile into a clean A4 PDF.
-          </p>
-        </div>
-
-        {/* Global Action buttons */}
-        <div className="flex items-center gap-2.5 w-full sm:w-auto">
-          {pages.length > 0 && (
-            <button
-              type="button"
-              disabled={isProcessing}
-              onClick={handleSaveScannedPdf}
-              className="ui-interactive flex-1 sm:flex-none inline-flex items-center justify-center gap-2 min-h-[44px] h-11 px-6 rounded-xl font-bold text-sm bg-[#10B981] hover:bg-[#059669] text-[#050807] cursor-pointer disabled:opacity-50"
-            >
-              {isProcessing ? (
-                <>
-                  <Loader2 className="w-4 h-4 animate-spin text-[#050807]" />
-                  <span>Generating PDF...</span>
-                </>
-              ) : (
-                <>
-                  <FileText className="w-4 h-4" />
-                  <span>Save Scanned PDF ({pages.length})</span>
-                </>
-              )}
-            </button>
-          )}
-        </div>
-      </div>
-
-      {/* Camera Alert / Error Banner */}
+    <div className="w-full max-w-5xl mx-auto space-y-5">
       {cameraError && (
-        <div className="p-4 rounded-xl bg-amber-950/30 border border-amber-900/50 text-amber-200 flex items-start gap-3 text-xs sm:text-sm">
-          <AlertCircle className="w-5 h-5 shrink-0 text-amber-400 mt-0.5" />
+        <div className="p-4 rounded-[18px] bg-[var(--s)] border border-[var(--acc)]/50 text-[var(--tx)] flex items-start gap-3 text-xs sm:text-sm">
+          <AlertCircle className="w-5 h-5 shrink-0 text-[var(--acc)] mt-0.5" />
           <div className="flex-1">
-            <span className="font-bold block">Camera Notice</span>
-            <span>{cameraError}</span>
+            <span className="font-semibold block">Camera Notice</span>
+            <span className="text-[var(--mu)]">{cameraError}</span>
           </div>
         </div>
       )}
 
-      {/* ================= OPTION A: LIVE CAMERA FEED ================= */}
       {isCameraActive ? (
-        <div className="bg-[#0B0E0D] rounded-2xl overflow-hidden shadow-2xl border border-[#232D29] relative">
+        <div className="bg-[var(--s)] rounded-[18px] overflow-hidden border border-[var(--line)] relative">
           <div className="relative aspect-video max-h-[500px] w-full bg-black flex items-center justify-center">
             <video
               ref={videoRef}
@@ -308,65 +269,59 @@ const ScanToPdfWorkspace = forwardRef(function ScanToPdfWorkspace({ _tool, onCom
               muted
               className="w-full h-full object-contain"
             />
-
-            {/* Document Guide Overlay */}
-            <div className="absolute inset-6 sm:inset-12 border-2 border-dashed border-white/40 rounded-xl pointer-events-none flex items-center justify-center">
-              <span className="text-white/80 text-xs font-medium tracking-wide bg-black/75 px-3 py-1 rounded-full">
+            <div className="absolute inset-6 sm:inset-12 border-2 border-dashed border-white/40 rounded-[14px] pointer-events-none flex items-center justify-center">
+              <span className="text-white/80 text-xs font-medium tracking-wide bg-black/75 px-3 py-1 rounded-[99px]">
                 Align document within guide
               </span>
             </div>
           </div>
 
-          {/* Camera Controls Bar */}
-          <div className="p-4 bg-[#131816] border-t border-[#232D29] flex items-center justify-between gap-2">
+          <div className="p-4 bg-[var(--s)] border-t border-[var(--line)] flex items-center justify-between gap-2">
             <button
               type="button"
               onClick={stopCamera}
-              className="min-h-[44px] inline-flex items-center gap-1.5 text-xs font-semibold text-[#9CA3AF] hover:text-[#F9FAFB] px-3 py-2 rounded-lg bg-[#1C2421] hover:bg-[#232D29] transition-colors duration-150 cursor-pointer"
+              className="min-h-[44px] inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--mu)] hover:text-[var(--tx)] px-3.5 py-2 rounded-[14px] bg-[var(--s2)] border border-[var(--line)] transition-colors duration-150 cursor-pointer"
             >
               <VideoOff className="w-4 h-4" />
               <span>Close</span>
             </button>
 
-            {/* Large Shutter Button */}
             <button
               type="button"
               onClick={captureFrame}
-              className="ui-interactive inline-flex items-center justify-center gap-2 min-h-[48px] h-12 px-6 sm:px-8 rounded-full bg-[#10B981] hover:bg-[#059669] text-[#050807] font-black text-sm sm:text-base cursor-pointer"
+              className="inline-flex items-center justify-center gap-2 min-h-[48px] px-6 sm:px-8 rounded-[99px] bg-[var(--acc)] hover:bg-[var(--acc2)] text-[var(--ink)] font-display font-bold text-sm cursor-pointer active:scale-[0.97]"
             >
-              <Camera className="w-5 h-5 stroke-[2.5]" />
+              <Camera className="w-5 h-5" />
               <span>Capture Page</span>
             </button>
 
-            {/* Flip Camera Switch */}
             <button
               type="button"
               onClick={toggleCameraFacing}
-              className="min-h-[44px] inline-flex items-center gap-1.5 text-xs font-semibold text-[#9CA3AF] hover:text-[#F9FAFB] px-3 py-2 rounded-lg bg-[#1C2421] hover:bg-[#232D29] transition-colors duration-150 cursor-pointer"
+              className="min-h-[44px] inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--mu)] hover:text-[var(--tx)] px-3.5 py-2 rounded-[14px] bg-[var(--s2)] border border-[var(--line)] transition-colors duration-150 cursor-pointer"
               title="Switch front/back camera"
             >
               <RefreshCw className="w-4 h-4" />
-              <span className="hidden sm:inline">Flip Camera</span>
+              <span className="hidden sm:inline">Flip</span>
             </button>
           </div>
         </div>
       ) : (
-        /* Top Action Choices when Camera is Inactive */
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <button
             type="button"
             onClick={() => startCamera()}
-            className="ui-interactive p-6 rounded-2xl bg-[#131816] border border-[#232D29] hover:border-[#10B981] flex flex-col items-center justify-center text-center gap-3 transition-colors duration-150 cursor-pointer group"
+            className="p-6 rounded-[18px] bg-[var(--s)] border border-[var(--line)] hover:border-[#5A2F24] flex flex-col items-center justify-center text-center gap-3 transition-colors duration-150 cursor-pointer group"
           >
-            <div className="w-14 h-14 rounded-2xl bg-[#1C2421] text-[#10B981] flex items-center justify-center group-hover:bg-[#10B981] group-hover:text-[#050807] transition-colors duration-150">
-              <Camera className="w-7 h-7" />
+            <div className="w-12 h-12 rounded-[14px] bg-[var(--s2)] text-[var(--acc)] flex items-center justify-center group-hover:bg-[var(--acc)] group-hover:text-[var(--ink)] transition-colors duration-150">
+              <Camera className="w-6 h-6" strokeWidth={1.75} />
             </div>
             <div>
-              <span className="text-base font-extrabold text-[#F9FAFB] block group-hover:text-[#10B981]">
+              <span className="font-display text-sm font-bold text-[var(--tx)] block">
                 Open Camera / Webcam
               </span>
-              <span className="text-xs text-[#9CA3AF] block mt-1">
-                Scan pages directly in real time using your device's camera
+              <span className="text-xs text-[var(--mu)] block mt-1">
+                Capture document pages using your camera
               </span>
             </div>
           </button>
@@ -374,22 +329,21 @@ const ScanToPdfWorkspace = forwardRef(function ScanToPdfWorkspace({ _tool, onCom
           <button
             type="button"
             onClick={() => fileInputRef.current && fileInputRef.current.click()}
-            className="ui-interactive p-6 rounded-2xl bg-[#131816] border border-[#232D29] hover:border-[#10B981] flex flex-col items-center justify-center text-center gap-3 transition-colors duration-150 cursor-pointer group"
+            className="p-6 rounded-[18px] bg-[var(--s)] border border-[var(--line)] hover:border-[#5A2F24] flex flex-col items-center justify-center text-center gap-3 transition-colors duration-150 cursor-pointer group"
           >
-            <div className="w-14 h-14 rounded-2xl bg-[#1C2421] text-[#10B981] flex items-center justify-center group-hover:bg-[#10B981] group-hover:text-[#050807] transition-colors duration-150">
-              <Upload className="w-7 h-7" />
+            <div className="w-12 h-12 rounded-[14px] bg-[var(--s2)] text-[var(--acc)] flex items-center justify-center group-hover:bg-[var(--acc)] group-hover:text-[var(--ink)] transition-colors duration-150">
+              <Upload className="w-6 h-6" strokeWidth={1.75} />
             </div>
             <div>
-              <span className="text-base font-extrabold text-[#F9FAFB] block group-hover:text-[#10B981]">
-                Upload / Snap from Phone
+              <span className="font-display text-sm font-bold text-[var(--tx)] block">
+                Select Photos
               </span>
-              <span className="text-xs text-[#9CA3AF] block mt-1">
-                Pick photos or use mobile camera roll to add document pages
+              <span className="text-xs text-[var(--mu)] block mt-1">
+                Add images from device storage
               </span>
             </div>
           </button>
 
-          {/* Hidden File Input with camera capture option */}
           <input
             ref={fileInputRef}
             type="file"
@@ -405,181 +359,132 @@ const ScanToPdfWorkspace = forwardRef(function ScanToPdfWorkspace({ _tool, onCom
         </div>
       )}
 
-      {/* ================= CAPTURED PAGES SEQUENCE ================= */}
       {pages.length > 0 && (
-        <div className="space-y-4 pt-2">
-          {/* Sequence Header & Filter Toolbar */}
-          <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between p-4 rounded-xl bg-[#131816] border border-[#232D29] gap-3">
-            <div className="flex items-center gap-2">
-              <span className="text-sm font-bold text-[#F9FAFB]">
-                Captured Pages ({pages.length})
-              </span>
-              <span className="text-xs text-[#9CA3AF]">
-                • Drag or use arrows to rearrange
-              </span>
-            </div>
+        <div className="space-y-4">
+          <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between p-4 rounded-[18px] bg-[var(--s)] border border-[var(--line)] gap-3">
+            <span className="font-display text-sm font-bold text-[var(--tx)]">
+              Captured Pages ({pages.length})
+            </span>
 
-            {/* Quick Filter-All Presets */}
-            <div className="flex items-center gap-2 text-xs">
-              <span className="font-semibold text-[#9CA3AF] flex items-center gap-1">
-                <Sliders className="w-3.5 h-3.5 text-[#10B981]" />
-                Filter All:
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <span className="font-mono text-[var(--mu)] flex items-center gap-1">
+                <Sliders className="w-3.5 h-3.5 text-[var(--acc)]" />
+                Filter:
               </span>
-              <button
-                type="button"
-                onClick={() => applyFilterToAllPages('none')}
-                className={`px-2.5 py-1 rounded-lg border font-medium cursor-pointer transition-colors ${
-                  activeFilterAll === 'none'
-                    ? 'bg-[#10B981] text-[#050807] border-[#10B981] font-bold'
-                    : 'bg-[#1C2421] text-[#9CA3AF] border-[#232D29] hover:text-[#F9FAFB]'
-                }`}
-              >
-                Color
-              </button>
-              <button
-                type="button"
-                onClick={() => applyFilterToAllPages('scan')}
-                className={`px-2.5 py-1 rounded-lg border font-medium cursor-pointer transition-colors ${
-                  activeFilterAll === 'scan'
-                    ? 'bg-[#10B981] text-[#050807] border-[#10B981] font-bold'
-                    : 'bg-[#1C2421] text-[#9CA3AF] border-[#232D29] hover:text-[#F9FAFB]'
-                }`}
-              >
-                B&W Document Scan
-              </button>
-              <button
-                type="button"
-                onClick={() => applyFilterToAllPages('contrast')}
-                className={`px-2.5 py-1 rounded-lg border font-medium cursor-pointer transition-colors ${
-                  activeFilterAll === 'contrast'
-                    ? 'bg-[#10B981] text-[#050807] border-[#10B981] font-bold'
-                    : 'bg-[#1C2421] text-[#9CA3AF] border-[#232D29] hover:text-[#F9FAFB]'
-                }`}
-              >
-                High Contrast
-              </button>
+              {[
+                { id: 'none', label: 'Color' },
+                { id: 'scan', label: 'B&W Scan' },
+                { id: 'contrast', label: 'Contrast' },
+              ].map((f) => (
+                <button
+                  key={f.id}
+                  type="button"
+                  onClick={() => applyFilterToAllPages(f.id)}
+                  className={`px-3 py-1 rounded-[99px] text-xs font-semibold cursor-pointer transition-colors ${
+                    activeFilterAll === f.id
+                      ? 'bg-[var(--tx)] text-[#0B0B0C]'
+                      : 'bg-[var(--s2)] text-[var(--mu)] border border-[var(--line)] hover:text-[var(--tx)]'
+                  }`}
+                >
+                  {f.label}
+                </button>
+              ))}
             </div>
           </div>
 
-          {/* Grid of Pages */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4">
+          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-4">
             {pages.map((pageItem, index) => (
               <div
                 key={pageItem.id}
-                className="rounded-xl bg-[#131816] border border-[#232D29] overflow-hidden flex flex-col group"
+                className="rounded-[18px] bg-[var(--s)] border border-[var(--line)] overflow-hidden flex flex-col"
               >
-                  {/* Top Bar with Page Number & Actions */}
-                  <div className="px-3 py-2 bg-[#0B0E0D] border-b border-[#232D29] flex items-center justify-between text-xs">
-                    <span className="font-bold text-[#F9FAFB]">
-                      Page {index + 1}
-                    </span>
-                    <div className="flex items-center gap-1">
-                      <button
-                        type="button"
-                        disabled={index === 0}
-                        onClick={() => movePage(index, -1)}
-                        className="p-1 text-[#9CA3AF] hover:text-[#10B981] disabled:opacity-30 cursor-pointer"
-                        title="Move Left"
-                      >
-                        <ArrowLeft className="w-3.5 h-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        disabled={index === pages.length - 1}
-                        onClick={() => movePage(index, 1)}
-                        className="p-1 text-[#9CA3AF] hover:text-[#10B981] disabled:opacity-30 cursor-pointer"
-                        title="Move Right"
-                      >
-                        <ArrowRight className="w-3.5 h-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => rotatePage(pageItem.id)}
-                        className="p-1 text-[#9CA3AF] hover:text-[#10B981] cursor-pointer"
-                        title="Rotate 90°"
-                      >
-                        <RotateCw className="w-3.5 h-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => deletePage(pageItem.id)}
-                        className="p-1 text-red-400 hover:text-red-300 cursor-pointer"
-                        title="Delete Page"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                  </div>
-
-                  {/* Thumbnail Preview */}
-                  <div className="aspect-[3/4] p-2 bg-[#0B0E0D] flex items-center justify-center overflow-hidden">
-                    <img
-                      src={pageItem.dataUrl}
-                      alt={`Scanned page ${index + 1}`}
-                      className="max-h-full max-w-full object-contain shadow-xs border border-[#232D29] rounded bg-white"
-                    />
-                  </div>
-
-                  {/* Bottom Per-Page Filter Switch */}
-                  <div className="p-2 border-t border-[#232D29] bg-[#131816] flex items-center justify-between gap-1 text-[11px]">
-                    <span className="text-[#9CA3AF] font-medium">Filter:</span>
-                    <div className="flex items-center gap-1">
-                      <button
-                        type="button"
-                        onClick={() => applyFilterToPage(pageItem.id, 'none')}
-                        className={`px-1.5 py-0.5 rounded cursor-pointer ${
-                          pageItem.filter === 'none' ? 'bg-[#10B981] text-[#050807] font-bold' : 'text-[#9CA3AF] hover:text-[#F9FAFB]'
-                        }`}
-                      >
-                        Orig
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => applyFilterToPage(pageItem.id, 'scan')}
-                        className={`px-1.5 py-0.5 rounded cursor-pointer ${
-                          pageItem.filter === 'scan' ? 'bg-[#10B981] text-[#050807] font-bold' : 'text-[#9CA3AF] hover:text-[#F9FAFB]'
-                        }`}
-                      >
-                        Scan
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => applyFilterToPage(pageItem.id, 'contrast')}
-                        className={`px-1.5 py-0.5 rounded cursor-pointer ${
-                          pageItem.filter === 'contrast' ? 'bg-[#10B981] text-[#050807] font-bold' : 'text-[#9CA3AF] hover:text-[#F9FAFB]'
-                        }`}
-                      >
-                        Boost
-                      </button>
-                    </div>
+                <div className="px-3 py-2 bg-[var(--s2)] border-b border-[var(--line)] flex items-center justify-between text-xs">
+                  <span className="font-mono font-semibold text-[var(--tx)]">Page {index + 1}</span>
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      disabled={index === 0}
+                      onClick={() => movePage(index, -1)}
+                      className="p-1 text-[var(--mu)] hover:text-[var(--tx)] disabled:opacity-30 cursor-pointer"
+                    >
+                      <ArrowLeft className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      disabled={index === pages.length - 1}
+                      onClick={() => movePage(index, 1)}
+                      className="p-1 text-[var(--mu)] hover:text-[var(--tx)] disabled:opacity-30 cursor-pointer"
+                    >
+                      <ArrowRight className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => rotatePage(pageItem.id)}
+                      className="p-1 text-[var(--mu)] hover:text-[var(--acc)] cursor-pointer"
+                    >
+                      <RotateCw className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => deletePage(pageItem.id)}
+                      className="p-1 text-[var(--mu)] hover:text-[var(--acc)] cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
                   </div>
                 </div>
-            ))}
 
-            {/* "Add Another Page" Card */}
-            <div className="rounded-xl border-2 border-dashed border-[#232D29] hover:border-[#10B981] bg-[#131816]/50 aspect-[3/4] flex flex-col items-center justify-center gap-2.5 p-4 text-center transition-colors">
-              <span className="text-xs font-bold text-[#F9FAFB]">
-                Add Next Page
-              </span>
-              <div className="flex flex-col gap-2 w-full">
-                <button
-                  type="button"
-                  onClick={() => startCamera()}
-                  className="w-full inline-flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg bg-[#1C2421] text-[#10B981] hover:bg-[#10B981] hover:text-[#050807] text-xs font-bold transition-colors cursor-pointer"
-                >
-                  <Camera className="w-3.5 h-3.5" />
-                  <span>Snap Photo</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => fileInputRef.current && fileInputRef.current.click()}
-                  className="w-full inline-flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg bg-[#0B0E0D] border border-[#232D29] text-[#9CA3AF] hover:text-[#F9FAFB] hover:border-[#10B981] text-xs font-bold transition-colors cursor-pointer"
-                >
-                  <Upload className="w-3.5 h-3.5" />
-                  <span>Upload File</span>
-                </button>
+                <div className="aspect-[3/4] p-2 bg-[var(--bg)] flex items-center justify-center overflow-hidden">
+                  <img
+                    src={pageItem.dataUrl}
+                    alt={`Scanned page ${index + 1}`}
+                    className="max-h-full max-w-full object-contain rounded bg-white"
+                  />
+                </div>
+
+                <div className="p-2 border-t border-[var(--line)] bg-[var(--s)] flex items-center justify-between gap-1 text-[11px]">
+                  {['none', 'scan', 'contrast'].map((mode) => (
+                    <button
+                      key={mode}
+                      type="button"
+                      onClick={() => applyFilterToPage(pageItem.id, mode)}
+                      className={`px-2 py-0.5 rounded-[99px] cursor-pointer ${
+                        pageItem.filter === mode
+                          ? 'bg-[var(--acc)] text-[var(--ink)] font-bold'
+                          : 'text-[var(--mu)] hover:text-[var(--tx)]'
+                      }`}
+                    >
+                      {mode === 'none' ? 'Orig' : mode === 'scan' ? 'Scan' : 'Boost'}
+                    </button>
+                  ))}
+                </div>
               </div>
+            ))}
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-3 p-4 rounded-[18px] bg-[var(--s)] border border-[var(--line)]">
+            <div className="flex items-center gap-2 text-xs text-[var(--mu)]">
+              <span className="w-1.5 h-1.5 rounded-full bg-[var(--acc)] motion-safe:animate-pulse" />
+              <span>Processed on your device</span>
             </div>
+            <button
+              type="button"
+              disabled={isProcessing}
+              onClick={handleSaveScannedPdf}
+              className="inline-flex items-center justify-center gap-2 px-6 py-3 rounded-[14px] bg-[var(--acc)] hover:bg-[var(--acc2)] text-[var(--ink)] font-display font-bold text-sm cursor-pointer disabled:opacity-50"
+            >
+              {isProcessing ? (
+                <>
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                  <span>Generating PDF...</span>
+                </>
+              ) : (
+                <>
+                  <FileText className="w-4 h-4" />
+                  <span>Save Scanned PDF ({pages.length})</span>
+                </>
+              )}
+            </button>
           </div>
         </div>
       )}

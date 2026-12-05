@@ -10,22 +10,22 @@ export default function DynamicToolPage({ activePdfFile = null, onActivePdfChang
 
   if (!tool) {
     return (
-      <div className="flex-1 flex flex-col items-center justify-center p-8 text-center">
-        <div className="max-w-md p-8 rounded-xl bg-white border border-gray-200 space-y-4">
-          <div className="w-10 h-10 rounded-lg bg-gray-100 text-gray-500 flex items-center justify-center mx-auto">
-            <AlertCircle className="w-5 h-5" />
+      <div className="flex-1 flex flex-col items-center justify-center p-6 text-center">
+        <div className="max-w-md w-full p-8 rounded-[18px] bg-[var(--s)] border border-[var(--line)] space-y-4">
+          <div className="w-12 h-12 rounded-[14px] bg-[var(--s2)] text-[var(--acc)] flex items-center justify-center mx-auto">
+            <AlertCircle className="w-6 h-6" strokeWidth={1.75} />
           </div>
-          <h2 className="text-base font-bold text-gray-900">Tool Not Found</h2>
-          <p className="text-xs text-gray-500">
-            No tool found for "<span className="font-mono text-gray-800">{slug}</span>".
+          <h1 className="font-display font-bold text-lg text-[var(--tx)]">Tool not found</h1>
+          <p className="text-xs text-[var(--mu)]">
+            No tool found for &ldquo;<span className="font-mono text-[var(--tx)]">{slug}</span>&rdquo;.
           </p>
           <div className="pt-2">
             <Link
               to="/"
-              className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-black text-white font-semibold text-xs hover:bg-[#BDEB7F] hover:text-black transition-all"
+              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-[14px] bg-[var(--acc)] hover:bg-[var(--acc2)] text-[var(--ink)] font-semibold text-xs transition-colors duration-150"
             >
               <ArrowLeft className="w-3.5 h-3.5" />
-              <span>Browse All Tools</span>
+              <span>Back to all tools</span>
             </Link>
           </div>
         </div>
@@ -33,7 +33,6 @@ export default function DynamicToolPage({ activePdfFile = null, onActivePdfChang
     );
   }
 
-  // Passing key={slug} guarantees component remount and clean state reset upon URL route change
   return (
     <ToolWorkspace
       key={slug}

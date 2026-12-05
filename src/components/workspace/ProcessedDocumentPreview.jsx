@@ -555,37 +555,37 @@ const ProcessedDocumentPreview = forwardRef(function ProcessedDocumentPreview({
 
   return (
     <div
-      className={`w-full bg-[#131816] rounded-2xl border border-[#232D29] overflow-hidden flex flex-col ${
-        isFullscreen ? 'fixed inset-0 z-50 rounded-none border-none p-3 sm:p-4 bg-[#0B0E0D]' : 'relative'
+      className={`w-full bg-[var(--s)] rounded-[18px] border border-[var(--line)] overflow-hidden flex flex-col ${
+        isFullscreen ? 'fixed inset-0 z-50 rounded-none border-none p-3 sm:p-4 bg-[var(--bg)]' : 'relative'
       }`}
     >
       {/* Preview Toolbar */}
-      <div className="min-h-12 sm:min-h-14 px-3 sm:px-5 py-1.5 border-b border-[#232D29] bg-[#131816] flex flex-wrap items-center justify-between gap-2 shrink-0">
+      <div className="min-h-12 sm:min-h-14 px-3 sm:px-5 py-1.5 border-b border-[var(--line)] bg-[var(--s)] flex flex-wrap items-center justify-between gap-2 shrink-0">
         <div className="flex items-center gap-2 min-w-0">
-          <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#1C2421] text-[#10B981] border border-[#232D29] text-xs font-bold shrink-0">
+          <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-[99px] bg-[var(--s2)] text-[var(--acc)] border border-[var(--line)] font-mono text-[11px] font-semibold uppercase tracking-wider shrink-0">
             <Eye className="w-3.5 h-3.5" />
             <span>Preview</span>
           </div>
-          <span className="text-xs sm:text-sm font-semibold text-[#F9FAFB] truncate hidden sm:inline max-w-[180px]" title={filename}>
+          <span className="text-xs sm:text-sm font-semibold text-[var(--tx)] truncate hidden sm:inline max-w-[180px]" title={filename}>
             {filename}
           </span>
         </div>
 
         {/* Page X / Total + Quick Page Jump Input */}
         {isActivePdfView && numPages > 0 && (
-          <div className="flex items-center gap-1.5 bg-[#0B0E0D] border border-[#232D29] rounded-lg px-2 py-1">
+          <div className="flex items-center gap-1.5 bg-[var(--bg)] border border-[var(--line)] rounded-[14px] px-2 py-1">
             <button
               type="button"
               disabled={currentPage <= 1}
               onClick={() => scrollToPage(currentPage - 1)}
-              className="p-1 rounded text-[#9CA3AF] hover:text-[#10B981] hover:bg-[#1C2421] disabled:opacity-30 disabled:pointer-events-none transition-colors duration-150 cursor-pointer"
+              className="p-1 rounded-[8px] text-[var(--mu)] hover:text-[var(--acc)] hover:bg-[var(--s2)] disabled:opacity-30 disabled:pointer-events-none transition-colors duration-150 cursor-pointer"
               title="Previous Page"
             >
               <ChevronLeft className="w-4 h-4" />
             </button>
 
             <form onSubmit={handlePageJumpSubmit} className="flex items-center gap-1 text-xs font-mono">
-              <span className="text-[#9CA3AF] hidden sm:inline">Page</span>
+              <span className="text-[var(--mu)] hidden sm:inline">Page</span>
               <input
                 type="number"
                 min={1}
@@ -594,16 +594,16 @@ const ProcessedDocumentPreview = forwardRef(function ProcessedDocumentPreview({
                 onChange={(e) => setPageJumpInput(e.target.value)}
                 onBlur={handlePageJumpSubmit}
                 aria-label="Jump to page number"
-                className="w-11 px-1 py-0.5 text-center font-bold text-[#F9FAFB] bg-[#131816] border border-[#232D29] rounded focus:border-[#10B981] outline-none"
+                className="w-11 px-1 py-0.5 text-center font-bold text-[var(--tx)] bg-[var(--s)] border border-[var(--line)] rounded-[8px] focus:border-[var(--acc)] outline-none"
               />
-              <span className="text-[#9CA3AF] font-bold whitespace-nowrap">/ {numPages}</span>
+              <span className="text-[var(--mu)] font-bold whitespace-nowrap">/ {numPages}</span>
             </form>
 
             <button
               type="button"
               disabled={currentPage >= numPages}
               onClick={() => scrollToPage(currentPage + 1)}
-              className="p-1 rounded text-[#9CA3AF] hover:text-[#10B981] hover:bg-[#1C2421] disabled:opacity-30 disabled:pointer-events-none transition-colors duration-150 cursor-pointer"
+              className="p-1 rounded-[8px] text-[var(--mu)] hover:text-[var(--acc)] hover:bg-[var(--s2)] disabled:opacity-30 disabled:pointer-events-none transition-colors duration-150 cursor-pointer"
               title="Next Page"
             >
               <ChevronRight className="w-4 h-4" />
@@ -613,24 +613,24 @@ const ProcessedDocumentPreview = forwardRef(function ProcessedDocumentPreview({
 
         <div className="flex items-center gap-1.5">
           {isActivePdfView && (
-            <div className="hidden sm:flex items-center gap-1 bg-[#0B0E0D] border border-[#232D29] rounded-lg p-0.5">
+            <div className="hidden sm:flex items-center gap-1 bg-[var(--bg)] border border-[var(--line)] rounded-[14px] p-0.5">
               <button
                 type="button"
                 onClick={() => handleZoom(-0.15)}
                 disabled={zoomScale <= 0.6}
-                className="p-1.5 rounded text-[#9CA3AF] hover:text-[#10B981] hover:bg-[#1C2421] disabled:opacity-30 transition-colors duration-150 cursor-pointer"
+                className="p-1.5 rounded-[10px] text-[var(--mu)] hover:text-[var(--acc)] hover:bg-[var(--s2)] disabled:opacity-30 transition-colors duration-150 cursor-pointer"
                 title="Zoom Out"
               >
                 <ZoomOut className="w-3.5 h-3.5" />
               </button>
-              <span className="text-[11px] font-mono font-bold text-[#D1D5DB] w-11 text-center select-none">
+              <span className="text-[11px] font-mono font-bold text-[var(--tx)] w-11 text-center select-none">
                 {Math.round(zoomScale * 100)}%
               </span>
               <button
                 type="button"
                 onClick={() => handleZoom(0.15)}
                 disabled={zoomScale >= 2.4}
-                className="p-1.5 rounded text-[#9CA3AF] hover:text-[#10B981] hover:bg-[#1C2421] disabled:opacity-30 transition-colors duration-150 cursor-pointer"
+                className="p-1.5 rounded-[10px] text-[var(--mu)] hover:text-[var(--acc)] hover:bg-[var(--s2)] disabled:opacity-30 transition-colors duration-150 cursor-pointer"
                 title="Zoom In"
               >
                 <ZoomIn className="w-3.5 h-3.5" />
@@ -642,10 +642,10 @@ const ProcessedDocumentPreview = forwardRef(function ProcessedDocumentPreview({
             <button
               type="button"
               onClick={onEditPdf}
-              className="min-h-[36px] px-2.5 py-1.5 rounded-lg bg-[#1C2421] hover:bg-[#232D29] border border-[#10B981]/50 text-[#10B981] text-xs font-bold inline-flex items-center gap-1.5 transition-colors duration-150 cursor-pointer"
+              className="min-h-[36px] px-3 py-1.5 rounded-[14px] bg-[var(--s2)] hover:border-[var(--acc)] border border-[var(--line)] text-[var(--tx)] text-xs font-semibold inline-flex items-center gap-1.5 transition-colors duration-150 cursor-pointer"
               title="Edit this PDF in Visual Editor"
             >
-              <PenLine className="w-3.5 h-3.5" />
+              <PenLine className="w-3.5 h-3.5 text-[var(--acc)]" />
               <span>Edit PDF</span>
             </button>
           )}
@@ -654,7 +654,7 @@ const ProcessedDocumentPreview = forwardRef(function ProcessedDocumentPreview({
             <a
               href={downloadUrl}
               download={filename}
-              className="min-h-[36px] px-2.5 py-1.5 rounded-lg bg-[#10B981] hover:bg-[#059669] text-[#050807] text-xs font-black inline-flex items-center gap-1.5 transition-colors duration-150 cursor-pointer"
+              className="min-h-[36px] px-3 py-1.5 rounded-[14px] bg-[var(--acc)] hover:bg-[var(--acc2)] text-[var(--ink)] text-xs font-bold inline-flex items-center gap-1.5 transition-colors duration-150 cursor-pointer"
               title="Download document"
             >
               <Download className="w-3.5 h-3.5" />
@@ -665,7 +665,7 @@ const ProcessedDocumentPreview = forwardRef(function ProcessedDocumentPreview({
           <button
             type="button"
             onClick={() => setIsFullscreen(!isFullscreen)}
-            className="min-h-[36px] min-w-[36px] p-2 rounded-lg text-[#9CA3AF] hover:text-[#10B981] bg-[#0B0E0D] border border-[#232D29] hover:bg-[#1C2421] transition-colors duration-150 cursor-pointer flex items-center justify-center"
+            className="min-h-[36px] min-w-[36px] p-2 rounded-[14px] text-[var(--mu)] hover:text-[var(--acc)] bg-[var(--bg)] border border-[var(--line)] hover:bg-[var(--s2)] transition-colors duration-150 cursor-pointer flex items-center justify-center"
             title={isFullscreen ? 'Exit Fullscreen' : 'Expand Fullscreen Preview'}
           >
             {isFullscreen ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
@@ -678,23 +678,23 @@ const ProcessedDocumentPreview = forwardRef(function ProcessedDocumentPreview({
         ref={previewScrollContainerRef}
         className={`flex-1 min-h-[380px] sm:min-h-[440px] ${
           isFullscreen ? 'max-h-full' : 'max-h-[680px]'
-        } overflow-auto touch-pan-x touch-pan-y overscroll-contain bg-[#0B0E0D] p-3 sm:p-6 flex relative select-none`}
+        } overflow-auto touch-pan-x touch-pan-y overscroll-contain bg-[var(--bg)] p-3 sm:p-6 flex relative select-none`}
       >
         {isLoading && (
-          <div className="absolute inset-0 bg-[#0B0E0D]/90 flex flex-col items-center justify-center gap-3 z-20">
-            <div className="w-8 h-8 rounded-full border-3 border-[#10B981] border-t-transparent animate-spin" />
-            <p className="text-xs font-bold text-[#10B981]">Rendering document preview...</p>
+          <div className="absolute inset-0 bg-[var(--bg)]/90 flex flex-col items-center justify-center gap-3 z-20">
+            <div className="w-8 h-8 rounded-full border-3 border-[var(--acc)] border-t-transparent animate-spin" />
+            <p className="text-xs font-bold text-[var(--acc)]">Rendering document preview...</p>
           </div>
         )}
 
         {isEncrypted && (
-          <div className="max-w-md w-full bg-[#131816] p-6 rounded-2xl border border-[#232D29] text-center space-y-4 m-auto">
-            <div className="w-12 h-12 rounded-xl bg-[#1C2421] border border-[#232D29] text-[#10B981] flex items-center justify-center mx-auto">
+          <div className="max-w-md w-full bg-[var(--s)] p-6 rounded-[18px] border border-[var(--line)] text-center space-y-4 m-auto">
+            <div className="w-12 h-12 rounded-[14px] bg-[var(--s2)] border border-[var(--line)] text-[var(--acc)] flex items-center justify-center mx-auto">
               <Lock className="w-6 h-6" />
             </div>
             <div>
-              <h3 className="text-lg font-bold text-[#F9FAFB]">Password Protected Document</h3>
-              <p className="text-xs text-[#9CA3AF] mt-1">
+              <h3 className="font-display text-lg font-bold text-[var(--tx)]">Password Protected Document</h3>
+              <p className="text-xs text-[var(--mu)] mt-1">
                 Enter the password to preview its contents and verify security.
               </p>
             </div>
@@ -705,32 +705,32 @@ const ProcessedDocumentPreview = forwardRef(function ProcessedDocumentPreview({
                 placeholder="Enter password..."
                 value={unlockPassword}
                 onChange={(e) => setUnlockPassword(e.target.value)}
-                className="w-full h-11 px-4 text-sm rounded-xl border border-[#232D29] bg-[#0B0E0D] text-[#F9FAFB] focus:border-[#10B981] outline-none"
+                className="w-full h-11 px-4 text-sm rounded-[14px] border border-[var(--line)] bg-[var(--bg)] text-[var(--tx)] focus:border-[var(--acc)] outline-none"
               />
               {unlockError && (
-                <p className="text-xs text-red-400 font-semibold">{unlockError}</p>
+                <p className="text-xs text-[var(--acc)] font-semibold">{unlockError}</p>
               )}
               <button
                 type="submit"
-                className="ui-interactive w-full min-h-[44px] py-2.5 px-4 rounded-xl bg-[#10B981] hover:bg-[#059669] text-[#050807] text-xs font-black cursor-pointer"
+                className="w-full min-h-[44px] py-2.5 px-4 rounded-[14px] bg-[var(--acc)] hover:bg-[var(--acc2)] text-[var(--ink)] text-xs font-bold cursor-pointer"
               >
-                Unlock & Inspect Preview
+                Unlock &amp; Inspect Preview
               </button>
             </form>
           </div>
         )}
 
         {renderError && !isEncrypted && (
-          <div className="max-w-md p-6 rounded-2xl bg-[#131816] border border-[#232D29] text-center space-y-3 m-auto">
-            <AlertCircle className="w-8 h-8 text-amber-500 mx-auto" />
-            <h4 className="text-sm font-bold text-[#F9FAFB]">Preview Unavailable in Browser</h4>
-            <p className="text-xs text-[#9CA3AF]">{renderError}</p>
+          <div className="max-w-md p-6 rounded-[18px] bg-[var(--s)] border border-[var(--line)] text-center space-y-3 m-auto">
+            <AlertCircle className="w-8 h-8 text-[var(--acc)] mx-auto" />
+            <h4 className="font-display text-sm font-bold text-[var(--tx)]">Preview Unavailable in Browser</h4>
+            <p className="text-xs text-[var(--mu)]">{renderError}</p>
             {downloadUrl && (
               <a
                 href={downloadUrl}
                 target="_blank"
                 rel="noreferrer"
-                className="inline-flex items-center gap-1.5 text-xs font-bold text-[#10B981] hover:underline"
+                className="inline-flex items-center gap-1.5 text-xs font-bold text-[var(--acc)] hover:underline"
               >
                 <span>Open in new tab</span>
                 <ExternalLink className="w-3.5 h-3.5" />
@@ -768,14 +768,15 @@ const ProcessedDocumentPreview = forwardRef(function ProcessedDocumentPreview({
             <img
               src={downloadUrl}
               alt={filename}
-              className="max-h-[540px] max-w-full rounded-xl border border-[#232D29] object-contain bg-white"
+              className="max-h-[540px] max-w-full rounded-[14px] border border-[var(--line)] object-contain bg-white"
             />
           </div>
         )}
 
+      {/* Zip preview block tokens */}
         {fileType === 'zip' && zipFiles.length > 0 && (
           <div className="w-full max-w-3xl space-y-4 mx-auto">
-            <div className="bg-[#131816] p-4 rounded-xl border border-[#232D29] flex items-center justify-center min-h-[280px]">
+            <div className="bg-[var(--s)] p-4 rounded-[18px] border border-[var(--line)] flex items-center justify-center min-h-[280px]">
               {zipFiles[activeZipFileIndex]?.type === 'image' ? (
                 <img
                   src={zipFiles[activeZipFileIndex].url}
@@ -799,15 +800,15 @@ const ProcessedDocumentPreview = forwardRef(function ProcessedDocumentPreview({
                 </div>
               ) : (
                 <div className="text-center p-8 space-y-2">
-                  <FileText className="w-12 h-12 text-[#10B981] mx-auto" />
-                  <p className="text-sm font-bold text-[#F9FAFB]">{zipFiles[activeZipFileIndex]?.name}</p>
-                  <p className="text-xs text-[#9CA3AF]">{formatBytes(zipFiles[activeZipFileIndex]?.size || 0)}</p>
+                  <FileText className="w-12 h-12 text-[var(--acc)] mx-auto" />
+                  <p className="text-sm font-bold text-[var(--tx)]">{zipFiles[activeZipFileIndex]?.name}</p>
+                  <p className="text-xs text-[var(--mu)]">{formatBytes(zipFiles[activeZipFileIndex]?.size || 0)}</p>
                 </div>
               )}
             </div>
 
-            <div className="bg-[#131816] p-3 rounded-xl border border-[#232D29] space-y-2">
-              <span className="text-[11px] font-mono font-bold text-[#9CA3AF] uppercase tracking-wider block">
+            <div className="bg-[var(--s)] p-3 rounded-[18px] border border-[var(--line)] space-y-2">
+              <span className="text-[11px] font-mono font-bold text-[var(--mu)] uppercase tracking-wider block">
                 Archive Contents ({zipFiles.length} files):
               </span>
               <div className="flex gap-2 overflow-x-auto pb-1">
@@ -816,10 +817,10 @@ const ProcessedDocumentPreview = forwardRef(function ProcessedDocumentPreview({
                     key={item.name}
                     type="button"
                     onClick={() => handleSelectZipFile(idx)}
-                    className={`min-h-[38px] px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap transition-colors duration-150 flex items-center gap-1.5 cursor-pointer shrink-0 ${
+                    className={`min-h-[38px] px-3 py-1.5 rounded-[14px] text-xs font-semibold whitespace-nowrap transition-colors duration-150 flex items-center gap-1.5 cursor-pointer shrink-0 ${
                       activeZipFileIndex === idx
-                        ? 'bg-[#10B981] text-[#050807] font-bold'
-                        : 'bg-[#1C2421] text-[#D1D5DB] hover:bg-[#232D29]'
+                        ? 'bg-[var(--acc)] text-[var(--ink)] font-bold'
+                        : 'bg-[var(--s2)] text-[var(--tx)] hover:border-[var(--acc)]'
                     }`}
                   >
                     <span>{item.name}</span>
@@ -833,11 +834,11 @@ const ProcessedDocumentPreview = forwardRef(function ProcessedDocumentPreview({
       </div>
 
       {/* Quality & Verification Bar */}
-      <div className="px-4 py-2.5 bg-[#131816] border-t border-[#232D29] flex flex-wrap items-center justify-between gap-2 text-xs">
-        <div className="flex items-center gap-1.5 text-emerald-400 font-semibold">
-          <CheckCircle2 className="w-4 h-4 text-[#10B981] shrink-0" />
+      <div className="px-4 py-2.5 bg-[var(--s)] border-t border-[var(--line)] flex flex-wrap items-center justify-between gap-2 text-xs">
+        <div className="flex items-center gap-1.5 text-[var(--tx)] font-semibold">
+          <CheckCircle2 className="w-4 h-4 text-[var(--acc)] shrink-0" />
           <span>
-            Output verified{isActivePdfView ? ` • ${numPages} page${numPages === 1 ? '' : 's'}` : ''} • Ready for download
+            Ready{isActivePdfView ? ` • ${numPages} page${numPages === 1 ? '' : 's'}` : ''}
           </span>
         </div>
         <div className="flex items-center gap-3">
@@ -845,7 +846,7 @@ const ProcessedDocumentPreview = forwardRef(function ProcessedDocumentPreview({
             <button
               type="button"
               onClick={onEditPdf}
-              className="text-xs font-bold text-[#10B981] hover:underline cursor-pointer"
+              className="text-xs font-bold text-[var(--acc)] hover:underline cursor-pointer"
             >
               Edit in PDF Editor
             </button>
@@ -854,9 +855,9 @@ const ProcessedDocumentPreview = forwardRef(function ProcessedDocumentPreview({
             <button
               type="button"
               onClick={onBackToEdit}
-              className="text-xs font-bold text-[#9CA3AF] hover:text-[#10B981] hover:underline cursor-pointer"
+              className="text-xs font-bold text-[var(--mu)] hover:text-[var(--tx)] hover:underline cursor-pointer"
             >
-              Re-adjust in Editor
+              Back to options
             </button>
           )}
         </div>
