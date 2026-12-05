@@ -14,12 +14,21 @@ import { APP_CONFIG } from '../config/appConfig.js';
 
 export const SERVER_TOOLS = ['pdf-to-word', 'word-to-pdf', 'edit-pdf'];
 
+const DEFAULT_PRECISION_API_URL = 'https://doom-pdf.onrender.com';
+
 export function getApiUrl() {
-  const url = APP_CONFIG?.apiUrl || APP_CONFIG?.conversionApiUrl || '';
-  return url ? url.replace(/\/$/, '') : '';
+  const envUrl =
+    (typeof import.meta !== 'undefined' && import.meta.env?.VITE_API_URL) ||
+    APP_CONFIG?.apiUrl ||
+    APP_CONFIG?.conversionApiUrl ||
+    DEFAULT_PRECISION_API_URL;
+  const normalized = String(envUrl || DEFAULT_PRECISION_API_URL).trim().replace(/\/+$/, '');
+  return normalized || DEFAULT_PRECISION_API_URL;
 }
 
 const WAKE_STORAGE_KEY = 'doom_server_woken';
+const WAKE_TIMEOUT_MS = 35000;
+const WAKE_MAX_ATTEMPTS = 4;
 const DEPLOY_RETRY_ATTEMPTS = 3;
 const DEPLOY_RETRY_DELAY_MS = 3000;
 const TRANSIENT_DEPLOY_STATUSES = new Set([404, 502, 503]);
@@ -61,7 +70,7 @@ export async function wakePrecisionServer() {
  * Ping /health endpoint.
  * Returns true if server responds with status "ok" or "healthy".
  */
-export async function pingHealth(apiUrl, timeoutMs = 4000) {
+export async function pingHealth(apiUrl, timeoutMs = WAKE_TIMEOUT_MS) {
   if (!apiUrl) return false;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -83,7 +92,7 @@ export async function pingHealth(apiUrl, timeoutMs = 4000) {
 /**
  * Ensures the precision server is awake (polling with retries if sleeping or rolling on Render).
  */
-export async function ensureServerAwake(apiUrl, onProgress, maxAttempts = DEPLOY_RETRY_ATTEMPTS) {
+export async function ensureServerAwake(apiUrl, onProgress, maxAttempts = WAKE_MAX_ATTEMPTS) {
   if (!apiUrl) {
     throw new Error(
       'Precision server URL is not configured. Please set VITE_API_URL in your environment.'
@@ -91,7 +100,10 @@ export async function ensureServerAwake(apiUrl, onProgress, maxAttempts = DEPLOY
   }
 
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-    const isAwake = await pingHealth(apiUrl, 4000);
+    if (onProgress && attempt > 1) {
+      onProgress(`Waking precision server (${attempt}/${maxAttempts})...`);
+    }
+    const isAwake = await pingHealth(apiUrl, WAKE_TIMEOUT_MS);
     if (isAwake) return true;
 
     if (attempt < maxAttempts) {

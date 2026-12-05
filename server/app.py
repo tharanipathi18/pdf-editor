@@ -84,15 +84,6 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
-
-
 @app.middleware("http")
 async def gc_after_request(request: Any, call_next: Any) -> Any:
     """Trigger garbage collection after every request to keep RSS under 512 MB."""
@@ -100,6 +91,26 @@ async def gc_after_request(request: Any, call_next: Any) -> Any:
         return await call_next(request)
     finally:
         gc.collect()
+
+
+@app.exception_handler(Exception)
+async def global_exception_handler(_request: Any, exc: Exception) -> JSONResponse:
+    """Return JSON 500 with explicit CORS header so browser errors never look like Failed to fetch."""
+    logger.exception("Unhandled server exception: %s", exc)
+    return JSONResponse(
+        status_code=500,
+        content={"detail": f"Internal server error: {str(exc)}"},
+        headers={"Access-Control-Allow-Origin": "*"},
+    )
+
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=False,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
 
 
 # ---------------------------------------------------------------------------

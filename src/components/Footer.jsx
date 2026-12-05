@@ -14,15 +14,6 @@ export default function Footer() {
           </Link>
 
           <nav aria-label="Footer Links" className="flex flex-wrap items-center gap-x-6 gap-y-2.5 text-xs font-medium">
-            <Link to="/merge-pdf" className="hover:text-[var(--tx)] transition-colors duration-150">
-              Merge PDF
-            </Link>
-            <Link to="/split-pdf" className="hover:text-[var(--tx)] transition-colors duration-150">
-              Split PDF
-            </Link>
-            <Link to="/compress-pdf" className="hover:text-[var(--tx)] transition-colors duration-150">
-              Compress PDF
-            </Link>
             <Link to="/privacy" className="hover:text-[var(--tx)] transition-colors duration-150">
               Privacy Policy
             </Link>
