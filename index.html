@@ -4,12 +4,25 @@
     <meta charset="UTF-8" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-    <meta name="theme-color" content="#0B0B0C" />
+    <meta name="theme-color" content="#0a0a0a" />
     <meta
       name="description"
       content="DOOM PDF — Every PDF tool in one fast dark workspace. Merge, split, compress, edit, sign, and convert PDFs right on your device."
     />
     <title>DOOM PDF — Every PDF tool. One place.</title>
+    <script>
+      (function () {
+        try {
+          var theme = localStorage.getItem('doom-pdf-theme') || 'dark';
+          if (theme !== 'light' && theme !== 'dark') theme = 'dark';
+          document.documentElement.setAttribute('data-theme', theme);
+          var meta = document.querySelector('meta[name="theme-color"]');
+          if (meta) meta.setAttribute('content', theme === 'light' ? '#f5efe6' : '#0a0a0a');
+        } catch (e) {
+          document.documentElement.setAttribute('data-theme', 'dark');
+        }
+      })();
+    </script>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link

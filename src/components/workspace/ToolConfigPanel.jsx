@@ -154,7 +154,7 @@ export default function ToolConfigPanel({
                   className={`w-full p-3.5 rounded-[14px] border text-left flex items-center justify-between gap-3 transition-colors duration-150 cursor-pointer ${
                     active
                       ? 'bg-[var(--s2)] border-[var(--acc)]'
-                      : 'bg-[var(--bg)] border-[var(--line)] hover:border-[#3A3A3F]'
+                      : 'bg-[var(--bg-primary)] border-[var(--border-subtle)] hover:border-[var(--card-hover-border)]'
                   }`}
                 >
                   <div className="min-w-0">

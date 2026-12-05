@@ -36,7 +36,7 @@ export default function EditableFileName({
         placeholder="document"
         aria-label="Output filename"
         spellCheck={false}
-        className={`min-w-0 flex-1 bg-transparent text-xs font-mono font-semibold text-[var(--tx)] placeholder-[var(--mu)] border-b border-dashed border-[#3E3E44] hover:border-[var(--acc)] focus:border-solid focus:border-[var(--acc)] outline-none py-0.5 transition-colors duration-150 ${
+        className={`min-w-0 flex-1 bg-transparent text-xs font-mono font-semibold text-[var(--text-primary)] placeholder-[var(--text-secondary)] border-b border-dashed border-[var(--input-underline)] hover:border-[var(--accent-red)] focus:border-solid focus:border-[var(--accent-red)] outline-none py-0.5 transition-colors duration-150 ${
           inputWidthClass || (compact ? 'w-24 sm:w-36' : 'w-full')
         }`}
       />

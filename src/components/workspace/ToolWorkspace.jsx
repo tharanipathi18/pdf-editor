@@ -494,7 +494,7 @@ export default function ToolWorkspace({ tool, activePdfFile = null, onActivePdfC
           className={`rounded-[22px] border-[1.5px] border-dashed px-6 py-14 sm:py-20 flex flex-col items-center justify-center text-center transition-colors duration-150 cursor-pointer ${
             isBoxHighlighted
               ? 'border-[var(--acc)] bg-[var(--s2)]'
-              : 'border-[var(--line)] bg-[var(--s)] hover:border-[#5A2F24]'
+              : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:border-[var(--card-hover-border)]'
           }`}
         >
           <div className="w-16 h-16 rounded-[18px] bg-[var(--s2)] border border-[var(--line)] text-[var(--acc)] flex items-center justify-center mb-6">

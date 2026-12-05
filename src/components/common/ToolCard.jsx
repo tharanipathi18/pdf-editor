@@ -43,7 +43,7 @@ export default function ToolCard({ tool, index = 0 }) {
         opacity: isVisible ? 1 : 0,
         transform: isVisible ? 'translateY(0)' : 'translateY(14px)',
       }}
-      className="tool-card-motion group flex flex-col justify-between min-h-[168px] p-[18px] rounded-[18px] bg-[var(--s)] border border-[var(--line)] hover:border-[#5A2F24] hover:-translate-y-1 active:scale-[0.97] text-left cursor-pointer focus-visible:outline-2 focus-visible:outline-[var(--acc)] focus-visible:outline-offset-2"
+      className="tool-card-motion group flex flex-col justify-between min-h-[168px] p-[18px] rounded-[18px] bg-[var(--bg-surface)] border border-[var(--border-subtle)] hover:border-[var(--card-hover-border)] hover:-translate-y-1 active:scale-[0.97] text-left cursor-pointer focus-visible:outline-2 focus-visible:outline-[var(--accent-red)] focus-visible:outline-offset-2"
     >
       <div className="flex items-start justify-between gap-2 mb-4">
         <div className="tool-card-icon-box w-[50px] h-[50px] rounded-[14px] bg-[var(--s2)] text-[var(--acc)] group-hover:bg-[var(--acc)] group-hover:text-[var(--ink)] flex items-center justify-center shrink-0">

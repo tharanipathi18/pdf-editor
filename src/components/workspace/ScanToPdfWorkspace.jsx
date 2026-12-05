@@ -311,7 +311,7 @@ const ScanToPdfWorkspace = forwardRef(function ScanToPdfWorkspace({ _tool, onCom
           <button
             type="button"
             onClick={() => startCamera()}
-            className="p-6 rounded-[18px] bg-[var(--s)] border border-[var(--line)] hover:border-[#5A2F24] flex flex-col items-center justify-center text-center gap-3 transition-colors duration-150 cursor-pointer group"
+            className="p-6 rounded-[18px] bg-[var(--bg-surface)] border border-[var(--border-subtle)] hover:border-[var(--card-hover-border)] flex flex-col items-center justify-center text-center gap-3 transition-colors duration-150 cursor-pointer group"
           >
             <div className="w-12 h-12 rounded-[14px] bg-[var(--s2)] text-[var(--acc)] flex items-center justify-center group-hover:bg-[var(--acc)] group-hover:text-[var(--ink)] transition-colors duration-150">
               <Camera className="w-6 h-6" strokeWidth={1.75} />
@@ -329,7 +329,7 @@ const ScanToPdfWorkspace = forwardRef(function ScanToPdfWorkspace({ _tool, onCom
           <button
             type="button"
             onClick={() => fileInputRef.current && fileInputRef.current.click()}
-            className="p-6 rounded-[18px] bg-[var(--s)] border border-[var(--line)] hover:border-[#5A2F24] flex flex-col items-center justify-center text-center gap-3 transition-colors duration-150 cursor-pointer group"
+            className="p-6 rounded-[18px] bg-[var(--bg-surface)] border border-[var(--border-subtle)] hover:border-[var(--card-hover-border)] flex flex-col items-center justify-center text-center gap-3 transition-colors duration-150 cursor-pointer group"
           >
             <div className="w-12 h-12 rounded-[14px] bg-[var(--s2)] text-[var(--acc)] flex items-center justify-center group-hover:bg-[var(--acc)] group-hover:text-[var(--ink)] transition-colors duration-150">
               <Upload className="w-6 h-6" strokeWidth={1.75} />
@@ -382,7 +382,7 @@ const ScanToPdfWorkspace = forwardRef(function ScanToPdfWorkspace({ _tool, onCom
                   onClick={() => applyFilterToAllPages(f.id)}
                   className={`px-3 py-1 rounded-[99px] text-xs font-semibold cursor-pointer transition-colors ${
                     activeFilterAll === f.id
-                      ? 'bg-[var(--tx)] text-[#0B0B0C]'
+                      ? 'bg-[var(--text-primary)] text-[var(--bg-primary)]'
                       : 'bg-[var(--s2)] text-[var(--mu)] border border-[var(--line)] hover:text-[var(--tx)]'
                   }`}
                 >

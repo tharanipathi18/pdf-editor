@@ -11,7 +11,8 @@ export default function MobileBottomNav() {
   return (
     <nav
       aria-label="Mobile Navigation"
-      className="min-[960px]:hidden fixed bottom-0 inset-x-0 z-50 bg-[#0B0B0C]/90 backdrop-blur-md border-t border-[var(--line)] pb-[env(safe-area-inset-bottom)]"
+      style={{ backgroundColor: 'var(--header-bg)' }}
+      className="min-[960px]:hidden fixed bottom-0 inset-x-0 z-50 backdrop-blur-md border-t border-[var(--border-subtle)] pb-[env(safe-area-inset-bottom)]"
     >
       <div className="relative grid grid-cols-2 h-14">
         <span

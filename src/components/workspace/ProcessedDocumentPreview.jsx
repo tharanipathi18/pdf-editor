@@ -678,7 +678,7 @@ const ProcessedDocumentPreview = forwardRef(function ProcessedDocumentPreview({
         ref={previewScrollContainerRef}
         className={`flex-1 min-h-[380px] sm:min-h-[440px] ${
           isFullscreen ? 'max-h-full' : 'max-h-[680px]'
-        } overflow-auto touch-pan-x touch-pan-y overscroll-contain bg-[var(--bg)] p-3 sm:p-6 flex relative select-none`}
+        } overflow-auto touch-pan-x touch-pan-y overscroll-contain bg-[var(--canvas-backdrop)] p-3 sm:p-6 flex relative select-none`}
       >
         {isLoading && (
           <div className="absolute inset-0 bg-[var(--bg)]/90 flex flex-col items-center justify-center gap-3 z-20">

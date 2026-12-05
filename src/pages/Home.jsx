@@ -111,16 +111,16 @@ export default function Home() {
                 onClick={() => setActiveCategory(category)}
                 className={`shrink-0 h-9 px-3.5 rounded-[99px] text-xs font-semibold inline-flex items-center gap-2 transition-colors duration-150 cursor-pointer ${
                   isActive
-                    ? 'bg-[var(--tx)] text-[#0B0B0C]'
-                    : 'bg-[var(--s)] border border-[var(--line)] text-[var(--mu)] hover:text-[var(--tx)] hover:border-[#3A3A3F]'
+                    ? 'bg-[var(--text-primary)] text-[var(--bg-primary)]'
+                    : 'bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:border-[var(--card-hover-border)]'
                 }`}
               >
                 <span>{category}</span>
                 <span
                   className={`font-mono text-[10px] font-semibold px-1.5 py-0.5 rounded-[99px] ${
                     isActive
-                      ? 'bg-[#0B0B0C]/15 text-[#0B0B0C]'
-                      : 'bg-[var(--s2)] text-[var(--mu)]'
+                      ? 'bg-[var(--bg-primary)]/15 text-[var(--bg-primary)]'
+                      : 'bg-[var(--bg-surface-hover)] text-[var(--text-secondary)]'
                   }`}
                 >
                   {count}

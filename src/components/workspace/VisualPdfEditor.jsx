@@ -900,7 +900,7 @@ const VisualPdfEditor = forwardRef(function VisualPdfEditor(
               onClick={() => setActiveTool('select')}
               className={`h-9 px-3.5 rounded-[99px] border text-xs font-semibold inline-flex items-center gap-1.5 transition-colors duration-150 cursor-pointer ${
                 activeTool === 'select'
-                  ? 'bg-[var(--tx)] text-[#0B0B0C] border-[var(--tx)]'
+                  ? 'bg-[var(--text-primary)] text-[var(--bg-primary)] border-[var(--text-primary)]'
                   : 'bg-[var(--s2)] border-[var(--line)] text-[var(--mu)] hover:text-[var(--tx)]'
               }`}
             >
@@ -1174,8 +1174,8 @@ const VisualPdfEditor = forwardRef(function VisualPdfEditor(
         </div>
       )}
 
-      {/* Interactive PDF.js Canvas Workspace with slightly tilted off-white sheet */}
-      <div className="w-full max-w-5xl flex justify-center overflow-auto touch-pan-x touch-pan-y overscroll-contain p-5 sm:p-10 bg-[var(--s)] rounded-[18px] border border-[var(--line)] min-h-[420px] sm:min-h-[540px]">
+      {/* Interactive PDF.js Canvas Workspace with neutral canvas backdrop */}
+      <div className="w-full max-w-5xl flex justify-center overflow-auto touch-pan-x touch-pan-y overscroll-contain p-5 sm:p-10 bg-[var(--canvas-backdrop)] rounded-[18px] border border-[var(--border-subtle)] min-h-[420px] sm:min-h-[540px]">
         <div className="relative my-auto" style={{ width: 'fit-content' }}>
           <div
             aria-hidden="true"
