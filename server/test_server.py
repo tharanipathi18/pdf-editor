@@ -768,6 +768,92 @@ def test_two_tier_native_reuse_mixed_spans_and_memory():
     assert rss_mb < 450.0, f"RSS too high: {rss_mb:.1f} MB"
     print(f"✓ Two-tier native font reuse, wrap_contents, mixed inline spans, line-art preservation & RSS ({rss_mb:.1f} MB) OK")
 
+
+def test_cors_content_disposition_doc_validation_and_pdf2docx_layout():
+    import time
+    from unittest.mock import patch
+    from docx import Document
+
+    with TestClient(app) as c:
+        # 1. Legacy .doc invalid signature returns 415
+        bad_doc = c.post(
+            "/api/word-to-pdf",
+            files={"file": ("legacy.doc", io.BytesIO(b"INVALID_DOC_BYTES"), "application/msword")},
+        )
+        assert bad_doc.status_code == 415
+
+        # 2. Valid OLE2 .doc signature queues cleanly and exposes Content-Disposition CORS header
+        ole2_header = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1" + b"\x00" * 64
+
+        def fake_doc_convert(_soffice: str, jdir: Path, _in_path: Path) -> Path:
+            out_pdf = jdir / "input.pdf"
+            out_pdf.write_bytes(b"%PDF-1.4\n%%EOF\n")
+            return out_pdf
+
+        with patch("app.shutil.which", return_value="soffice"), patch("app._run_soffice_convert", side_effect=fake_doc_convert):
+            doc_res = c.post(
+                "/api/word-to-pdf",
+                files={"file": ("legacy_report.doc", io.BytesIO(ole2_header), "application/msword")},
+                headers={"Origin": "https://doom-pdf.vercel.app"},
+            )
+            assert doc_res.status_code == 202
+            doc_job_id = doc_res.json()["job_id"]
+            for _ in range(40):
+                st = c.get(f"/api/jobs/{doc_job_id}").json()
+                if st["status"] != "processing":
+                    break
+                time.sleep(0.05)
+            dl_doc = c.get(
+                f"/api/jobs/{doc_job_id}/download",
+                headers={"Origin": "https://doom-pdf.vercel.app"},
+            )
+            assert dl_doc.status_code == 200
+            assert "content-disposition" in dl_doc.headers.get("access-control-expose-headers", "").lower()
+
+        # 3. Verify PDF -> Word with visual mode reconstructs structured table and text faithfully
+        t_doc = fitz.open()
+        tp = t_doc.new_page(width=612, height=792)
+        tp.insert_text((72, 72), "Quarterly Report", fontsize=16)
+        shape = tp.new_shape()
+        shape.draw_rect(fitz.Rect(72, 110, 472, 190))
+        shape.draw_line((272, 110), (272, 190))
+        shape.draw_line((72, 150), (472, 150))
+        shape.finish(color=(0, 0, 0), width=1)
+        shape.commit()
+        tp.insert_text((82, 135), "Metric", fontsize=11)
+        tp.insert_text((282, 135), "Score", fontsize=11)
+        tp.insert_text((82, 175), "Accuracy", fontsize=11)
+        tp.insert_text((282, 175), "100%", fontsize=11)
+        t_bytes = t_doc.tobytes()
+        t_doc.close()
+
+        p2w = c.post(
+            "/api/pdf-to-word",
+            files={"file": ("structured.pdf", io.BytesIO(t_bytes), "application/pdf")},
+            data={"mode": "visual"},
+        )
+        assert p2w.status_code == 202
+        p2w_id = p2w.json()["job_id"]
+        for _ in range(60):
+            st = c.get(f"/api/jobs/{p2w_id}").json()
+            if st["status"] != "processing":
+                break
+            time.sleep(0.05)
+        p2w_dl = c.get(
+            f"/api/jobs/{p2w_id}/download",
+            headers={"Origin": "https://doom-pdf.vercel.app"},
+        )
+        assert p2w_dl.status_code == 200
+        assert "wordprocessingml.document" in p2w_dl.headers["content-type"]
+        parsed_docx = Document(io.BytesIO(p2w_dl.content))
+        assert len(parsed_docx.tables) >= 1
+        all_text = "\n".join(p.text for p in parsed_docx.paragraphs)
+        table_text = " ".join(cell.text for t in parsed_docx.tables for row in t.rows for cell in row.cells)
+        assert "Quarterly Report" in all_text
+        assert "Accuracy" in table_text and "100%" in table_text
+
+    print("✓ CORS Content-Disposition expose_headers, .doc validation & pdf2docx layout/table reconstruction OK")
+
 if __name__ == "__main__":
     import re
     test_health_endpoint()
@@ -782,4 +868,5 @@ if __name__ == "__main__":
     test_pdf_layout_and_paragraph_edit()
     test_exact_style_trace_opacity_baseline_and_font_resolution()
     test_two_tier_native_reuse_mixed_spans_and_memory()
+    test_cors_content_disposition_doc_validation_and_pdf2docx_layout()
     print("\nALL SERVER TESTS PASSED PERFECTLY!")

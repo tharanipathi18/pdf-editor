@@ -679,7 +679,11 @@ export default function ToolWorkspace({ tool, activePdfFile = null, onActivePdfC
 
                 <div className="flex items-center gap-2 text-[11px] text-[var(--mu)] pt-1">
                   <span className="w-1.5 h-1.5 rounded-full bg-[var(--acc)] motion-safe:animate-pulse" />
-                  <span>Processed on your device</span>
+                  <span>
+                    {tool.serverPowered
+                      ? 'Processed on DOOM Precision Engine'
+                      : 'Processed on your device'}
+                  </span>
                 </div>
               </div>
             ) : stage === 'download' && downloadInfo && downloadUrl ? (
@@ -786,7 +790,11 @@ export default function ToolWorkspace({ tool, activePdfFile = null, onActivePdfC
 
                   <div className="flex items-center justify-center gap-2 text-[11px] text-[var(--mu)]">
                     <span className="w-1.5 h-1.5 rounded-full bg-[var(--acc)] motion-safe:animate-pulse shrink-0" />
-                    <span>Processed on your device</span>
+                    <span>
+                      {tool.serverPowered
+                        ? 'Processed on DOOM Precision Engine'
+                        : 'Processed on your device'}
+                    </span>
                   </div>
                 </div>
               </div>

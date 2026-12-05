@@ -10,6 +10,7 @@ import gc
 import os
 from pathlib import Path
 import shutil
+import signal
 import socket
 import subprocess
 import sys
@@ -87,17 +88,55 @@ def _spawn_soffice_listener(host: str, port: int, wait_seconds: float = UNO_STAR
     raise TimeoutError(f"Timed out waiting {wait_seconds}s for soffice listener on {host}:{port}")
 
 
-def _cleanup_soffice(proc: Optional[subprocess.Popen]) -> None:
-    """Terminate spawned soffice process, force-kill soffice.bin, and clear /tmp/lo_profile."""
-    if proc is not None:
+def _kill_soffice_bin_via_proc() -> None:
+    """Terminate any lingering soffice.bin child processes without requiring procps/pkill."""
+    proc_root = Path("/proc")
+    if not proc_root.exists():
+        return
+    my_pid = os.getpid()
+    killed_pids = []
+    for entry in proc_root.iterdir():
+        if not entry.name.isdigit():
+            continue
+        pid = int(entry.name)
+        if pid == my_pid:
+            continue
         try:
-            proc.terminate()
+            comm = (entry / "comm").read_text(encoding="utf-8", errors="ignore").strip()
+            cmdline = (entry / "cmdline").read_bytes().replace(b"\x00", b" ").decode("utf-8", errors="ignore")
+            if "soffice.bin" in comm or "soffice.bin" in cmdline:
+                os.kill(pid, signal.SIGKILL)
+                killed_pids.append(pid)
+        except (FileNotFoundError, ProcessLookupError, PermissionError):
+            continue
+    if killed_pids:
+        return
+
+
+def _cleanup_soffice(proc: Optional[subprocess.Popen]) -> None:
+    """Terminate spawned soffice process group, force-kill soffice.bin, and clear /tmp/lo_profile."""
+    if proc is not None:
+        pgid = None
+        if hasattr(os, "killpg") and hasattr(os, "getpgid"):
+            try:
+                pgid = os.getpgid(proc.pid)
+            except Exception:
+                pgid = None
+        try:
+            if pgid is not None:
+                os.killpg(pgid, signal.SIGTERM)
+            else:
+                proc.terminate()
             proc.wait(timeout=3)
         except Exception:
             try:
-                proc.kill()
+                if pgid is not None:
+                    os.killpg(pgid, signal.SIGKILL)
+                else:
+                    proc.kill()
             except Exception:
                 pass
+    _kill_soffice_bin_via_proc()
     try:
         subprocess.run(
             ["pkill", "-9", "-f", "soffice.bin"],

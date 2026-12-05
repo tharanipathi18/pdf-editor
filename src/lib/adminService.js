@@ -29,6 +29,15 @@ export function normalizeBackendUrl(rawUrl) {
   return cleaned;
 }
 
+function isLoopbackBackendUrl(url) {
+  return /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/i.test(normalizeBackendUrl(url));
+}
+
+function isRunningOnLocalHost() {
+  if (typeof window === 'undefined' || !window.location?.hostname) return true;
+  return /^(localhost|127\.0\.0\.1|\[::1\])$/i.test(window.location.hostname);
+}
+
 const FALLBACK_RENDER_URL = normalizeBackendUrl(
   import.meta.env.VITE_API_URL || APP_CONFIG?.apiUrl || 'https://doom-pdf.onrender.com'
 );
@@ -167,11 +176,19 @@ export function getCachedAdSlots() {
  */
 export function getActiveBackendUrl(configOverride = null) {
   const cfg = normalizeSiteConfig(configOverride || cachedSiteConfig);
+  const allowLoopback = isRunningOnLocalHost();
+  const sanitizeForOrigin = (candidateUrl) => {
+    const normalized = normalizeBackendUrl(candidateUrl);
+    if (!normalized) return '';
+    if (!allowLoopback && isLoopbackBackendUrl(normalized)) return '';
+    return normalized;
+  };
+
   const chosen = cfg.active_backend === 'cloudrun' ? cfg.cloudrun_url : cfg.render_url;
-  const normalizedChosen = normalizeBackendUrl(chosen);
+  const normalizedChosen = sanitizeForOrigin(chosen);
   if (normalizedChosen) return normalizedChosen;
 
-  const secondary = normalizeBackendUrl(
+  const secondary = sanitizeForOrigin(
     cfg.active_backend === 'cloudrun' ? cfg.render_url : cfg.cloudrun_url
   );
   if (secondary) return secondary;

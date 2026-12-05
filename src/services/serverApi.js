@@ -16,6 +16,9 @@ import { getActiveBackendUrl } from '../lib/adminService.js';
 export const SERVER_TOOLS = ['pdf-to-word', 'word-to-pdf', 'edit-pdf'];
 
 const DEFAULT_PRECISION_API_URL = 'https://doom-pdf.onrender.com';
+const PDF_MIME_TYPE = 'application/pdf';
+const DOCX_MIME_TYPE =
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
 
 export function getApiUrl() {
   const dynamicUrl = getActiveBackendUrl();
@@ -269,12 +272,45 @@ async function readErrorDetail(res, fallback) {
 }
 
 /**
+ * Validate non-empty binary download response and guarantee expected document MIME type.
+ */
+async function ensureTypedDocumentBlob(rawBlob, expectedMimeType, fallbackErrorMessage) {
+  if (!rawBlob || rawBlob.size === 0) {
+    throw new Error(fallbackErrorMessage || 'Precision server returned an empty document.');
+  }
+
+  const rawType = String(rawBlob.type || '').toLowerCase();
+  if (rawType.includes('application/json') || rawType.includes('text/html') || rawType.includes('text/plain')) {
+    let detail = fallbackErrorMessage || 'Precision server returned an error instead of a document.';
+    try {
+      const text = await rawBlob.text();
+      const parsed = JSON.parse(text);
+      if (parsed?.detail || parsed?.error) {
+        detail = parsed.detail || parsed.error;
+      }
+    } catch {
+      // Keep fallback message when response body is non-JSON text/HTML
+    }
+    throw new Error(detail);
+  }
+
+  if (expectedMimeType && rawType !== expectedMimeType.toLowerCase()) {
+    return new Blob([rawBlob], { type: expectedMimeType });
+  }
+
+  return rawBlob;
+}
+
+/**
  * Enqueues an async Word/PDF conversion job, polls GET /api/jobs/{job_id}
  * every 2500ms, and downloads the converted file once status === "done".
  */
-async function runAsyncConversionJob(endpoint, file, defaultFilename, onProgress) {
+async function runAsyncConversionJob(endpoint, file, defaultFilename, onProgress, options = {}) {
   const formData = new FormData();
   formData.append('file', file);
+  if (options?.mode) {
+    formData.append('mode', options.mode);
+  }
 
   const enqueueRes = await callPrecisionServer(endpoint, formData, onProgress, 120000);
   const enqueueData = await enqueueRes.json();
@@ -376,7 +412,12 @@ async function runAsyncConversionJob(endpoint, file, defaultFilename, onProgress
     throw new Error(detail);
   }
 
-  const blob = await downloadRes.blob();
+  const rawBlob = await downloadRes.blob();
+  const blob = await ensureTypedDocumentBlob(
+    rawBlob,
+    options?.expectedMimeType,
+    'Converted document download returned invalid or empty data.'
+  );
   const filename = extractFilename(downloadRes, defaultFilename);
   return { blob, filename, serverPowered: true };
 }
@@ -386,15 +427,27 @@ async function runAsyncConversionJob(endpoint, file, defaultFilename, onProgress
  */
 export async function convertWordToPdf(file, onProgress) {
   const defaultName = `DOOM_PDF_${file.name.replace(/\.[^/.]+$/, '')}.pdf`;
-  return await runAsyncConversionJob('/api/word-to-pdf', file, defaultName, onProgress);
+  return await runAsyncConversionJob('/api/word-to-pdf', file, defaultName, onProgress, {
+    expectedMimeType: PDF_MIME_TYPE,
+  });
 }
 
 /**
  * POST /api/pdf-to-word (async job + polling)
  */
-export async function convertPdfToWord(file, onProgress) {
+export async function convertPdfToWord(file, optionsOrProgress = {}, maybeOnProgress) {
+  let options = optionsOrProgress;
+  let onProgress = maybeOnProgress;
+  if (typeof optionsOrProgress === 'function') {
+    onProgress = optionsOrProgress;
+    options = {};
+  }
+  const mode = options?.mode === 'visual' ? 'visual' : 'text';
   const defaultName = `DOOM_PDF_${file.name.replace(/\.[^/.]+$/, '')}.docx`;
-  return await runAsyncConversionJob('/api/pdf-to-word', file, defaultName, onProgress);
+  return await runAsyncConversionJob('/api/pdf-to-word', file, defaultName, onProgress, {
+    mode,
+    expectedMimeType: DOCX_MIME_TYPE,
+  });
 }
 
 /**
@@ -434,7 +487,12 @@ export async function applyPdfEditsOnServer(file, editsList, onProgress) {
   formData.append('edits', JSON.stringify(editsList));
 
   const res = await callPrecisionServer('/api/pdf-edit', formData, onProgress, 60000);
-  const blob = await res.blob();
+  const rawBlob = await res.blob();
+  const blob = await ensureTypedDocumentBlob(
+    rawBlob,
+    PDF_MIME_TYPE,
+    'Edited PDF download returned invalid or empty data.'
+  );
   const filename = extractFilename(res, `DOOM_PDF_${file.name.replace(/\.[^/.]+$/, '')}_edited.pdf`);
   return { blob, filename, serverPowered: true };
 }

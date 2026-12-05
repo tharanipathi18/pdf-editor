@@ -18,11 +18,13 @@ import { convertWordToPdf, convertPdfToWord } from '../services/serverApi.js';
  * @returns {Promise<{ blob: Blob, filename: string, serverPowered: boolean }>}
  */
 export async function pdfToWord(file, options = {}, onProgress) {
+  let opts = options;
   let progressCb = onProgress;
   if (typeof options === 'function') {
     progressCb = options;
+    opts = {};
   }
-  return await convertPdfToWord(file, progressCb);
+  return await convertPdfToWord(file, { mode: opts?.mode || 'text' }, progressCb);
 }
 
 /**

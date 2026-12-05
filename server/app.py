@@ -110,6 +110,7 @@ app.add_middleware(
     allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
+    expose_headers=["Content-Disposition"],
 )
 
 
@@ -198,6 +199,16 @@ def validate_magic_bytes(data: bytes, expected_type: str) -> None:
             raise HTTPException(
                 status_code=415,
                 detail="Invalid file: Expected Word OOXML document (magic bytes PK mismatch).",
+            )
+    elif expected_type == "doc":
+        # Legacy .doc (OLE2 CFBF), OOXML renamed .doc, or RTF renamed .doc
+        is_ole2 = data.startswith(b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1")
+        is_ooxml = data.startswith(b"PK\x03\x04")
+        is_rtf = data.lstrip().startswith(b"{\\rtf")
+        if not (is_ole2 or is_ooxml or is_rtf):
+            raise HTTPException(
+                status_code=415,
+                detail="Invalid file: Expected Word document (.doc signature mismatch).",
             )
 
 
@@ -682,8 +693,7 @@ async def convert_word_to_pdf(
         raise HTTPException(status_code=415, detail="Expected a Word document (.docx or .doc).")
 
     content = await read_limited_upload(file)
-    if lower_filename.endswith(".docx"):
-        validate_magic_bytes(content, "docx")
+    validate_magic_bytes(content, "docx" if lower_filename.endswith(".docx") else "doc")
 
     soffice_path = shutil.which("soffice")
     if not soffice_path:
@@ -745,20 +755,26 @@ async def convert_word_to_pdf(
 # Route 2: PDF to Word (Chunked pdf2docx)
 # ---------------------------------------------------------------------------
 
-def _run_pdf2docx_convert(in_pdf: Path, out_docx: Path) -> None:
+def _run_pdf2docx_convert(in_pdf: Path, out_docx: Path, mode: str = "text") -> None:
     """Convert PDF to DOCX in 10-page chunks with gc.collect() to stay under 512 MB RAM."""
     import pymupdf as fitz
     from docx import Document
     from pdf2docx import Converter
 
     t0 = time.monotonic()
+    normalized_mode = "visual" if str(mode or "").strip().lower() == "visual" else "text"
     with fitz.open(str(in_pdf)) as doc:
         total_pages = len(doc)
 
     if total_pages == 0:
         raise RuntimeError("PDF has zero pages.")
 
-    logger.info("pdf2docx started: pages=%d chunk_size=%d", total_pages, PDF_CHUNK_SIZE)
+    logger.info(
+        "pdf2docx started: pages=%d chunk_size=%d mode=%s",
+        total_pages,
+        PDF_CHUNK_SIZE,
+        normalized_mode,
+    )
     docx_file = Document()
     converted_pages = 0
 
@@ -770,6 +786,11 @@ def _run_pdf2docx_convert(in_pdf: Path, out_docx: Path) -> None:
         cv = Converter(str(in_pdf))
         try:
             settings = cv.default_settings
+            settings["parse_lattice_table"] = True
+            settings["parse_stream_table"] = True
+            settings["list_not_table"] = True
+            if normalized_mode == "visual":
+                settings["clip_image_res_ratio"] = 4.0
             cv.parse(start=chunk_start, end=chunk_end, **settings)
             for page in cv.pages:
                 if not page.finalized:
@@ -803,11 +824,11 @@ def _run_pdf2docx_convert(in_pdf: Path, out_docx: Path) -> None:
     logger.info("pdf2docx finished: pages=%d elapsed=%.2fs", total_pages, time.monotonic() - t0)
 
 
-def _pdf_to_word_job(job_id: str, job_dir: Path, in_pdf: Path, out_docx: Path) -> None:
+def _pdf_to_word_job(job_id: str, job_dir: Path, in_pdf: Path, out_docx: Path, mode: str = "text") -> None:
     """Background worker for PDF -> Word jobs on single-worker executor."""
     gc.collect()
     try:
-        _run_pdf2docx_convert(in_pdf, out_docx)
+        _run_pdf2docx_convert(in_pdf, out_docx, mode=mode)
         if not out_docx.exists() or out_docx.stat().st_size == 0:
             raise RuntimeError("Conversion generated an empty Word document.")
         try:
@@ -833,7 +854,8 @@ def _pdf_to_word_job(job_id: str, job_dir: Path, in_pdf: Path, out_docx: Path) -
 
 @app.post("/api/pdf-to-word", status_code=202)
 async def convert_pdf_to_word(
-    file: UploadFile = File(...)
+    file: UploadFile = File(...),
+    mode: str = Form("text"),
 ):
     lower_filename = (file.filename or "").lower()
     if not lower_filename.endswith(".pdf"):
@@ -877,7 +899,7 @@ async def convert_pdf_to_word(
                 "finished_at": None,
             }
 
-        CONVERSION_EXECUTOR.submit(_pdf_to_word_job, job_id, job_dir, in_pdf, out_docx)
+        CONVERSION_EXECUTOR.submit(_pdf_to_word_job, job_id, job_dir, in_pdf, out_docx, mode)
         return JSONResponse(status_code=202, content={"job_id": job_id, "status": "processing"})
 
     except HTTPException:
