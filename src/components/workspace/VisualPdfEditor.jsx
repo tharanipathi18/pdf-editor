@@ -70,6 +70,19 @@ function getFontCss(family) {
   return found ? found.css : 'Helvetica, Arial, sans-serif';
 }
 
+function getPointerClientPoint(e) {
+  if (e?.touches && e.touches.length > 0) {
+    return { clientX: e.touches[0].clientX, clientY: e.touches[0].clientY };
+  }
+  if (e?.changedTouches && e.changedTouches.length > 0) {
+    return { clientX: e.changedTouches[0].clientX, clientY: e.changedTouches[0].clientY };
+  }
+  if (typeof e?.clientX === 'number' && typeof e?.clientY === 'number') {
+    return { clientX: e.clientX, clientY: e.clientY };
+  }
+  return null;
+}
+
 const InlineParagraphTextarea = ({
   el,
   width,
@@ -124,7 +137,7 @@ const InlineParagraphTextarea = ({
         color: el.color || '#111827',
         fontFamily: getFontCss(el.fontFamily || el.font),
         fontSize: `${scaledFontSize}px`,
-        lineHeight: 1.25,
+        lineHeight: el.lineHeight || 1.25,
         fontWeight: el.isBold ? 'bold' : 'normal',
         fontStyle: el.isItalic ? 'italic' : 'normal',
       }}
@@ -158,10 +171,12 @@ const VisualPdfEditor = forwardRef(function VisualPdfEditor(
 
   const canvasRef = useRef(null);
   const canvasContainerRef = useRef(null);
+  const scrollWrapperRef = useRef(null);
   const pdfDocRef = useRef(null);
   const renderTaskRef = useRef(null);
   const layoutCacheRef = useRef(new Map());
   const inFlightLayoutPagesRef = useRef(new Set());
+  const autoFittedViewportRef = useRef(false);
   const [canvasDimensions, setCanvasDimensions] = useState({});
 
   const [elements, setElements] = useState([]);
@@ -301,11 +316,23 @@ const VisualPdfEditor = forwardRef(function VisualPdfEditor(
     setServerError(null);
     setElements([]);
     setSelectedId(null);
+    setActiveTool('select');
+    setCanvasDimensions({});
     setUndoStack([]);
     setRedoStack([]);
     layoutCacheRef.current.clear();
     inFlightLayoutPagesRef.current.clear();
+    autoFittedViewportRef.current = false;
     lastTypingTargetRef.current = null;
+
+    if (renderTaskRef.current) {
+      try {
+        renderTaskRef.current.cancel();
+      } catch {
+        // ignore cleanup error
+      }
+      renderTaskRef.current = null;
+    }
 
     if (pdfDocRef.current) {
       try {
@@ -325,6 +352,25 @@ const VisualPdfEditor = forwardRef(function VisualPdfEditor(
       const pageCount = pdfDoc.numPages || 1;
       setTotalPages(pageCount);
       setCurrentPage(1);
+
+      // Fit wide PDFs cleanly inside narrow mobile viewports on initial load
+      if (!autoFittedViewportRef.current && scrollWrapperRef.current) {
+        autoFittedViewportRef.current = true;
+        try {
+          const firstPage = await pdfDoc.getPage(1);
+          const unscaledVp = firstPage.getViewport({ scale: 1 });
+          const availW = Math.max(260, scrollWrapperRef.current.clientWidth - 40);
+          const defaultRenderedW = unscaledVp.width * BASE_PDF_SCALE;
+          if (availW > 0 && defaultRenderedW > availW) {
+            const fitZoom = Math.max(50, Math.min(100, Math.floor((availW / defaultRenderedW) * 100)));
+            setZoom(fitZoom);
+            setRenderedZoom(fitZoom);
+          }
+        } catch {
+          // Keep 100% zoom fallback
+        }
+      }
+
       setIsLoadingPage(false);
     } catch (err) {
       console.error('Failed to load PDF workspace:', err);
@@ -516,31 +562,41 @@ const VisualPdfEditor = forwardRef(function VisualPdfEditor(
     };
   }, [currentPage, effectiveScale, totalPages, serverError, isLoadingPage]);
 
-  const handlePointerDown = (e, item) => {
+  const handlePointerDown = (e, item, forceDrag = false) => {
     e.stopPropagation();
+    const wasSelected = selectedId === item.id;
     setSelectedId(item.id);
+    if (!forceDrag && wasSelected && item.type === 'added-text' && e.target?.tagName === 'INPUT') {
+      return;
+    }
+
+    const pt = getPointerClientPoint(e);
+    if (!pt || !canvasContainerRef.current) return;
+
+    const containerRect = canvasContainerRef.current.getBoundingClientRect();
     setDragItem(item);
-
-    const clientX = e.clientX || (e.touches && e.touches[0].clientX);
-    const clientY = e.clientY || (e.touches && e.touches[0].clientY);
-
     dragOffsetRef.current = {
-      x: clientX - item.pdfX * effectiveScale,
-      y: clientY - item.pdfY * effectiveScale,
+      x: (pt.clientX - containerRect.left) - item.pdfX * effectiveScale,
+      y: (pt.clientY - containerRect.top) - item.pdfY * effectiveScale,
     };
   };
 
   useEffect(() => {
     const handlePointerMove = (e) => {
       if (!dragItem || !canvasContainerRef.current) return;
-      const clientX = e.clientX || (e.touches && e.touches[0].clientX);
-      const clientY = e.clientY || (e.touches && e.touches[0].clientY);
+      if (e.cancelable) {
+        e.preventDefault();
+      }
+      const pt = getPointerClientPoint(e);
+      if (!pt) return;
 
       const containerRect = canvasContainerRef.current.getBoundingClientRect();
       const itemW = dragItem.pdfWidth * effectiveScale;
       const itemH = dragItem.pdfHeight * effectiveScale;
-      const newScreenX = Math.max(0, Math.min(containerRect.width - itemW, clientX - dragOffsetRef.current.x));
-      const newScreenY = Math.max(0, Math.min(containerRect.height - itemH, clientY - dragOffsetRef.current.y));
+      const maxX = Math.max(0, containerRect.width - itemW);
+      const maxY = Math.max(0, containerRect.height - itemH);
+      const newScreenX = Math.max(0, Math.min(maxX, (pt.clientX - containerRect.left) - dragOffsetRef.current.x));
+      const newScreenY = Math.max(0, Math.min(maxY, (pt.clientY - containerRect.top) - dragOffsetRef.current.y));
 
       const nextPdfX = newScreenX / effectiveScale;
       const nextPdfY = newScreenY / effectiveScale;
@@ -557,8 +613,9 @@ const VisualPdfEditor = forwardRef(function VisualPdfEditor(
     if (dragItem) {
       window.addEventListener('mousemove', handlePointerMove);
       window.addEventListener('mouseup', handlePointerUp);
-      window.addEventListener('touchmove', handlePointerMove, { passive: true });
+      window.addEventListener('touchmove', handlePointerMove, { passive: false });
       window.addEventListener('touchend', handlePointerUp);
+      window.addEventListener('touchcancel', handlePointerUp);
     }
 
     return () => {
@@ -566,6 +623,7 @@ const VisualPdfEditor = forwardRef(function VisualPdfEditor(
       window.removeEventListener('mouseup', handlePointerUp);
       window.removeEventListener('touchmove', handlePointerMove);
       window.removeEventListener('touchend', handlePointerUp);
+      window.removeEventListener('touchcancel', handlePointerUp);
     };
   }, [dragItem, effectiveScale]);
 
@@ -615,19 +673,45 @@ const VisualPdfEditor = forwardRef(function VisualPdfEditor(
     const reader = new FileReader();
     reader.onload = (event) => {
       const dataUrl = event.target.result;
-      pushToUndo(elements);
-      const newElement = {
-        id: `img_${Date.now()}`,
-        type: 'image',
-        pageNumber: currentPage,
-        pdfX: 70,
-        pdfY: 90,
-        pdfWidth: 120,
-        pdfHeight: 82,
-        dataUrl,
+      const img = new Image();
+      img.onload = () => {
+        const natW = img.naturalWidth || 120;
+        const natH = img.naturalHeight || 82;
+        const maxDim = 140;
+        const ratio = Math.min(maxDim / natW, maxDim / natH, 1);
+        const pdfW = Math.max(36, Math.round(natW * ratio));
+        const pdfH = Math.max(24, Math.round(natH * ratio));
+
+        pushToUndo(elements);
+        const newElement = {
+          id: `img_${Date.now()}`,
+          type: 'image',
+          pageNumber: currentPage,
+          pdfX: 70,
+          pdfY: 90,
+          pdfWidth: pdfW,
+          pdfHeight: pdfH,
+          dataUrl,
+        };
+        setElements((prev) => [...prev, newElement]);
+        setSelectedId(newElement.id);
       };
-      setElements((prev) => [...prev, newElement]);
-      setSelectedId(newElement.id);
+      img.onerror = () => {
+        pushToUndo(elements);
+        const newElement = {
+          id: `img_${Date.now()}`,
+          type: 'image',
+          pageNumber: currentPage,
+          pdfX: 70,
+          pdfY: 90,
+          pdfWidth: 120,
+          pdfHeight: 82,
+          dataUrl,
+        };
+        setElements((prev) => [...prev, newElement]);
+        setSelectedId(newElement.id);
+      };
+      img.src = dataUrl;
     };
     reader.readAsDataURL(imgFile);
     e.target.value = '';
@@ -635,11 +719,14 @@ const VisualPdfEditor = forwardRef(function VisualPdfEditor(
 
   const startSigDrawing = (e) => {
     const canvas = sigCanvasRef.current;
-    if (!canvas) return;
+    const pt = getPointerClientPoint(e);
+    if (!canvas || !pt) return;
     const ctx = canvas.getContext('2d');
     const rect = canvas.getBoundingClientRect();
-    const x = (e.clientX || (e.touches && e.touches[0].clientX)) - rect.left;
-    const y = (e.clientY || (e.touches && e.touches[0].clientY)) - rect.top;
+    const scaleX = rect.width > 0 ? canvas.width / rect.width : 1;
+    const scaleY = rect.height > 0 ? canvas.height / rect.height : 1;
+    const x = (pt.clientX - rect.left) * scaleX;
+    const y = (pt.clientY - rect.top) * scaleY;
     ctx.beginPath();
     ctx.moveTo(x, y);
     setIsSigDrawing(true);
@@ -648,11 +735,14 @@ const VisualPdfEditor = forwardRef(function VisualPdfEditor(
   const drawSig = (e) => {
     if (!isSigDrawing) return;
     const canvas = sigCanvasRef.current;
-    if (!canvas) return;
+    const pt = getPointerClientPoint(e);
+    if (!canvas || !pt) return;
     const ctx = canvas.getContext('2d');
     const rect = canvas.getBoundingClientRect();
-    const x = (e.clientX || (e.touches && e.touches[0].clientX)) - rect.left;
-    const y = (e.clientY || (e.touches && e.touches[0].clientY)) - rect.top;
+    const scaleX = rect.width > 0 ? canvas.width / rect.width : 1;
+    const scaleY = rect.height > 0 ? canvas.height / rect.height : 1;
+    const x = (pt.clientX - rect.left) * scaleX;
+    const y = (pt.clientY - rect.top) * scaleY;
     ctx.lineTo(x, y);
     ctx.strokeStyle = '#111827';
     ctx.lineWidth = 2.5;
@@ -787,8 +877,14 @@ const VisualPdfEditor = forwardRef(function VisualPdfEditor(
         }
         if (updates.pdfFontSize !== undefined) {
           next.fontSize = updates.pdfFontSize;
+          if (el.type === 'added-text') {
+            next.pdfHeight = Math.max(24, Math.ceil(Number(updates.pdfFontSize) * 1.45));
+          }
         } else if (updates.fontSize !== undefined) {
           next.pdfFontSize = updates.fontSize;
+          if (el.type === 'added-text') {
+            next.pdfHeight = Math.max(24, Math.ceil(Number(updates.fontSize) * 1.45));
+          }
         }
 
         if (el.type === 'existing-text') {
@@ -1152,6 +1248,22 @@ const VisualPdfEditor = forwardRef(function VisualPdfEditor(
             >
               <Italic className="w-4 h-4" />
             </button>
+            <label
+              className="relative min-h-[38px] min-w-[38px] rounded-[10px] border border-[var(--line)] bg-[var(--bg)] flex items-center justify-center cursor-pointer overflow-hidden"
+              title="Text Color"
+            >
+              <span
+                className="w-4 h-4 rounded-full border border-[var(--line)]"
+                style={{ backgroundColor: selectedElement.color || '#111827' }}
+              />
+              <input
+                type="color"
+                value={selectedElement.color || '#111827'}
+                onChange={(e) => updateSelectedElement({ color: e.target.value })}
+                className="opacity-0 absolute inset-0 w-full h-full cursor-pointer"
+                aria-label="Text Color"
+              />
+            </label>
           </div>
           {selectedElement.type === 'existing-text' ? (
             <button
@@ -1176,8 +1288,11 @@ const VisualPdfEditor = forwardRef(function VisualPdfEditor(
       )}
 
       {/* Interactive PDF.js Canvas Workspace with neutral canvas backdrop */}
-      <div className="w-full max-w-5xl flex justify-center overflow-auto touch-pan-x touch-pan-y overscroll-contain p-5 sm:p-10 bg-[var(--canvas-backdrop)] rounded-[18px] border border-[var(--border-subtle)] min-h-[420px] sm:min-h-[540px]">
-        <div className="relative my-auto" style={{ width: 'fit-content' }}>
+      <div
+        ref={scrollWrapperRef}
+        className="w-full max-w-5xl flex overflow-auto touch-pan-x touch-pan-y overscroll-contain p-5 sm:p-10 bg-[var(--canvas-backdrop)] rounded-[18px] border border-[var(--border-subtle)] min-h-[420px] sm:min-h-[540px]"
+      >
+        <div className="relative mx-auto my-auto" style={{ width: 'fit-content' }}>
           <div
             aria-hidden="true"
             className="pointer-events-none absolute inset-0 rounded-[10px] bg-[#E8E2D6] -rotate-[1.1deg] border border-[#D4CEC2]"
@@ -1236,6 +1351,8 @@ const VisualPdfEditor = forwardRef(function VisualPdfEditor(
               const isEditing = isSelected && isEditMode;
               const hasBeenModified = el.isModified;
               const placeToolbarBelow = top < 54;
+              const pageW = canvasDimensions[currentPage]?.width || 800;
+              const alignToolbarRight = left > pageW * 0.48;
 
               return (
                 <div
@@ -1269,15 +1386,17 @@ const VisualPdfEditor = forwardRef(function VisualPdfEditor(
                     <div
                       onClick={(e) => e.stopPropagation()}
                       onMouseDown={(e) => e.stopPropagation()}
+                      onTouchStart={(e) => e.stopPropagation()}
                       style={{
                         position: 'absolute',
-                        left: 0,
+                        ...(alignToolbarRight ? { right: 0 } : { left: 0 }),
                         ...(placeToolbarBelow
                           ? { top: 'calc(100% + 8px)' }
                           : { bottom: 'calc(100% + 8px)' }),
+                        maxWidth: 'calc(100vw - 32px)',
                         zIndex: 60,
                       }}
-                      className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-[14px] bg-[var(--s)] border border-[var(--line)] shadow-xl text-[var(--tx)] whitespace-nowrap"
+                      className="flex flex-wrap items-center gap-1.5 px-2.5 py-1.5 rounded-[14px] bg-[var(--s)] border border-[var(--line)] shadow-xl text-[var(--tx)]"
                     >
                       <select
                         value={el.fontFamily || 'sans'}
@@ -1354,7 +1473,7 @@ const VisualPdfEditor = forwardRef(function VisualPdfEditor(
                         title="Text Color"
                       >
                         <span
-                          className="w-4 h-4 rounded-full border border-white/30"
+                          className="w-4 h-4 rounded-full border border-[var(--line)]"
                           style={{ backgroundColor: el.color || '#111827' }}
                         />
                         <input
@@ -1407,7 +1526,7 @@ const VisualPdfEditor = forwardRef(function VisualPdfEditor(
                         color: el.color || '#111827',
                         fontFamily: getFontCss(el.fontFamily || el.font),
                         fontSize: `${scaledFontSize}px`,
-                        lineHeight: 1.25,
+                        lineHeight: el.lineHeight || 1.25,
                         fontWeight: el.isBold ? 'bold' : 'normal',
                         fontStyle: el.isItalic ? 'italic' : 'normal',
                         whiteSpace: 'pre-wrap',
@@ -1436,16 +1555,22 @@ const VisualPdfEditor = forwardRef(function VisualPdfEditor(
                   cursor: 'move',
                   zIndex: isSelected ? 40 : 20,
                 }}
-                className={`group flex items-center justify-center ${
+                className={`group flex items-center justify-center touch-none ${
                   isSelected ? 'ring-2 ring-[var(--acc)] bg-[var(--acc)]/10 rounded-xs' : 'hover:ring-1 hover:ring-[var(--acc)]/50 rounded-xs'
                 }`}
               >
                 {isSelected && (
                   <button
                     type="button"
-                    onMouseDown={(e) => {
+                    onClick={(e) => {
                       e.stopPropagation();
                       handleDeleteElement(el.id);
+                    }}
+                    onMouseDown={(e) => {
+                      e.stopPropagation();
+                    }}
+                    onTouchStart={(e) => {
+                      e.stopPropagation();
                     }}
                     className="absolute -top-3 -right-3 w-7 h-7 rounded-full bg-[var(--acc)] text-[var(--ink)] flex items-center justify-center hover:bg-[var(--acc2)] transition-colors duration-150 z-50 cursor-pointer"
                     title="Remove item"
@@ -1455,7 +1580,12 @@ const VisualPdfEditor = forwardRef(function VisualPdfEditor(
                 )}
 
                 {isSelected && (
-                  <div className="absolute -top-3 -left-3 w-6 h-6 rounded-full bg-[var(--s)] border border-[var(--line)] text-[var(--acc)] flex items-center justify-center">
+                  <div
+                    onMouseDown={(e) => handlePointerDown(e, el, true)}
+                    onTouchStart={(e) => handlePointerDown(e, el, true)}
+                    className="absolute -top-3 -left-3 w-6 h-6 rounded-full bg-[var(--s)] border border-[var(--line)] text-[var(--acc)] flex items-center justify-center cursor-move"
+                    title="Drag to move"
+                  >
                     <Move className="w-3 h-3" />
                   </div>
                 )}
@@ -1499,11 +1629,15 @@ const VisualPdfEditor = forwardRef(function VisualPdfEditor(
         </div>
       </div>
 
-      {/* Bottom Bar: Device Note + Filename + Download Button */}
+      {/* Bottom Bar: Engine Note + Filename + Download Button */}
       <div className="w-full max-w-5xl rounded-[18px] bg-[var(--s)] border border-[var(--line)] px-4 py-3 flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-2 text-xs text-[var(--mu)]">
           <span className="w-1.5 h-1.5 rounded-full bg-[var(--acc)] motion-safe:animate-pulse shrink-0" />
-          <span>Processed on your device</span>
+          <span>
+            {isEditTextTool
+              ? 'Processed on DOOM Precision Engine'
+              : 'Processed on your device'}
+          </span>
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5 ml-auto max-w-full">

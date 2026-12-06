@@ -854,6 +854,61 @@ def test_cors_content_disposition_doc_validation_and_pdf2docx_layout():
 
     print("✓ CORS Content-Disposition expose_headers, .doc validation & pdf2docx layout/table reconstruction OK")
 
+
+def test_rotated_inline_edit_and_added_text_defaults():
+    rot_doc = fitz.open()
+    rp = rot_doc.new_page(width=595, height=842)
+    rp.set_rotation(90)
+    rp.insert_text((100, 100), "Rotated Paragraph Text", fontsize=14)
+    rot_bytes = rot_doc.tobytes()
+    rot_doc.close()
+
+    with TestClient(app) as c:
+        lay_res = c.post(
+            "/api/pdf-layout",
+            files={"file": ("rotated.pdf", io.BytesIO(rot_bytes), "application/pdf")},
+            data={"page_num": "1"},
+        )
+        assert lay_res.status_code == 200
+        lay_data = lay_res.json()
+        assert lay_data["width"] == 842.0 and lay_data["height"] == 595.0
+        blk = lay_data["blocks"][0]
+
+        edit_res = c.post(
+            "/api/pdf-edit",
+            files={"file": ("rotated.pdf", io.BytesIO(rot_bytes), "application/pdf")},
+            data={
+                "edits": json.dumps([
+                    {
+                        "op": "replace_paragraph",
+                        "page": 0,
+                        "bbox": blk["bbox"],
+                        "orig_bbox": blk["bbox"],
+                        "new_text": "Updated Rotated Copy",
+                        "style_modified": False,
+                        "is_new": False,
+                    },
+                    {
+                        "page": 0,
+                        "is_new": True,
+                        "x": 120,
+                        "y": 210,
+                        "opacity": None,
+                        "new_text": "Added Label",
+                        "font_size": 12,
+                        "font_family": "sans",
+                    },
+                ])
+            },
+        )
+        assert edit_res.status_code == 200
+        out_rot = fitz.open(stream=edit_res.content, filetype="pdf")
+        out_txt = out_rot[0].get_text()
+        assert "Updated Rotated" in out_txt and "Added Label" in out_txt
+        out_rot.close()
+
+    print("✓ Rotated PDF layout, inline replacement & added-text null-opacity defaults OK")
+
 if __name__ == "__main__":
     import re
     test_health_endpoint()
@@ -869,4 +924,5 @@ if __name__ == "__main__":
     test_exact_style_trace_opacity_baseline_and_font_resolution()
     test_two_tier_native_reuse_mixed_spans_and_memory()
     test_cors_content_disposition_doc_validation_and_pdf2docx_layout()
+    test_rotated_inline_edit_and_added_text_defaults()
     print("\nALL SERVER TESTS PASSED PERFECTLY!")

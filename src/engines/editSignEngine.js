@@ -22,37 +22,103 @@ async function getUnicodeFontBytes() {
 }
 
 /**
- * Maps screen coordinates (screenX, screenY) from the canvas to the exact PDF page coordinates (pdfX, pdfY),
- * cleanly handling CropBox offsets and rotation angles (0, 90, 180, 270).
+ * Converts any dataUrl image (including WebP) into PNG bytes for pdf-lib embedPng().
  */
-function mapScreenToPdfPoint(screenX, screenY, canvasWidth, canvasHeight, cropBox, rotationAngle) {
-  const normX = Math.max(0, Math.min(1, screenX / (canvasWidth || 1)));
-  const normY = Math.max(0, Math.min(1, screenY / (canvasHeight || 1)));
+async function rasterizeDataUrlToPng(dataUrl) {
+  if (typeof document === 'undefined' || typeof Image === 'undefined') {
+    throw new Error('Canvas conversion unavailable outside browser context.');
+  }
+  return await new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => {
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.max(1, img.naturalWidth || img.width || 1);
+      canvas.height = Math.max(1, img.naturalHeight || img.height || 1);
+      const ctx = canvas.getContext('2d');
+      if (!ctx) {
+        reject(new Error('Could not initialize 2D canvas context.'));
+        return;
+      }
+      ctx.drawImage(img, 0, 0);
+      canvas.toBlob(async (blob) => {
+        if (!blob) {
+          reject(new Error('Failed to rasterize image to PNG.'));
+          return;
+        }
+        resolve(new Uint8Array(await blob.arrayBuffer()));
+      }, 'image/png');
+    };
+    img.onerror = () => reject(new Error('Failed to decode embedded image data URL.'));
+    img.src = dataUrl;
+  });
+}
+
+/**
+ * Maps a normalized top-down displayed point/box anchor [0..1] onto unrotated PDF
+ * CropBox coordinates for all 4 standard PDF /Rotate angles (0, 90, 180, 270),
+ * paired with matching pdf-lib content rotation = degrees(rotationAngle).
+ */
+function mapNormalizedPointToPdf(normX, normY, cropBox, rotationAngle) {
+  const nx = Math.max(0, Math.min(1, normX));
+  const ny = Math.max(0, Math.min(1, normY));
   const { x: cbX, y: cbY, width: cbW, height: cbH } = cropBox;
 
   switch (rotationAngle) {
     case 90:
       return {
-        x: cbX + normY * cbW,
-        y: cbY + normX * cbH,
+        x: cbX + ny * cbW,
+        y: cbY + nx * cbH,
       };
     case 180:
       return {
-        x: cbX + (1 - normX) * cbW,
-        y: cbY + normY * cbH,
+        x: cbX + (1 - nx) * cbW,
+        y: cbY + ny * cbH,
       };
     case 270:
       return {
-        x: cbX + (1 - normY) * cbW,
-        y: cbY + (1 - normX) * cbH,
+        x: cbX + (1 - ny) * cbW,
+        y: cbY + (1 - nx) * cbH,
       };
     case 0:
     default:
       return {
-        x: cbX + normX * cbW,
-        y: cbY + (1 - normY) * cbH,
+        x: cbX + nx * cbW,
+        y: cbY + (1 - ny) * cbH,
       };
   }
+}
+
+/**
+ * Resolves normalized displayed box coordinates [0..1] for an element, preferring
+ * resolution-independent PDF point coordinates (pdfX/pdfY/pdfWidth/pdfHeight) when present.
+ */
+function resolveElementNormalizedRect(el, canvasWidth, canvasHeight, dispWidth, dispHeight, fallbackW = 120, fallbackH = 24) {
+  const hasPdfRect = el.pdfX !== undefined && el.pdfY !== undefined;
+  if (hasPdfRect) {
+    const rawW = el.pdfWidth !== undefined ? el.pdfWidth : (el.elementWidth !== undefined ? (el.elementWidth / (canvasWidth || 1)) * dispWidth : fallbackW);
+    const rawH = el.pdfHeight !== undefined ? el.pdfHeight : (el.elementHeight !== undefined ? (el.elementHeight / (canvasHeight || 1)) * dispHeight : fallbackH);
+    return {
+      normX: el.pdfX / (dispWidth || 1),
+      normY: el.pdfY / (dispHeight || 1),
+      normW: rawW / (dispWidth || 1),
+      normH: rawH / (dispHeight || 1),
+      pdfW: rawW,
+      pdfH: rawH,
+    };
+  }
+
+  const sW = el.elementWidth !== undefined ? el.elementWidth : fallbackW;
+  const sH = el.elementHeight !== undefined ? el.elementHeight : fallbackH;
+  const normW = sW / (canvasWidth || 1);
+  const normH = sH / (canvasHeight || 1);
+  return {
+    normX: (el.screenX || 0) / (canvasWidth || 1),
+    normY: (el.screenY || 0) / (canvasHeight || 1),
+    normW,
+    normH,
+    pdfW: normW * dispWidth,
+    pdfH: normH * dispHeight,
+  };
 }
 
 /**
@@ -190,24 +256,33 @@ export async function burnVisualElementsToPdf(file, elements, canvasDimensionsBy
       height: rotationAngle % 180 === 0 ? cropBox.height : cropBox.width,
     };
 
-    const canvasWidth = canvasDim.width || (rotationAngle % 180 === 0 ? cropBox.width : cropBox.height);
-    const canvasHeight = canvasDim.height || (rotationAngle % 180 === 0 ? cropBox.height : cropBox.width);
+    const dispWidth = rotationAngle % 180 === 0 ? cropBox.width : cropBox.height;
+    const dispHeight = rotationAngle % 180 === 0 ? cropBox.height : cropBox.width;
+    const canvasWidth = canvasDim.width || dispWidth;
+    const canvasHeight = canvasDim.height || dispHeight;
+    const contentRotate = degrees(rotationAngle);
 
     // 1. Click-to-Edit: Modified existing PDF text line
     if (el.type === 'existing-text') {
       if (!el.isModified) continue; // Unmodified existing text remains as original vector PDF text
 
-      // If exact PDF coordinates were extracted, use them; otherwise map screen coordinates cleanly
-      let origPdfX = el.pdfX;
-      let origPdfY = el.pdfY;
-      if (origPdfX === undefined || origPdfY === undefined) {
-        const mapped = mapScreenToPdfPoint(el.screenX, el.screenY + el.elementHeight, canvasWidth, canvasHeight, cropBox, rotationAngle);
-        origPdfX = mapped.x;
-        origPdfY = mapped.y;
-      }
+      const rectInfo = resolveElementNormalizedRect(el, canvasWidth, canvasHeight, dispWidth, dispHeight, 100, 18);
+      const fontSize = el.pdfFontSize || el.fontSize || 12;
+      const chosenFont = getFont(el.fontFamily || el.font, el.isBold, el.isItalic);
 
-      const fontSize = el.fontSize || 12;
-      const chosenFont = getFont(el.font, el.isBold, el.isItalic);
+      // Map bottom edge of box cleanly in PDF coordinates (handles CropBox & all rotations)
+      const ptBL = mapNormalizedPointToPdf(
+        rectInfo.normX,
+        rectInfo.normY + rectInfo.normH,
+        cropBox,
+        rotationAngle
+      );
+      const textBaselinePt = mapNormalizedPointToPdf(
+        rectInfo.normX,
+        rectInfo.normY + (fontSize * 0.9) / (dispHeight || 1),
+        cropBox,
+        rotationAngle
+      );
 
       // Measure new text width to dynamically widen the redaction box if new text is longer
       let newTextWidth = 0;
@@ -217,23 +292,18 @@ export async function burnVisualElementsToPdf(file, elements, canvasDimensionsBy
         newTextWidth = (el.text || '').length * (fontSize * 0.55);
       }
 
-      const origPdfW = el.pdfWidth !== undefined ? el.pdfWidth : (el.elementWidth / canvasWidth) * cropBox.width;
-      const redactionWidth = Math.max(origPdfW, newTextWidth) + 8;
-      // Extend the redaction rectangle below the baseline by fontSize * 0.25 (total height = fontSize * 1.25)
-      // to completely cover lowercase descenders (g, j, p, q, y)
-      const redactionHeight = Math.max(fontSize * 1.25, el.pdfHeight ? el.pdfHeight * 1.25 : 14);
-      const redactionX = origPdfX - 2;
-      const redactionY = origPdfY - (fontSize * 0.25);
+      const redactionWidth = Math.max(rectInfo.pdfW, newTextWidth) + 8;
+      const redactionHeight = Math.max(fontSize * 1.25, rectInfo.pdfH * 1.15, 14);
 
       // Draw background-matched patch over original text coordinates
       const bgRgb = parseColorToRgb(el.bgColor || '#ffffff');
       page.drawRectangle({
-        x: redactionX,
-        y: redactionY,
+        x: ptBL.x,
+        y: ptBL.y,
         width: redactionWidth,
         height: redactionHeight,
         color: bgRgb,
-        rotate: degrees(el.angle || 0),
+        rotate: contentRotate,
       });
 
       // Redraw modified text with safe Unicode fallback
@@ -243,11 +313,11 @@ export async function burnVisualElementsToPdf(file, elements, canvasDimensionsBy
           page,
           el.text,
           {
-            x: origPdfX,
-            y: origPdfY,
+            x: textBaselinePt.x,
+            y: textBaselinePt.y,
             size: fontSize,
             color: textColor,
-            rotate: degrees(el.angle || 0),
+            rotate: contentRotate,
           },
           chosenFont,
           unicodeFont
@@ -258,19 +328,22 @@ export async function burnVisualElementsToPdf(file, elements, canvasDimensionsBy
 
     // 2. Newly added text element
     if (el.type === 'added-text' || el.type === 'text') {
-      const pt = mapScreenToPdfPoint(
-        el.screenX,
-        el.screenY + (el.elementHeight || 24),
-        canvasWidth,
-        canvasHeight,
+      const rectInfo = resolveElementNormalizedRect(el, canvasWidth, canvasHeight, dispWidth, dispHeight, 165, 24);
+      const fontScale = dispWidth / canvasWidth;
+      const pdfFontSize = el.pdfFontSize !== undefined
+        ? Math.max(6, Number(el.pdfFontSize))
+        : Math.max(8, (el.fontSize || 14) * fontScale);
+
+      // Align with the centered <input> inside the overlay box
+      const baselineOffsetPt = (rectInfo.pdfH / 2) + (pdfFontSize * 0.35);
+      const pt = mapNormalizedPointToPdf(
+        rectInfo.normX + 4.5 / (dispWidth || 1),
+        rectInfo.normY + baselineOffsetPt / (dispHeight || 1),
         cropBox,
         rotationAngle
       );
-      const fontScale = (rotationAngle % 180 === 0 ? cropBox.width : cropBox.height) / canvasWidth;
-      const pdfFontSize = Math.max(8, (el.fontSize || 16) * fontScale);
-      const chosenFont = getFont(el.font, el.isBold, el.isItalic);
+      const chosenFont = getFont(el.fontFamily || el.font, el.isBold, el.isItalic);
       const textColor = parseColorToRgb(el.color);
-      const textRotate = degrees((360 - rotationAngle) % 360);
 
       if (el.text && el.text.trim()) {
         drawTextSafely(
@@ -281,7 +354,7 @@ export async function burnVisualElementsToPdf(file, elements, canvasDimensionsBy
             y: pt.y,
             size: pdfFontSize,
             color: textColor,
-            rotate: textRotate,
+            rotate: contentRotate,
           },
           chosenFont,
           unicodeFont
@@ -293,31 +366,31 @@ export async function burnVisualElementsToPdf(file, elements, canvasDimensionsBy
     // 3. Signature or Image element
     if (el.type === 'signature' || el.type === 'image') {
       if (el.dataUrl) {
-        const pt = mapScreenToPdfPoint(
-          el.screenX,
-          el.screenY + el.elementHeight,
-          canvasWidth,
-          canvasHeight,
+        const rectInfo = resolveElementNormalizedRect(el, canvasWidth, canvasHeight, dispWidth, dispHeight, 135, 52);
+        const pt = mapNormalizedPointToPdf(
+          rectInfo.normX,
+          rectInfo.normY + rectInfo.normH,
           cropBox,
           rotationAngle
         );
-        const pdfW = (el.elementWidth / canvasWidth) * (rotationAngle % 180 === 0 ? cropBox.width : cropBox.height);
-        const pdfH = (el.elementHeight / canvasHeight) * (rotationAngle % 180 === 0 ? cropBox.height : cropBox.width);
 
         try {
           let embeddedImage;
-          if (el.dataUrl.includes('image/png') || el.dataUrl.includes('image/webp')) {
+          if (el.dataUrl.includes('image/png')) {
             embeddedImage = await pdfDoc.embedPng(el.dataUrl);
-          } else {
+          } else if (el.dataUrl.includes('image/jpeg') || el.dataUrl.includes('image/jpg')) {
             embeddedImage = await pdfDoc.embedJpg(el.dataUrl);
+          } else {
+            const pngBytes = await rasterizeDataUrlToPng(el.dataUrl);
+            embeddedImage = await pdfDoc.embedPng(pngBytes);
           }
 
           page.drawImage(embeddedImage, {
             x: pt.x,
             y: pt.y,
-            width: pdfW,
-            height: pdfH,
-            rotate: degrees((360 - rotationAngle) % 360),
+            width: rectInfo.pdfW,
+            height: rectInfo.pdfH,
+            rotate: contentRotate,
           });
         } catch (imgErr) {
           console.warn('Could not embed image/signature overlay:', imgErr);
@@ -328,7 +401,7 @@ export async function burnVisualElementsToPdf(file, elements, canvasDimensionsBy
 
   const pdfBytes = await pdfDoc.save();
   const blob = new Blob([pdfBytes], { type: 'application/pdf' });
-  const baseName = file.name.replace(/\.[^/.]+$/, '');
+  const baseName = (file?.name || 'document').replace(/\.[^/.]+$/, '');
   return { blob, filename: `DOOM_PDF_${baseName}_edited.pdf` };
 }
 
@@ -453,16 +526,19 @@ export async function editPdf(file, annotations = []) {
 
   const pdfBytes = await pdfDoc.save();
   const blob = new Blob([pdfBytes], { type: 'application/pdf' });
-  const baseName = file.name.replace(/\.[^/.]+$/, '');
+  const baseName = (file?.name || 'document').replace(/\.[^/.]+$/, '');
   return { blob, filename: `DOOM_PDF_${baseName}_edited.pdf` };
 }
 
 /**
- * Direct PDF Text Editor: executes exclusively on the Python/PyMuPDF backend
- * via POST /api/pdf-edit with zero client-side fallback.
+ * Direct PDF Text Editor: executes inline text redaction & added text natively on the
+ * Python/PyMuPDF backend (POST /api/pdf-edit), then cleanly composites any signatures
+ * or image stamps via pdf-lib onto the resulting PDF bytes.
  */
 export async function applyPdfEdits(file, elements, canvasDimensionsByPage, onProgress) {
   const editsList = [];
+  const overlayElements = [];
+
   for (const el of (elements || [])) {
     if (el.type === 'existing-text' && (el.isModified || el.text !== el.originalText)) {
       const origBbox = el.orig_bbox || [
@@ -488,20 +564,52 @@ export async function applyPdfEdits(file, elements, canvasDimensionsByPage, onPr
         is_new: false,
       });
     } else if (el.type === 'text' || el.type === 'added-text') {
+      const fontSize = Number(el.pdfFontSize || el.fontSize || 12);
+      const boxHeight = Number(el.pdfHeight || Math.max(24, fontSize * 1.45));
+      const topX = el.pdfX !== undefined ? Number(el.pdfX) : ((Number(el.screenX) || 50) / 1.35);
+      const topY = el.pdfY !== undefined ? Number(el.pdfY) : ((Number(el.screenY) || 100) / 1.35);
+      // Match the vertically centered <input> inside the VisualPdfEditor box to PyMuPDF's baseline origin
+      const baselineX = topX + 4.5;
+      const baselineY = topY + (boxHeight / 2) + (fontSize * 0.35);
+
       editsList.push({
         page: Math.max(0, (el.pageNumber || 1) - 1),
         is_new: true,
-        x: el.pdfX !== undefined ? el.pdfX : (el.screenX / 1.5 || 50),
-        y: el.pdfY !== undefined ? el.pdfY : (el.screenY / 1.5 || 100),
+        x: baselineX,
+        y: baselineY,
         new_text: el.text,
-        font_size: el.pdfFontSize || el.fontSize || 12,
+        font_size: fontSize,
         font_family: el.fontFamily || el.font || 'sans',
         bold: Boolean(el.isBold),
         italic: Boolean(el.isItalic),
         color: el.color || '#111827',
       });
+    } else if (el.type === 'signature' || el.type === 'image') {
+      overlayElements.push(el);
     }
   }
 
-  return await applyPdfEditsOnServer(file, editsList, onProgress);
+  let serverResult = null;
+  if (editsList.length > 0 || overlayElements.length === 0) {
+    serverResult = await applyPdfEditsOnServer(file, editsList, onProgress);
+  }
+
+  if (overlayElements.length > 0) {
+    if (onProgress) {
+      onProgress('Compositing signatures & images...');
+    }
+    const basePdf = serverResult?.blob || file;
+    const combinedResult = await burnVisualElementsToPdf(
+      basePdf,
+      overlayElements,
+      canvasDimensionsByPage || {}
+    );
+    return {
+      blob: combinedResult.blob,
+      filename: serverResult?.filename || combinedResult.filename,
+      serverPowered: Boolean(serverResult),
+    };
+  }
+
+  return serverResult;
 }
