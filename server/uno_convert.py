@@ -94,7 +94,7 @@ def _kill_soffice_bin_via_proc() -> None:
     if not proc_root.exists():
         return
     my_pid = os.getpid()
-    killed_pids = []
+    sigkill = getattr(signal, "SIGKILL", signal.SIGTERM)
     for entry in proc_root.iterdir():
         if not entry.name.isdigit():
             continue
@@ -105,33 +105,33 @@ def _kill_soffice_bin_via_proc() -> None:
             comm = (entry / "comm").read_text(encoding="utf-8", errors="ignore").strip()
             cmdline = (entry / "cmdline").read_bytes().replace(b"\x00", b" ").decode("utf-8", errors="ignore")
             if "soffice.bin" in comm or "soffice.bin" in cmdline:
-                os.kill(pid, signal.SIGKILL)
-                killed_pids.append(pid)
+                os.kill(pid, sigkill)
         except (FileNotFoundError, ProcessLookupError, PermissionError):
             continue
-    if killed_pids:
-        return
 
 
 def _cleanup_soffice(proc: Optional[subprocess.Popen]) -> None:
     """Terminate spawned soffice process group, force-kill soffice.bin, and clear /tmp/lo_profile."""
     if proc is not None:
+        killpg_fn = getattr(os, "killpg", None)
+        getpgid_fn = getattr(os, "getpgid", None)
+        sigkill = getattr(signal, "SIGKILL", signal.SIGTERM)
         pgid = None
-        if hasattr(os, "killpg") and hasattr(os, "getpgid"):
+        if killpg_fn is not None and getpgid_fn is not None:
             try:
-                pgid = os.getpgid(proc.pid)
+                pgid = getpgid_fn(proc.pid)
             except Exception:
                 pgid = None
         try:
-            if pgid is not None:
-                os.killpg(pgid, signal.SIGTERM)
+            if pgid is not None and killpg_fn is not None:
+                killpg_fn(pgid, signal.SIGTERM)
             else:
                 proc.terminate()
             proc.wait(timeout=3)
         except Exception:
             try:
-                if pgid is not None:
-                    os.killpg(pgid, signal.SIGKILL)
+                if pgid is not None and killpg_fn is not None:
+                    killpg_fn(pgid, sigkill)
                 else:
                     proc.kill()
             except Exception:

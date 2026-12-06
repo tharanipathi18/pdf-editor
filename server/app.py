@@ -44,7 +44,7 @@ logger = logging.getLogger("doompdf")
 
 from fastapi import BackgroundTasks, FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi.responses import FileResponse, JSONResponse
 
 MAX_UPLOAD = 50 * 1024 * 1024  # 50 MB
 MAX_SEMAPHORE_WAIT_S = 30
@@ -583,7 +583,7 @@ def _run_soffice_convert(soffice_cmd: str, job_dir: Path, in_path: Path) -> Path
             start_new_session=True if os.name != "nt" else False
         )
         try:
-            stdout, stderr = proc.communicate(timeout=CONVERSION_TIMEOUT_S)
+            _, stderr = proc.communicate(timeout=CONVERSION_TIMEOUT_S)
         except subprocess.TimeoutExpired:
             proc.kill()
             proc.communicate()
@@ -646,7 +646,8 @@ def _recycle_soffice_listener() -> None:
                     time.sleep(0.1)
                 if Path(f"/proc/{pid}").exists():
                     try:
-                        os.kill(pid, signal.SIGKILL)
+                        sigkill = getattr(signal, "SIGKILL", signal.SIGTERM)
+                        os.kill(pid, sigkill)
                     except (ProcessLookupError, PermissionError):
                         pass
             logger.info("Recycled soffice.bin process(es) %s after heavy (>2 MB) conversion", killed_pids)
@@ -721,6 +722,7 @@ async def convert_word_to_pdf(
         input_filename = "input.docx" if lower_filename.endswith(".docx") else "input.doc"
         in_path = job_dir / input_filename
         in_path.write_bytes(content)
+        del content
 
         stem = Path(file.filename or "document").stem
         with JOBS_LOCK:
@@ -871,6 +873,7 @@ async def convert_pdf_to_word(
         in_pdf = job_dir / "input.pdf"
         out_docx = job_dir / "output.docx"
         in_pdf.write_bytes(content)
+        del content
 
         # Check for password encryption via fitz before enqueuing
         import pymupdf as fitz
@@ -1349,6 +1352,7 @@ async def inspect_pdf(file: UploadFile = File(...)):
 
         in_pdf = job_dir / "input.pdf"
         in_pdf.write_bytes(content)
+        del content
 
         pages_data = await asyncio.to_thread(_run_inspect_pdf, in_pdf)
         return JSONResponse({"pages": pages_data})

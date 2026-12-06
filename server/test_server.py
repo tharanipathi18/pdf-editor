@@ -11,6 +11,7 @@ Verifies:
 
 import io
 import json
+import re
 import sys
 from pathlib import Path
 from fastapi.testclient import TestClient
@@ -529,6 +530,8 @@ def test_exact_style_trace_opacity_baseline_and_font_resolution():
     assert reg_b14 == "helv" and bold_b14 == "hebo" and ital_b14 == "tiit"
     if reg_path and bold_path:
         assert reg_path != bold_path
+    if reg_path and ital_path:
+        assert reg_path != ital_path
 
     # Create a PDF containing semi-transparent text (opacity=0.45) and synthetic bold text (render_mode=2)
     doc = fitz.open()
@@ -614,6 +617,10 @@ def _get_rss_mb() -> float:
         import ctypes
         from ctypes import wintypes
 
+        windll = getattr(ctypes, "windll", None)
+        if windll is None:
+            return 0.0
+
         class PROCESS_MEMORY_COUNTERS(ctypes.Structure):
             _fields_ = [
                 ("cb", wintypes.DWORD),
@@ -630,12 +637,13 @@ def _get_rss_mb() -> float:
 
         counters = PROCESS_MEMORY_COUNTERS()
         counters.cb = ctypes.sizeof(PROCESS_MEMORY_COUNTERS)
-        handle = ctypes.windll.kernel32.GetCurrentProcess()
-        if ctypes.windll.psapi.GetProcessMemoryInfo(handle, ctypes.byref(counters), counters.cb):
+        handle = windll.kernel32.GetCurrentProcess()
+        if windll.psapi.GetProcessMemoryInfo(handle, ctypes.byref(counters), counters.cb):
             return counters.WorkingSetSize / (1024 * 1024)
         return 0.0
-    import resource
-    return resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024.0
+    import importlib
+    resource_mod = importlib.import_module("resource")
+    return float(resource_mod.getrusage(resource_mod.RUSAGE_SELF).ru_maxrss) / 1024.0
 
 
 def test_two_tier_native_reuse_mixed_spans_and_memory():
@@ -682,17 +690,12 @@ def test_two_tier_native_reuse_mixed_spans_and_memory():
         mod_doc = fitz.open("pdf", sub_bytes)
         mp = mod_doc[0]
         orig_stream = mp.read_contents()
-        patched_stream = b"0.5 0 0 0.5 0 0 cm\n" + orig_stream.replace(
-            b"/F9 12 Tf", b"/F9 12 Tf 94 Tz 0.25 Tc"
-        )
-        # Reset unclosed cm cleanly? Simulate real-world page where stream applies cm before BT
-        # Restore 2 0 0 2 0 0 cm before BT so display text is normal size, leaving unclosed CTM on stack!
         patched_stream = b"0.5 0 0 0.5 0 0 cm\n2 0 0 2 0 0 cm\n" + orig_stream.replace(
             b"/F9 12 Tf", b"/F9 12 Tf 94 Tz 0.25 Tc"
         )
         # Replace page contents stream cleanly
         c_key = mod_doc.xref_get_key(mp.xref, "Contents")
-        c_xref = int(c_key[1].split()[0]) if c_key[0] == "xref" else int(re.findall(r"\d+", c_key[1])[0])  # type: ignore[name-defined]
+        c_xref = int(c_key[1].split()[0]) if c_key[0] == "xref" else int(re.findall(r"\d+", c_key[1])[0])
         mod_doc.update_stream(c_xref, patched_stream)
         tier1_pdf = mod_doc.tobytes(garbage=3)
         mod_doc.close()
@@ -798,11 +801,13 @@ def test_cors_content_disposition_doc_validation_and_pdf2docx_layout():
             )
             assert doc_res.status_code == 202
             doc_job_id = doc_res.json()["job_id"]
+            doc_status = None
             for _ in range(40):
-                st = c.get(f"/api/jobs/{doc_job_id}").json()
-                if st["status"] != "processing":
+                doc_status = c.get(f"/api/jobs/{doc_job_id}").json()
+                if doc_status["status"] != "processing":
                     break
                 time.sleep(0.05)
+            assert doc_status is not None and doc_status["status"] == "done", doc_status
             dl_doc = c.get(
                 f"/api/jobs/{doc_job_id}/download",
                 headers={"Origin": "https://doom-pdf.vercel.app"},
@@ -834,11 +839,13 @@ def test_cors_content_disposition_doc_validation_and_pdf2docx_layout():
         )
         assert p2w.status_code == 202
         p2w_id = p2w.json()["job_id"]
+        p2w_status = None
         for _ in range(60):
-            st = c.get(f"/api/jobs/{p2w_id}").json()
-            if st["status"] != "processing":
+            p2w_status = c.get(f"/api/jobs/{p2w_id}").json()
+            if p2w_status["status"] != "processing":
                 break
             time.sleep(0.05)
+        assert p2w_status is not None and p2w_status["status"] == "done", p2w_status
         p2w_dl = c.get(
             f"/api/jobs/{p2w_id}/download",
             headers={"Origin": "https://doom-pdf.vercel.app"},
@@ -872,6 +879,7 @@ def test_rotated_inline_edit_and_added_text_defaults():
         assert lay_res.status_code == 200
         lay_data = lay_res.json()
         assert lay_data["width"] == 842.0 and lay_data["height"] == 595.0
+        assert len(lay_data["blocks"]) >= 1
         blk = lay_data["blocks"][0]
 
         edit_res = c.post(
@@ -910,7 +918,6 @@ def test_rotated_inline_edit_and_added_text_defaults():
     print("✓ Rotated PDF layout, inline replacement & added-text null-opacity defaults OK")
 
 if __name__ == "__main__":
-    import re
     test_health_endpoint()
     test_magic_bytes_validation_mismatch()
     test_oversized_upload_413()
