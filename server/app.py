@@ -134,7 +134,7 @@ def make_job_dir(job_id: Optional[str] = None) -> Path:
     return job_dir
 
 
-def cleanup(job_dir: Path) -> None:
+def cleanup(job_dir: Optional[Path]) -> None:
     """Safely and silently purge the job directory."""
     try:
         if job_dir and job_dir.exists():
@@ -469,8 +469,26 @@ def map_to_standard_font(orig_font: str, is_bold: bool, is_italic: bool) -> str:
 # Route: Health Probe
 # ---------------------------------------------------------------------------
 
-@app.api_route("/", methods=["GET", "HEAD"])
-@app.api_route("/health", methods=["GET", "HEAD"])
+def _find_soffice_path() -> Optional[str]:
+    """Locate LibreOffice soffice binary across PATH and standard install paths."""
+    soffice_path = shutil.which("soffice")
+    if soffice_path:
+        return soffice_path
+    for candidate in (
+        "/usr/bin/soffice",
+        "/usr/lib/libreoffice/program/soffice",
+        "C:\\Program Files\\LibreOffice\\program\\soffice.exe",
+        "C:\\Program Files (x86)\\LibreOffice\\program\\soffice.exe",
+    ):
+        if os.path.exists(candidate):
+            return candidate
+    return None
+
+
+@app.get("/health")
+@app.head("/health", include_in_schema=False)
+@app.get("/", include_in_schema=False)
+@app.head("/", include_in_schema=False)
 async def health_check():
     """Client pre-flight check and Render wakeup probe (must not block on UNO socket)."""
     soffice_path = _find_soffice_path()
@@ -671,22 +689,6 @@ def _recycle_soffice_listener() -> None:
         logger.warning("Failed to recycle soffice.bin: %s", exc)
 
 
-def _find_soffice_path() -> Optional[str]:
-    """Locate LibreOffice soffice binary across PATH and standard install paths."""
-    soffice_path = shutil.which("soffice")
-    if soffice_path:
-        return soffice_path
-    for candidate in (
-        "/usr/bin/soffice",
-        "/usr/lib/libreoffice/program/soffice",
-        "C:\\Program Files\\LibreOffice\\program\\soffice.exe",
-        "C:\\Program Files (x86)\\LibreOffice\\program\\soffice.exe",
-    ):
-        if os.path.exists(candidate):
-            return candidate
-    return None
-
-
 def _convert_office_sync(soffice_path: str, job_dir: Path, in_path: Path) -> Path:
     """Run headless LibreOffice conversion synchronously with immediate input purge & RAM recycling."""
     gc.collect()
@@ -800,7 +802,6 @@ async def convert_ppt_to_pdf(
             detail="LibreOffice Impress is not installed on this server. Deploy with Docker to enable PPT -> PDF.",
         )
 
-    await acquire_semaphore_slot()
     job_dir = make_job_dir()
 
     try:
@@ -808,7 +809,9 @@ async def convert_ppt_to_pdf(
         in_path = job_dir / ("input.pptx" if is_pptx else "input.ppt")
         await write_limited_upload(file, in_path, expected_magic="pptx" if is_pptx else "ppt")
 
-        out_pdf = await asyncio.to_thread(
+        loop = asyncio.get_running_loop()
+        out_pdf = await loop.run_in_executor(
+            CONVERSION_EXECUTOR,
             _convert_office_sync,
             soffice_path or "soffice",
             job_dir,
@@ -820,7 +823,6 @@ async def convert_ppt_to_pdf(
 
         stem = Path(file.filename or "presentation").stem
         background_tasks.add_task(cleanup, job_dir)
-        semaphore.release()
         return FileResponse(
             path=str(out_pdf),
             media_type="application/pdf",
@@ -829,16 +831,13 @@ async def convert_ppt_to_pdf(
         )
     except HTTPException:
         cleanup(job_dir)
-        semaphore.release()
         raise
     except TimeoutError as exc:
         cleanup(job_dir)
-        semaphore.release()
         raise HTTPException(status_code=504, detail=str(exc))
     except Exception as exc:
         logger.exception("PPT-to-PDF conversion failed")
         cleanup(job_dir)
-        semaphore.release()
         raise HTTPException(status_code=500, detail=f"PowerPoint to PDF conversion failed: {str(exc)}")
     finally:
         gc.collect()
@@ -2925,24 +2924,23 @@ async def apply_pdf_edits(
             pass
 
         stem = Path(file.filename or "document").stem
-        background_tasks.add_task(cleanup, job_dir)
-        semaphore.release()
-        return FileResponse(
+        response = FileResponse(
             path=str(out_pdf),
             media_type="application/pdf",
             filename=f"DOOM_PDF_{stem}_edited.pdf",
             background=background_tasks,
         )
+        background_tasks.add_task(cleanup, job_dir)
+        return response
 
     except HTTPException:
         cleanup(job_dir)
-        semaphore.release()
         raise
     except Exception as exc:
         cleanup(job_dir)
-        semaphore.release()
         raise HTTPException(status_code=500, detail=f"Applying PDF edits failed: {str(exc)}")
     finally:
+        semaphore.release()
         gc.collect()
 
 

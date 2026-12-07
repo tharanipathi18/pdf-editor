@@ -919,7 +919,16 @@ def test_rotated_inline_edit_and_added_text_defaults():
 
 
 def test_ppt_to_pdf_endpoint():
+    import warnings
     from unittest.mock import patch
+    from app import semaphore
+
+    with warnings.catch_warnings(record=True) as caught_warnings:
+        warnings.simplefilter("always")
+        schema = app.openapi()
+        assert "/api/ppt-to-pdf" in schema["paths"]
+        dup_warnings = [w for w in caught_warnings if "Duplicate Operation ID" in str(w.message)]
+        assert not dup_warnings, [str(w.message) for w in dup_warnings]
 
     with TestClient(app) as c:
         # 1. Invalid extension returns 415
@@ -975,7 +984,15 @@ def test_ppt_to_pdf_endpoint():
                 assert ppt_res.content.startswith(b"%PDF-")
                 assert len(created_dirs) >= 2 and not created_dirs[-1].exists()
 
-    print("✓ PPT to PDF (.ppt/.pptx) validation, MIME type, CORS header & temp cleanup OK")
+            with patch("app._run_soffice_convert", side_effect=TimeoutError("Timed out")):
+                to_res = c.post(
+                    "/api/ppt-to-pdf",
+                    files={"file": ("slow.pptx", io.BytesIO(b"PK\x03\x04slow_pptx"), "application/vnd.openxmlformats-officedocument.presentationml.presentation")},
+                )
+                assert to_res.status_code == 504
+
+    assert semaphore._value == 1
+    print("✓ PPT to PDF (.ppt/.pptx) validation, MIME type, CORS header, 504 timeout & temp cleanup OK")
 
 if __name__ == "__main__":
     test_health_endpoint()
