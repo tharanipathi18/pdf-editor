@@ -8,11 +8,12 @@ ENV PYTHONOPTIMIZE=1
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
     libreoffice-writer \
+    libreoffice-impress \
     python3-uno \
     fonts-liberation \
     fonts-crosextra-carlito \
     fonts-crosextra-caladea \
-    fonts-dejavu-core \
+    fonts-dejavu \
     fonts-noto-core \
     fontconfig \
     && fc-cache -fv \

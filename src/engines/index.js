@@ -3,7 +3,7 @@ import { splitPdf, organizePdf, getPdfThumbnails } from './organizeEngine.js';
 import { compressPdf } from './compressEngine.js';
 import { signPdf, watermarkPdf, editPdf, burnVisualElementsToPdf, applyPdfEdits } from './editSignEngine.js';
 import { jpgToPdf, pdfToJpg } from './imageConvertEngine.js';
-import { pdfToWord, wordToPdf } from './wordConvertEngine.js';
+import { pdfToWord, wordToPdf, pptToPdf } from './wordConvertEngine.js';
 import { protectOrUnlockPdf } from './securityEngine.js';
 import { createPdfFromScannedPages, applyDocumentScanFilter } from './scanEngine.js';
 
@@ -103,6 +103,9 @@ export async function executeToolEngine(toolId, files, configState = {}, onProgr
 
     case 'word-to-pdf':
       return await wordToPdf(files[0], onProgress);
+
+    case 'ppt-to-pdf':
+      return await pptToPdf(files[0], onProgress);
 
     case 'protect-pdf':
       return await protectOrUnlockPdf(files[0], {

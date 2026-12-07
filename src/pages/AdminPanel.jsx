@@ -41,6 +41,7 @@ const TIMEFRAMES = [
 
 const CORE_BREAKDOWN_TOOLS = [
   { id: 'word-to-pdf', label: 'Word to PDF' },
+  { id: 'ppt_to_pdf', label: 'PPT to PDF' },
   { id: 'pdf-to-word', label: 'PDF to Word' },
   { id: 'edit-pdf', label: 'Edit PDF' },
   { id: 'merge-pdf', label: 'Merge' },
@@ -285,18 +286,19 @@ export default function AdminPanel() {
 
     for (const ev of filteredEvents) {
       if (ev.event_type !== 'tool_run' || !ev.tool_name) continue;
-      if (!map.has(ev.tool_name)) {
-        map.set(ev.tool_name, {
-          id: ev.tool_name,
-          label: ev.tool_name,
-          isServer: SERVER_ENGINE_TOOLS.has(ev.tool_name),
+      const metricKey = ev.tool_name === 'ppt-to-pdf' ? 'ppt_to_pdf' : ev.tool_name;
+      if (!map.has(metricKey)) {
+        map.set(metricKey, {
+          id: metricKey,
+          label: metricKey,
+          isServer: SERVER_ENGINE_TOOLS.has(metricKey),
           runs: 0,
           success: 0,
           durationSum: 0,
           durationCount: 0,
         });
       }
-      const row = map.get(ev.tool_name);
+      const row = map.get(metricKey);
       row.runs += 1;
       if (ev.status === 'success') row.success += 1;
       if (typeof ev.duration_ms === 'number' && ev.duration_ms >= 0) {

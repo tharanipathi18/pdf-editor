@@ -917,6 +917,66 @@ def test_rotated_inline_edit_and_added_text_defaults():
 
     print("✓ Rotated PDF layout, inline replacement & added-text null-opacity defaults OK")
 
+
+def test_ppt_to_pdf_endpoint():
+    from unittest.mock import patch
+
+    with TestClient(app) as c:
+        # 1. Invalid extension returns 415
+        bad_ext = c.post(
+            "/api/ppt-to-pdf",
+            files={"file": ("notes.txt", io.BytesIO(b"hello"), "text/plain")},
+        )
+        assert bad_ext.status_code == 415
+
+        # 2. Invalid magic bytes for .pptx and .ppt return 415
+        with patch("app._find_soffice_path", return_value="soffice"):
+            bad_pptx = c.post(
+                "/api/ppt-to-pdf",
+                files={"file": ("slides.pptx", io.BytesIO(b"NOT_A_ZIP_PPTX"), "application/vnd.openxmlformats-officedocument.presentationml.presentation")},
+            )
+            assert bad_pptx.status_code == 415
+
+            bad_ppt = c.post(
+                "/api/ppt-to-pdf",
+                files={"file": ("slides.ppt", io.BytesIO(b"NOT_A_VALID_PPT"), "application/vnd.ms-powerpoint")},
+            )
+            assert bad_ppt.status_code == 415
+
+            # 3. Valid .pptx and .ppt execute headless conversion, return application/pdf, expose Content-Disposition, and purge job_dir
+            created_dirs: list[Path] = []
+
+            def fake_ppt_convert(_soffice: str, jdir: Path, in_path: Path) -> Path:
+                created_dirs.append(jdir)
+                out_pdf = jdir / f"{in_path.stem}.pdf"
+                out_pdf.write_bytes(b"%PDF-1.4\n%%EOF\n")
+                return out_pdf
+
+            with patch("app._run_soffice_convert", side_effect=fake_ppt_convert):
+                pptx_res = c.post(
+                    "/api/ppt-to-pdf",
+                    files={"file": ("pitch_deck.pptx", io.BytesIO(b"PK\x03\x04fake_pptx_archive"), "application/vnd.openxmlformats-officedocument.presentationml.presentation")},
+                    headers={"Origin": "https://doom-pdf.vercel.app"},
+                )
+                assert pptx_res.status_code == 200
+                assert "application/pdf" in pptx_res.headers["content-type"]
+                assert pptx_res.content.startswith(b"%PDF-")
+                assert "content-disposition" in pptx_res.headers.get("access-control-expose-headers", "").lower()
+                assert created_dirs and not created_dirs[-1].exists()
+
+                ole2_ppt = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1" + b"\x00" * 64
+                ppt_res = c.post(
+                    "/api/ppt-to-pdf",
+                    files={"file": ("legacy_slides.ppt", io.BytesIO(ole2_ppt), "application/vnd.ms-powerpoint")},
+                    headers={"Origin": "https://doom-pdf.vercel.app"},
+                )
+                assert ppt_res.status_code == 200
+                assert "application/pdf" in ppt_res.headers["content-type"]
+                assert ppt_res.content.startswith(b"%PDF-")
+                assert len(created_dirs) >= 2 and not created_dirs[-1].exists()
+
+    print("✓ PPT to PDF (.ppt/.pptx) validation, MIME type, CORS header & temp cleanup OK")
+
 if __name__ == "__main__":
     test_health_endpoint()
     test_magic_bytes_validation_mismatch()
@@ -932,4 +992,5 @@ if __name__ == "__main__":
     test_two_tier_native_reuse_mixed_spans_and_memory()
     test_cors_content_disposition_doc_validation_and_pdf2docx_layout()
     test_rotated_inline_edit_and_added_text_defaults()
+    test_ppt_to_pdf_endpoint()
     print("\nALL SERVER TESTS PASSED PERFECTLY!")

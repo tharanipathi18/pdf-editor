@@ -53,7 +53,7 @@ export function PrivacyPolicy() {
         <p>
           {APP_CONFIG.appName} processes 10 core PDF utilities (Merge, Split, Compress, Organize,
           Sign, Watermark, Protect/Unlock, Scan to PDF, JPG to PDF, and PDF to JPG) locally inside
-          your browser memory. Server-assisted precision workflows (Word to PDF, PDF to Word, Direct
+          your browser memory. Server-assisted precision workflows (Word to PDF, PPT to PDF, PDF to Word, Direct
           PDF Edit) delete temporary files immediately upon completion and are never logged, shared,
           or used for AI training.
         </p>

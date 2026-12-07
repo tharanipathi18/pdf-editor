@@ -8,13 +8,13 @@ const HOW_IT_WORKS = [
   {
     step: '01',
     title: 'Choose a tool',
-    desc: 'Pick any of the 13 PDF utilities from the grid above.',
+    desc: `Pick any of the ${TOOLS_REGISTRY.length} PDF utilities from the grid above.`,
     Icon: MousePointerClick,
   },
   {
     step: '02',
     title: 'Add your files',
-    desc: 'Select or drop PDFs, images, or Word documents directly in your browser.',
+    desc: 'Select or drop PDFs, images, PowerPoint, or Word documents directly in your browser.',
     Icon: Upload,
   },
   {

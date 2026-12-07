@@ -8,7 +8,7 @@ export const APP_CONFIG = {
   enableAds: true,
   isProVersion: false,
   maxFileSizeMB: 50,
-  privacyGuarantee: "10 tools run 100% in your browser. 3 precision tools run on our encrypted zero-retention Python backend with instant auto-deletion.",
+  privacyGuarantee: "10 tools run 100% in your browser. 4 precision tools run on our encrypted zero-retention Python backend with instant auto-deletion.",
   apiUrl: NORMALIZED_API_URL,
   conversionApiUrl: NORMALIZED_API_URL,
   links: {

@@ -190,6 +190,15 @@ def convert_to_pdf(
         if doc is None:
             raise RuntimeError(f"LibreOffice failed to open input document: {in_path}")
 
+        is_presentation = os.path.splitext(in_path)[1].lower() in (".ppt", ".pptx")
+        try:
+            supports_fn = getattr(doc, "supportsService", None)
+            if callable(supports_fn) and supports_fn("com.sun.star.presentation.PresentationDocument") is True:
+                is_presentation = True
+        except Exception:
+            pass
+        filter_name = "impress_pdf_Export" if is_presentation else "writer_pdf_Export"
+
         filter_data = (
             PropertyValue("ReduceImageResolution", 0, True, 0),
             PropertyValue("MaxImageResolution", 0, 150, 0),
@@ -197,7 +206,7 @@ def convert_to_pdf(
             PropertyValue("Quality", 0, 85, 0),
         )
         export_props = (
-            PropertyValue("FilterName", 0, "writer_pdf_Export", 0),
+            PropertyValue("FilterName", 0, filter_name, 0),
             PropertyValue("Overwrite", 0, True, 0),
             PropertyValue(
                 "FilterData",

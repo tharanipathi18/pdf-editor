@@ -13,7 +13,7 @@
 import { APP_CONFIG } from '../config/appConfig.js';
 import { getActiveBackendUrl } from '../lib/adminService.js';
 
-export const SERVER_TOOLS = ['pdf-to-word', 'word-to-pdf', 'edit-pdf'];
+export const SERVER_TOOLS = ['pdf-to-word', 'word-to-pdf', 'ppt-to-pdf', 'edit-pdf'];
 
 const DEFAULT_PRECISION_API_URL = 'https://doom-pdf.onrender.com';
 const PDF_MIME_TYPE = 'application/pdf';
@@ -302,23 +302,9 @@ async function ensureTypedDocumentBlob(rawBlob, expectedMimeType, fallbackErrorM
 }
 
 /**
- * Enqueues an async Word/PDF conversion job, polls GET /api/jobs/{job_id}
- * every 2500ms, and downloads the converted file once status === "done".
+ * Polls GET /api/jobs/{job_id} and downloads the completed conversion artifact.
  */
-async function runAsyncConversionJob(endpoint, file, defaultFilename, onProgress, options = {}) {
-  const formData = new FormData();
-  formData.append('file', file);
-  if (options?.mode) {
-    formData.append('mode', options.mode);
-  }
-
-  const enqueueRes = await callPrecisionServer(endpoint, formData, onProgress, 120000);
-  const enqueueData = await enqueueRes.json();
-  const jobId = enqueueData?.job_id;
-  if (!jobId) {
-    throw new Error('Precision server did not return a conversion job ID.');
-  }
-
+async function pollAndDownloadJob(jobId, defaultFilename, onProgress, options = {}) {
   const apiUrl = getApiUrl();
   const deadline = Date.now() + JOB_MAX_WAIT_MS;
   let consecutiveNetworkErrors = 0;
@@ -357,7 +343,6 @@ async function runAsyncConversionJob(endpoint, file, defaultFilename, onProgress
       }
       jobStatus = await pollRes.json();
     } catch (err) {
-      // Fail immediately on explicit HTTP/application errors; retry transient network/rollout errors
       const isTransientErr =
         err?.name === 'AbortError' ||
         /failed to fetch|network/i.test(err?.message || '') ||
@@ -423,6 +408,27 @@ async function runAsyncConversionJob(endpoint, file, defaultFilename, onProgress
 }
 
 /**
+ * Enqueues an async Word/PDF conversion job, polls GET /api/jobs/{job_id}
+ * every 2500ms, and downloads the converted file once status === "done".
+ */
+async function runAsyncConversionJob(endpoint, file, defaultFilename, onProgress, options = {}) {
+  const formData = new FormData();
+  formData.append('file', file);
+  if (options?.mode) {
+    formData.append('mode', options.mode);
+  }
+
+  const enqueueRes = await callPrecisionServer(endpoint, formData, onProgress, 120000);
+  const enqueueData = await enqueueRes.json();
+  const jobId = enqueueData?.job_id;
+  if (!jobId) {
+    throw new Error('Precision server did not return a conversion job ID.');
+  }
+
+  return await pollAndDownloadJob(jobId, defaultFilename, onProgress, options);
+}
+
+/**
  * POST /api/word-to-pdf (async job + polling)
  */
 export async function convertWordToPdf(file, onProgress) {
@@ -430,6 +436,37 @@ export async function convertWordToPdf(file, onProgress) {
   return await runAsyncConversionJob('/api/word-to-pdf', file, defaultName, onProgress, {
     expectedMimeType: PDF_MIME_TYPE,
   });
+}
+
+/**
+ * POST /api/ppt-to-pdf (returns PDF FileResponse directly, or polls if 202 async job)
+ */
+export async function convertPptToPdf(file, onProgress) {
+  const defaultName = `DOOM_PDF_${file.name.replace(/\.[^/.]+$/, '')}.pdf`;
+  const formData = new FormData();
+  formData.append('file', file);
+
+  const res = await callPrecisionServer('/api/ppt-to-pdf', formData, onProgress, 180000);
+  const contentType = String(res.headers.get('content-type') || '').toLowerCase();
+  if (res.status === 202 || contentType.includes('application/json')) {
+    const enqueueData = await res.json();
+    const jobId = enqueueData?.job_id;
+    if (!jobId) {
+      throw new Error(enqueueData?.detail || 'Precision server did not return a conversion job ID.');
+    }
+    return await pollAndDownloadJob(jobId, defaultName, onProgress, {
+      expectedMimeType: PDF_MIME_TYPE,
+    });
+  }
+
+  const rawBlob = await res.blob();
+  const blob = await ensureTypedDocumentBlob(
+    rawBlob,
+    PDF_MIME_TYPE,
+    'Converted PowerPoint PDF returned invalid or empty data.'
+  );
+  const filename = extractFilename(res, defaultName);
+  return { blob, filename, serverPowered: true };
 }
 
 /**

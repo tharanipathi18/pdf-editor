@@ -90,7 +90,11 @@ export default function FilePreviewCard({
           <div className="flex flex-col items-center gap-2 text-[var(--mu)] px-2 text-center">
             <FileText className="w-8 h-8 text-[var(--acc)]" strokeWidth={1.5} />
             <span className="font-mono text-[10px] uppercase tracking-wider">
-              {lowerName.endsWith('.docx') || lowerName.endsWith('.doc') ? 'WORD' : 'PDF'}
+              {lowerName.endsWith('.docx') || lowerName.endsWith('.doc')
+                ? 'WORD'
+                : lowerName.endsWith('.pptx') || lowerName.endsWith('.ppt')
+                  ? 'PPT'
+                  : 'PDF'}
             </span>
           </div>
         )}

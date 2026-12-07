@@ -446,6 +446,51 @@ export const TOOLS_REGISTRY = [
     ]
   },
   {
+    id: "ppt-to-pdf",
+    title: "PPT to PDF",
+    slug: "ppt-to-pdf",
+    category: "Convert",
+    description: "Convert PowerPoint presentations (.ppt and .pptx) into crisp vector PDF slides with preserved layouts and fonts.",
+    badge: "Clean Slides",
+    serverPowered: true,
+    icon: "Presentation",
+    multipleFiles: false,
+    acceptedTypes: [
+      ".ppt",
+      ".pptx",
+      "application/vnd.ms-powerpoint",
+      "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+    ],
+    actionLabel: "Convert to PDF",
+    seoSteps: [
+      {
+        step: 1,
+        title: "Select PowerPoint file (.ppt / .pptx)",
+        desc: "Upload a presentation created in Microsoft PowerPoint, LibreOffice Impress, or Google Slides."
+      },
+      {
+        step: 2,
+        title: "Render vector slide layouts",
+        desc: "Headless LibreOffice Impress exports every slide, chart, and typography style accurately."
+      },
+      {
+        step: 3,
+        title: "Preview & download PDF",
+        desc: "Rename your output filename if needed, inspect every slide, or open directly in Edit PDF."
+      }
+    ],
+    faqs: [
+      {
+        question: "Are both .ppt and .pptx slide decks supported?",
+        answer: "Yes. Both legacy PowerPoint (.ppt) and modern OOXML (.pptx) decks convert cleanly via our headless LibreOffice Impress backend."
+      },
+      {
+        question: "Are slide fonts, tables, and charts preserved?",
+        answer: "Yes. With system font packages (Liberation, Carlito, Caladea, DejaVu, Noto) and vector PDF export, slide layouts remain sharp at any zoom level."
+      }
+    ]
+  },
+  {
     id: "scan-pdf",
     title: "Scan to PDF",
     slug: "scan-pdf",

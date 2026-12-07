@@ -10,7 +10,13 @@ export const supabase = isSupabaseConfigured
   ? createClient(SUPABASE_URL, SUPABASE_ANON_KEY)
   : null;
 
-export const SERVER_ENGINE_TOOLS = new Set(['word-to-pdf', 'pdf-to-word', 'edit-pdf']);
+export const SERVER_ENGINE_TOOLS = new Set([
+  'word-to-pdf',
+  'pdf-to-word',
+  'ppt-to-pdf',
+  'ppt_to_pdf',
+  'edit-pdf',
+]);
 
 export const AD_SLOT_DEFINITIONS = [
   { key: 'home_banner', label: 'Home Banner', placement: 'Below tool grid on Home' },

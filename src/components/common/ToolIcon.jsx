@@ -13,6 +13,7 @@ import {
   FileType,
   ShieldCheck,
   Camera,
+  Presentation,
   FileQuestion
 } from 'lucide-react';
 
@@ -30,6 +31,7 @@ const ICON_MAP = {
   FileType,
   ShieldCheck,
   Camera,
+  Presentation,
 };
 
 export default function ToolIcon({ name, className = "w-6 h-6", ...props }) {

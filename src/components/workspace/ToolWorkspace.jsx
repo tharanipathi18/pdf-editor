@@ -42,8 +42,13 @@ function toPdfFile(blobOrFile, suggestedName = 'document.pdf') {
 
 function getSelectButtonLabel(toolId) {
   if (toolId === 'word-to-pdf') return 'Select Word files';
+  if (toolId === 'ppt-to-pdf') return 'Select PowerPoint files';
   if (toolId === 'jpg-to-pdf' || toolId === 'scan-pdf') return 'Select images';
   return 'Select PDF files';
+}
+
+function getAnalyticsToolName(toolId) {
+  return toolId === 'ppt-to-pdf' ? 'ppt_to_pdf' : toolId;
 }
 
 function renderAccentedTitle(title) {
@@ -272,7 +277,7 @@ export default function ToolWorkspace({ tool, activePdfFile = null, onActivePdfC
       trackEvent({
         event_type: 'tool_run',
         page_path: location.pathname,
-        tool_name: tool.id,
+        tool_name: getAnalyticsToolName(tool.id),
         status: 'success',
         duration_ms: elapsedMs,
       });
@@ -317,7 +322,7 @@ export default function ToolWorkspace({ tool, activePdfFile = null, onActivePdfC
       trackEvent({
         event_type: 'tool_run',
         page_path: location.pathname,
-        tool_name: tool.id,
+        tool_name: getAnalyticsToolName(tool.id),
         status: 'error',
         duration_ms: elapsedMs,
       });

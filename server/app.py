@@ -5,6 +5,7 @@ Production FastAPI server adhering to zero-retention architecture.
 
 Features:
   - POST /api/word-to-pdf: Async Word (.docx/.doc) -> PDF via LibreOffice UNO/headless
+  - POST /api/ppt-to-pdf: PowerPoint (.pptx/.ppt) -> PDF via LibreOffice Impress headless
   - POST /api/pdf-to-word: Async PDF -> Word (.docx) via chunked pdf2docx
   - GET  /api/jobs/{job_id}: Job status polling endpoint
   - GET  /api/jobs/{job_id}/download: Stream converted file & cleanup temp files
@@ -209,6 +210,20 @@ def validate_magic_bytes(data: bytes, expected_type: str) -> None:
             raise HTTPException(
                 status_code=415,
                 detail="Invalid file: Expected Word document (.doc signature mismatch).",
+            )
+    elif expected_type == "pptx":
+        if not data.startswith(b"PK\x03\x04"):
+            raise HTTPException(
+                status_code=415,
+                detail="Invalid file: Expected PowerPoint presentation (.pptx OOXML signature mismatch).",
+            )
+    elif expected_type == "ppt":
+        is_ole2 = data.startswith(b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1")
+        is_ooxml = data.startswith(b"PK\x03\x04")
+        if not (is_ole2 or is_ooxml):
+            raise HTTPException(
+                status_code=415,
+                detail="Invalid file: Expected PowerPoint presentation (.ppt signature mismatch).",
             )
 
 
@@ -458,7 +473,7 @@ def map_to_standard_font(orig_font: str, is_bold: bool, is_italic: bool) -> str:
 @app.api_route("/health", methods=["GET", "HEAD"])
 async def health_check():
     """Client pre-flight check and Render wakeup probe (must not block on UNO socket)."""
-    soffice_path = shutil.which("soffice")
+    soffice_path = _find_soffice_path()
     return JSONResponse({
         "status": "ok",
         "service": "DOOM PDF Precision Hybrid Engine",
@@ -466,6 +481,7 @@ async def health_check():
         "engines": {
             "pdf_to_word": "pdf2docx layout engine",
             "word_to_pdf": "LibreOffice Headless" if soffice_path else "LibreOffice binary not found",
+            "ppt_to_pdf": "LibreOffice Impress Headless" if soffice_path else "LibreOffice binary not found",
             "pdf_editor": "PyMuPDF (fitz) redact-and-reinsert"
         }
     })
@@ -655,17 +671,43 @@ def _recycle_soffice_listener() -> None:
         logger.warning("Failed to recycle soffice.bin: %s", exc)
 
 
-def _word_to_pdf_job(job_id: str, soffice_path: str, job_dir: Path, in_path: Path) -> None:
-    """Background worker for Word -> PDF jobs on single-worker executor."""
+def _find_soffice_path() -> Optional[str]:
+    """Locate LibreOffice soffice binary across PATH and standard install paths."""
+    soffice_path = shutil.which("soffice")
+    if soffice_path:
+        return soffice_path
+    for candidate in (
+        "/usr/bin/soffice",
+        "/usr/lib/libreoffice/program/soffice",
+        "C:\\Program Files\\LibreOffice\\program\\soffice.exe",
+        "C:\\Program Files (x86)\\LibreOffice\\program\\soffice.exe",
+    ):
+        if os.path.exists(candidate):
+            return candidate
+    return None
+
+
+def _convert_office_sync(soffice_path: str, job_dir: Path, in_path: Path) -> Path:
+    """Run headless LibreOffice conversion synchronously with immediate input purge & RAM recycling."""
     gc.collect()
-    input_size = 0
+    input_size = in_path.stat().st_size if in_path.exists() else 0
     try:
-        input_size = in_path.stat().st_size if in_path.exists() else 0
         out_pdf_path = _run_soffice_convert(soffice_path, job_dir, in_path)
         try:
             in_path.unlink(missing_ok=True)
         except Exception:
             pass
+        return out_pdf_path
+    finally:
+        if input_size > LARGE_DOCX_RECYCLE_BYTES:
+            _recycle_soffice_listener()
+        gc.collect()
+
+
+def _word_to_pdf_job(job_id: str, soffice_path: str, job_dir: Path, in_path: Path) -> None:
+    """Background worker for Word -> PDF jobs on single-worker executor."""
+    try:
+        out_pdf_path = _convert_office_sync(soffice_path, job_dir, in_path)
         with JOBS_LOCK:
             if job_id in JOBS:
                 JOBS[job_id]["status"] = "done"
@@ -679,10 +721,6 @@ def _word_to_pdf_job(job_id: str, soffice_path: str, job_dir: Path, in_path: Pat
                 JOBS[job_id]["status"] = "error"
                 JOBS[job_id]["error"] = str(exc)
                 JOBS[job_id]["finished_at"] = time.time()
-    finally:
-        if input_size > LARGE_DOCX_RECYCLE_BYTES:
-            _recycle_soffice_listener()
-        gc.collect()
 
 
 @app.post("/api/word-to-pdf", status_code=202)
@@ -696,19 +734,7 @@ async def convert_word_to_pdf(
     content = await read_limited_upload(file)
     validate_magic_bytes(content, "docx" if lower_filename.endswith(".docx") else "doc")
 
-    soffice_path = shutil.which("soffice")
-    if not soffice_path:
-        # Check standard installation locations
-        for candidate in [
-            "/usr/bin/soffice",
-            "/usr/lib/libreoffice/program/soffice",
-            "C:\\Program Files\\LibreOffice\\program\\soffice.exe",
-            "C:\\Program Files (x86)\\LibreOffice\\program\\soffice.exe",
-        ]:
-            if os.path.exists(candidate):
-                soffice_path = candidate
-                break
-
+    soffice_path = _find_soffice_path()
     if not soffice_path and not _is_uno_listener_ready():
         raise HTTPException(
             status_code=501,
@@ -751,6 +777,71 @@ async def convert_word_to_pdf(
         with JOBS_LOCK:
             JOBS.pop(job_id, None)
         raise HTTPException(status_code=500, detail=f"Failed to queue Word to PDF conversion: {str(exc)}")
+
+
+# ---------------------------------------------------------------------------
+# Route 1b: PowerPoint to PDF (LibreOffice Impress Headless / UNO)
+# ---------------------------------------------------------------------------
+
+@app.post("/api/ppt-to-pdf")
+async def convert_ppt_to_pdf(
+    background_tasks: BackgroundTasks,
+    file: UploadFile = File(...),
+):
+    """Convert .ppt or .pptx presentation to PDF via LibreOffice Impress headless."""
+    lower_filename = (file.filename or "").lower()
+    if not (lower_filename.endswith(".pptx") or lower_filename.endswith(".ppt")):
+        raise HTTPException(status_code=415, detail="Expected a PowerPoint presentation (.ppt or .pptx).")
+
+    soffice_path = _find_soffice_path()
+    if not soffice_path and not _is_uno_listener_ready():
+        raise HTTPException(
+            status_code=501,
+            detail="LibreOffice Impress is not installed on this server. Deploy with Docker to enable PPT -> PDF.",
+        )
+
+    await acquire_semaphore_slot()
+    job_dir = make_job_dir()
+
+    try:
+        is_pptx = lower_filename.endswith(".pptx")
+        in_path = job_dir / ("input.pptx" if is_pptx else "input.ppt")
+        await write_limited_upload(file, in_path, expected_magic="pptx" if is_pptx else "ppt")
+
+        out_pdf = await asyncio.to_thread(
+            _convert_office_sync,
+            soffice_path or "soffice",
+            job_dir,
+            in_path,
+        )
+
+        if not out_pdf.exists() or out_pdf.stat().st_size == 0:
+            raise HTTPException(status_code=500, detail="PowerPoint to PDF conversion generated an empty file.")
+
+        stem = Path(file.filename or "presentation").stem
+        background_tasks.add_task(cleanup, job_dir)
+        semaphore.release()
+        return FileResponse(
+            path=str(out_pdf),
+            media_type="application/pdf",
+            filename=f"DOOM_PDF_{stem}.pdf",
+            background=background_tasks,
+        )
+    except HTTPException:
+        cleanup(job_dir)
+        semaphore.release()
+        raise
+    except TimeoutError as exc:
+        cleanup(job_dir)
+        semaphore.release()
+        raise HTTPException(status_code=504, detail=str(exc))
+    except Exception as exc:
+        logger.exception("PPT-to-PDF conversion failed")
+        cleanup(job_dir)
+        semaphore.release()
+        raise HTTPException(status_code=500, detail=f"PowerPoint to PDF conversion failed: {str(exc)}")
+    finally:
+        gc.collect()
 
 
 # ---------------------------------------------------------------------------
