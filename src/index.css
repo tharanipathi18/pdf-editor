@@ -16,6 +16,9 @@
   --canvas-backdrop: #111111;
   --card-hover-border: #5a2f24;
   --input-underline: #3e3e44;
+  --status-live-bg: rgba(16, 185, 129, 0.14);
+  --status-live-border: rgba(52, 211, 153, 0.35);
+  --status-live-text: #34d399;
 
   --bg: var(--bg-primary);
   --s: var(--bg-surface);
@@ -48,6 +51,9 @@
   --canvas-backdrop: #e5e0d8;
   --card-hover-border: #d9381e;
   --input-underline: #c7bba7;
+  --status-live-bg: rgba(21, 128, 61, 0.1);
+  --status-live-border: rgba(21, 128, 61, 0.3);
+  --status-live-text: #15803d;
 
   --bg: var(--bg-primary);
   --s: var(--bg-surface);

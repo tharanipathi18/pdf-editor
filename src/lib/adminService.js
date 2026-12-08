@@ -29,6 +29,7 @@ const SITE_CONFIG_STORAGE_KEY = 'doom_admin_site_config';
 const AD_SLOTS_STORAGE_KEY = 'doom_admin_ad_slots';
 const TELEMETRY_STORAGE_KEY = 'doom_admin_telemetry_events';
 const SESSION_STORAGE_KEY = 'doom_anon_session_id';
+export const ADMIN_AUTH_KEY = 'doom_admin_authenticated';
 
 export function normalizeBackendUrl(rawUrl) {
   const cleaned = String(rawUrl || '').trim().replace(/\/+$/, '');
@@ -53,6 +54,7 @@ export const DEFAULT_SITE_CONFIG = {
   maintenance_mode: false,
   maintenance_message:
     'DOOM PDF is undergoing brief scheduled upgrades. Back online momentarily.',
+  disabled_tools: [],
   active_backend: 'render',
   cloudrun_url: '',
   render_url: FALLBACK_RENDER_URL,
@@ -73,11 +75,12 @@ function buildDefaultAdSlots() {
   }));
 }
 
-let cachedSiteConfig = readLocalJson(SITE_CONFIG_STORAGE_KEY) || { ...DEFAULT_SITE_CONFIG };
+let cachedSiteConfig = normalizeSiteConfig(readLocalJson(SITE_CONFIG_STORAGE_KEY));
 let cachedAdSlots = normalizeAdSlotsList(readLocalJson(AD_SLOTS_STORAGE_KEY));
 
 const siteConfigListeners = new Set();
 const adSlotsListeners = new Set();
+const adminSessionListeners = new Set();
 
 function readLocalJson(key) {
   if (typeof localStorage === 'undefined') return null;
@@ -98,6 +101,41 @@ function writeLocalJson(key, value) {
   }
 }
 
+export function normalizeToolKey(toolKey) {
+  const cleaned = String(toolKey || '')
+    .trim()
+    .replace(/^\/+/, '')
+    .toLowerCase();
+  if (!cleaned) return '';
+  if (cleaned === 'ppt_to_pdf') return 'ppt-to-pdf';
+  return cleaned;
+}
+
+function normalizeDisabledTools(rawList) {
+  let parsed = rawList;
+  if (typeof parsed === 'string') {
+    try {
+      parsed = JSON.parse(parsed);
+    } catch {
+      parsed = parsed
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean);
+    }
+  }
+  if (!Array.isArray(parsed)) return [];
+  const seen = new Set();
+  const normalized = [];
+  for (const item of parsed) {
+    const key = normalizeToolKey(item);
+    if (key && !seen.has(key)) {
+      seen.add(key);
+      normalized.push(key);
+    }
+  }
+  return normalized;
+}
+
 function normalizeSiteConfig(raw) {
   const merged = { ...DEFAULT_SITE_CONFIG, ...(raw || {}) };
   merged.active_backend = merged.active_backend === 'cloudrun' ? 'cloudrun' : 'render';
@@ -106,6 +144,7 @@ function normalizeSiteConfig(raw) {
   merged.maintenance_mode = Boolean(merged.maintenance_mode);
   merged.maintenance_message =
     String(merged.maintenance_message || '').trim() || DEFAULT_SITE_CONFIG.maintenance_message;
+  merged.disabled_tools = normalizeDisabledTools(merged.disabled_tools);
   return merged;
 }
 
@@ -166,6 +205,56 @@ export function subscribeSiteConfig(callback) {
 export function subscribeAdSlots(callback) {
   adSlotsListeners.add(callback);
   return () => adSlotsListeners.delete(callback);
+}
+
+/**
+ * Return true when an admin session flag is active in sessionStorage.
+ */
+export function isAdminSession() {
+  if (typeof sessionStorage === 'undefined') return false;
+  try {
+    const flag = sessionStorage.getItem(ADMIN_AUTH_KEY);
+    return flag === '1' || flag === 'true';
+  } catch {
+    return false;
+  }
+}
+
+export function setAdminSession(authenticated) {
+  const enabled = Boolean(authenticated);
+  if (typeof sessionStorage !== 'undefined') {
+    try {
+      if (enabled) {
+        sessionStorage.setItem(ADMIN_AUTH_KEY, '1');
+      } else {
+        sessionStorage.removeItem(ADMIN_AUTH_KEY);
+      }
+    } catch {
+      // Ignore sessionStorage access restrictions
+    }
+  }
+  adminSessionListeners.forEach((cb) => {
+    try {
+      cb(enabled);
+    } catch {
+      // Ignore subscriber errors
+    }
+  });
+}
+
+export function subscribeAdminSession(callback) {
+  adminSessionListeners.add(callback);
+  return () => adminSessionListeners.delete(callback);
+}
+
+/**
+ * Check whether a tool key/slug is marked disabled in site_config.
+ */
+export function isToolDisabled(toolKey, config = null) {
+  const normalizedTarget = normalizeToolKey(toolKey);
+  if (!normalizedTarget) return false;
+  const effectiveConfig = config || cachedSiteConfig;
+  return normalizeDisabledTools(effectiveConfig?.disabled_tools).includes(normalizedTarget);
 }
 
 export function getCachedSiteConfig() {
@@ -267,22 +356,42 @@ export async function updateSiteConfig(patch) {
   notifySiteConfigListeners(next);
 
   if (supabase) {
-    const { data, error } = await supabase
+    const basePayload = {
+      id: 1,
+      maintenance_mode: next.maintenance_mode,
+      maintenance_message: next.maintenance_message,
+      active_backend: next.active_backend,
+      cloudrun_url: next.cloudrun_url,
+      render_url: next.render_url,
+      updated_at: new Date().toISOString(),
+    };
+    const fullPayload = {
+      ...basePayload,
+      disabled_tools: next.disabled_tools,
+    };
+
+    let { data, error } = await supabase
       .from('site_config')
-      .upsert(
-        {
-          id: 1,
-          maintenance_mode: next.maintenance_mode,
-          maintenance_message: next.maintenance_message,
-          active_backend: next.active_backend,
-          cloudrun_url: next.cloudrun_url,
-          render_url: next.render_url,
-          updated_at: new Date().toISOString(),
-        },
-        { onConflict: 'id' }
-      )
+      .upsert(fullPayload, { onConflict: 'id' })
       .select()
       .maybeSingle();
+
+    const errMsg = String(error?.message || '');
+    const missingDisabledToolsColumn =
+      Boolean(error) && /disabled_tools/i.test(errMsg) && /(column|schema cache)/i.test(errMsg);
+
+    if (missingDisabledToolsColumn && !('disabled_tools' in (patch || {}))) {
+      // Allow unrelated backend/maintenance saves to succeed before DB migration is applied.
+      ({ data, error } = await supabase
+        .from('site_config')
+        .upsert(basePayload, { onConflict: 'id' })
+        .select()
+        .maybeSingle());
+    } else if (missingDisabledToolsColumn) {
+      throw new Error(
+        "Supabase site_config is missing the disabled_tools column. Run: ALTER TABLE site_config ADD COLUMN IF NOT EXISTS disabled_tools jsonb NOT NULL DEFAULT '[]'::jsonb;"
+      );
+    }
 
     if (error) {
       throw new Error(error.message || 'Failed to update site_config in Supabase.');

@@ -20,16 +20,20 @@ import {
   getAdSlots,
   getAnalyticsEvents,
   getSiteConfig,
+  isAdminSession,
   isSupabaseConfigured,
   normalizeBackendUrl,
+  normalizeToolKey,
   SERVER_ENGINE_TOOLS,
+  setAdminSession,
   updateAdSlot,
   updateSiteConfig,
   uploadAdBanner,
 } from '../lib/adminService';
+import { TOOLS_REGISTRY } from '../config/toolsRegistry';
+import ToolIcon from '../components/common/ToolIcon';
 
 const ADMIN_PASSCODE = import.meta.env.VITE_ADMIN_PASSWORD || 'doomadmin2026';
-const ADMIN_AUTH_KEY = 'doom_admin_authenticated';
 const MONTHLY_SERVER_QUOTA = 2000;
 
 const TIMEFRAMES = [
@@ -71,13 +75,7 @@ function escapeCsvCell(value) {
 }
 
 export default function AdminPanel() {
-  const [isAuthed, setIsAuthed] = useState(() => {
-    try {
-      return sessionStorage.getItem(ADMIN_AUTH_KEY) === '1';
-    } catch {
-      return false;
-    }
-  });
+  const [isAuthed, setIsAuthed] = useState(() => isAdminSession());
   const [passcode, setPasscode] = useState('');
   const [showPasscode, setShowPasscode] = useState(false);
   const [authError, setAuthError] = useState('');
@@ -97,6 +95,8 @@ export default function AdminPanel() {
   // Server & Maintenance working state
   const [maintenanceMode, setMaintenanceMode] = useState(false);
   const [maintenanceMsg, setMaintenanceMsg] = useState('');
+  const [disabledTools, setDisabledTools] = useState([]);
+  const [toolConfigFeedback, setToolConfigFeedback] = useState('');
   const [activeBackend, setActiveBackend] = useState('render');
   const [cloudrunUrl, setCloudrunUrl] = useState('');
   const [renderUrl, setRenderUrl] = useState('');
@@ -114,6 +114,7 @@ export default function AdminPanel() {
       setSiteConfig(cfg);
       setMaintenanceMode(Boolean(cfg.maintenance_mode));
       setMaintenanceMsg(cfg.maintenance_message || '');
+      setDisabledTools(Array.isArray(cfg.disabled_tools) ? cfg.disabled_tools : []);
       setActiveBackend(cfg.active_backend || 'render');
       setCloudrunUrl(cfg.cloudrun_url || '');
       setRenderUrl(cfg.render_url || '');
@@ -138,22 +139,14 @@ export default function AdminPanel() {
     if (passcode === ADMIN_PASSCODE) {
       setAuthError('');
       setIsAuthed(true);
-      try {
-        sessionStorage.setItem(ADMIN_AUTH_KEY, '1');
-      } catch {
-        // Ignore sessionStorage failures
-      }
+      setAdminSession(true);
     } else {
       setAuthError('Invalid admin passcode.');
     }
   };
 
   const handleLogout = () => {
-    try {
-      sessionStorage.removeItem(ADMIN_AUTH_KEY);
-    } catch {
-      // Ignore sessionStorage failures
-    }
+    setAdminSession(false);
     setIsAuthed(false);
     setPasscode('');
   };
@@ -436,6 +429,35 @@ export default function AdminPanel() {
       setTimeout(() => setConfigFeedback(''), 3000);
     } catch (err) {
       setConfigFeedback(`Error: ${err.message || 'Could not save config.'}`);
+    }
+  };
+
+  const hasUnsavedToolChanges = useMemo(() => {
+    const saved = Array.isArray(siteConfig?.disabled_tools) ? siteConfig.disabled_tools : [];
+    if (saved.length !== disabledTools.length) return true;
+    const savedSet = new Set(saved);
+    return disabledTools.some((key) => !savedSet.has(key));
+  }, [disabledTools, siteConfig]);
+
+  const handleToggleTool = (toolId) => {
+    const key = normalizeToolKey(toolId);
+    if (!key) return;
+    setDisabledTools((prev) =>
+      prev.includes(key) ? prev.filter((item) => item !== key) : [...prev, key]
+    );
+    setToolConfigFeedback('');
+  };
+
+  const handleSaveToolSettings = async () => {
+    setToolConfigFeedback('saving');
+    try {
+      const updated = await updateSiteConfig({ disabled_tools: disabledTools });
+      setSiteConfig(updated);
+      setDisabledTools(Array.isArray(updated.disabled_tools) ? updated.disabled_tools : []);
+      setToolConfigFeedback('Tool settings saved and synced.');
+      setTimeout(() => setToolConfigFeedback(''), 3000);
+    } catch (err) {
+      setToolConfigFeedback(`Error: ${err.message || 'Could not save tool settings.'}`);
     }
   };
 
@@ -1265,6 +1287,164 @@ export default function AdminPanel() {
                   {configFeedback}
                 </p>
               )}
+            </div>
+          </section>
+
+          {/* Per-Tool Availability Controls */}
+          <section className="lg:col-span-2 rounded-[18px] bg-[var(--bg-surface)] border border-[var(--border-subtle)] p-5 space-y-5">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-[var(--border-subtle)] pb-4">
+              <div className="flex items-center gap-2.5">
+                <div className="w-10 h-10 rounded-[12px] bg-[var(--bg-surface-hover)] text-[var(--accent-red)] flex items-center justify-center shrink-0">
+                  <Wrench className="w-5 h-5" />
+                </div>
+                <div>
+                  <h2 className="font-display font-bold text-base text-[var(--text-primary)]">
+                    Tool Controls
+                  </h2>
+                  <p className="text-xs text-[var(--text-secondary)]">
+                    Disable individual tools for public users while keeping live admin preview enabled
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="font-mono text-[10px] uppercase tracking-wider px-2.5 py-1 rounded-[99px] bg-[var(--bg-primary)] border border-[var(--border-subtle)] text-[var(--text-secondary)]">
+                  {TOOLS_REGISTRY.length} tools · {disabledTools.length} hidden
+                </span>
+                {disabledTools.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDisabledTools([]);
+                      setToolConfigFeedback('');
+                    }}
+                    className="h-7 px-3 rounded-[99px] bg-[var(--bg-surface-hover)] border border-[var(--border-subtle)] hover:border-[var(--accent-red)] text-[11px] font-semibold text-[var(--text-primary)] transition-colors cursor-pointer"
+                  >
+                    Enable All
+                  </button>
+                )}
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              {TOOLS_REGISTRY.map((tool) => {
+                const toolKey = normalizeToolKey(tool.slug || tool.id);
+                const isDisabled = disabledTools.includes(toolKey);
+                const isPublicLive = !isDisabled;
+
+                return (
+                  <div
+                    key={tool.id}
+                    className={`p-3.5 rounded-[14px] border flex flex-col justify-between gap-3 transition-colors ${
+                      isDisabled
+                        ? 'bg-[var(--bg-primary)] border-[var(--accent-red)]/45'
+                        : 'bg-[var(--bg-primary)] border-[var(--border-subtle)]'
+                    }`}
+                  >
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="flex items-center gap-3 min-w-0">
+                        <div className="w-9 h-9 rounded-[10px] bg-[var(--bg-surface-hover)] border border-[var(--border-subtle)] text-[var(--accent-red)] flex items-center justify-center shrink-0">
+                          <ToolIcon name={tool.icon} className="w-4 h-4" strokeWidth={1.75} />
+                        </div>
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <h3 className="font-display font-bold text-sm text-[var(--text-primary)] truncate">
+                              {tool.title}
+                            </h3>
+                            {tool.serverPowered && (
+                              <span className="font-mono text-[9px] uppercase px-1.5 py-0.5 rounded-[99px] border border-[var(--border-subtle)] text-[var(--text-secondary)]">
+                                Server
+                              </span>
+                            )}
+                          </div>
+                          <span className="font-mono text-[11px] text-[var(--text-secondary)] block truncate">
+                            /{tool.slug}
+                          </span>
+                        </div>
+                      </div>
+
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={isPublicLive}
+                        aria-label={`Toggle ${tool.title} public availability`}
+                        title={isPublicLive ? 'Public (Live) — click to disable' : 'Maintenance (Hidden) — click to enable'}
+                        onClick={() => handleToggleTool(toolKey)}
+                        className={`relative w-11 h-6 rounded-[99px] transition-colors duration-150 cursor-pointer shrink-0 ${
+                          isPublicLive
+                            ? 'bg-[var(--accent-red)]'
+                            : 'bg-[var(--bg-surface-hover)] border border-[var(--border-subtle)]'
+                        }`}
+                      >
+                        <span
+                          style={{
+                            transform: isPublicLive ? 'translateX(20px)' : 'translateX(2px)',
+                          }}
+                          className="block w-5 h-5 rounded-full bg-white transition-transform duration-150"
+                        />
+                      </button>
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[var(--border-subtle)]/70">
+                      {isPublicLive ? (
+                        <span
+                          style={{
+                            backgroundColor: 'var(--status-live-bg)',
+                            borderColor: 'var(--status-live-border)',
+                            color: 'var(--status-live-text)',
+                          }}
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[99px] border font-mono text-[10px] font-semibold uppercase tracking-wider"
+                        >
+                          <span
+                            style={{ backgroundColor: 'var(--status-live-text)' }}
+                            className="w-1.5 h-1.5 rounded-full"
+                          />
+                          <span>Public (Live)</span>
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[99px] bg-[var(--accent-red)]/12 border border-[var(--accent-red)]/40 font-mono text-[10px] font-semibold uppercase tracking-wider text-[var(--accent-red)]">
+                          <span className="w-1.5 h-1.5 rounded-full bg-[var(--accent-red)]" />
+                          <span>Maintenance (Hidden)</span>
+                        </span>
+                      )}
+
+                      <Link
+                        to={`/${tool.slug}`}
+                        className="font-mono text-[11px] font-semibold text-[var(--text-secondary)] hover:text-[var(--accent-red)] transition-colors"
+                      >
+                        Open Tool to Test →
+                      </Link>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-2 border-t border-[var(--border-subtle)]">
+              <div className="text-xs font-medium min-h-[18px]">
+                {toolConfigFeedback && toolConfigFeedback !== 'saving' ? (
+                  <span className="text-[var(--accent-red)] font-semibold">
+                    {toolConfigFeedback}
+                  </span>
+                ) : hasUnsavedToolChanges ? (
+                  <span className="text-[var(--accent-red)] font-semibold">
+                    Unsaved changes — click Save Tool Settings to apply publicly.
+                  </span>
+                ) : (
+                  <span className="text-[var(--text-secondary)]">
+                    All tool availability changes are synced.
+                  </span>
+                )}
+              </div>
+
+              <button
+                type="button"
+                disabled={toolConfigFeedback === 'saving'}
+                onClick={handleSaveToolSettings}
+                className="sm:w-auto w-full px-6 py-3 rounded-[14px] bg-[var(--accent-red)] hover:bg-[var(--accent-red-hover)] text-[var(--accent-text)] font-display font-bold text-sm cursor-pointer disabled:opacity-60 transition-colors"
+              >
+                {toolConfigFeedback === 'saving' ? 'Saving...' : 'Save Tool Settings'}
+              </button>
             </div>
           </section>
         </div>

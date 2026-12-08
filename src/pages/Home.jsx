@@ -3,6 +3,13 @@ import { Search, MousePointerClick, Upload, Download, X } from 'lucide-react';
 import { CATEGORIES, TOOLS_REGISTRY, getToolsByCategory } from '../config/toolsRegistry';
 import ToolCard from '../components/common/ToolCard';
 import AdSlot from '../components/AdSlot';
+import {
+  getCachedSiteConfig,
+  isAdminSession,
+  isToolDisabled,
+  subscribeAdminSession,
+  subscribeSiteConfig,
+} from '../lib/adminService';
 
 const HOW_IT_WORKS = [
   {
@@ -28,7 +35,18 @@ const HOW_IT_WORKS = [
 export default function Home() {
   const [activeCategory, setActiveCategory] = useState('All');
   const [searchQuery, setSearchQuery] = useState('');
+  const [siteConfig, setSiteConfig] = useState(() => getCachedSiteConfig());
+  const [isAdmin, setIsAdmin] = useState(() => isAdminSession());
   const searchInputRef = useRef(null);
+
+  useEffect(() => {
+    const unsubConfig = subscribeSiteConfig(setSiteConfig);
+    const unsubAdmin = subscribeAdminSession(setIsAdmin);
+    return () => {
+      unsubConfig();
+      unsubAdmin();
+    };
+  }, []);
 
   useEffect(() => {
     const handleSlashShortcut = (e) => {
@@ -157,7 +175,13 @@ export default function Home() {
         ) : (
           <div className="grid grid-cols-2 min-[760px]:grid-cols-3 min-[960px]:grid-cols-4 gap-3 sm:gap-4">
             {filteredTools.map((tool, index) => (
-              <ToolCard key={tool.id} tool={tool} index={index} />
+              <ToolCard
+                key={tool.id}
+                tool={tool}
+                index={index}
+                isDisabled={isToolDisabled(tool.slug, siteConfig)}
+                isAdmin={isAdmin}
+              />
             ))}
           </div>
         )}

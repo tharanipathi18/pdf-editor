@@ -1,9 +1,28 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { CATEGORIES, getToolsByCategory } from '../config/toolsRegistry';
 import ToolCard from '../components/common/ToolCard';
+import {
+  getCachedSiteConfig,
+  isAdminSession,
+  isToolDisabled,
+  subscribeAdminSession,
+  subscribeSiteConfig,
+} from '../lib/adminService';
 
 export default function AllTools() {
+  const [siteConfig, setSiteConfig] = useState(() => getCachedSiteConfig());
+  const [isAdmin, setIsAdmin] = useState(() => isAdminSession());
+
+  useEffect(() => {
+    const unsubConfig = subscribeSiteConfig(setSiteConfig);
+    const unsubAdmin = subscribeAdminSession(setIsAdmin);
+    return () => {
+      unsubConfig();
+      unsubAdmin();
+    };
+  }, []);
+
   const groupedCategories = CATEGORIES.filter((cat) => cat !== 'All');
 
   return (
@@ -38,7 +57,13 @@ export default function AllTools() {
 
               <div className="grid grid-cols-2 min-[760px]:grid-cols-3 min-[960px]:grid-cols-4 gap-3 sm:gap-4">
                 {categoryTools.map((tool, index) => (
-                  <ToolCard key={tool.id} tool={tool} index={index} />
+                  <ToolCard
+                    key={tool.id}
+                    tool={tool}
+                    index={index}
+                    isDisabled={isToolDisabled(tool.slug, siteConfig)}
+                    isAdmin={isAdmin}
+                  />
                 ))}
               </div>
             </section>
