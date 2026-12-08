@@ -2,8 +2,10 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   Activity,
+  AlertTriangle,
   BarChart3,
   Check,
+  Cloud,
   Download,
   Eye,
   EyeOff,
@@ -19,13 +21,16 @@ import {
 import {
   getAdSlots,
   getAnalyticsEvents,
+  getCachedSiteConfig,
   getSiteConfig,
+  getSupabaseSyncStatus,
   isAdminSession,
-  isSupabaseConfigured,
+  isSupabaseConnected,
   normalizeBackendUrl,
   normalizeToolKey,
   SERVER_ENGINE_TOOLS,
   setAdminSession,
+  subscribeSupabaseSyncStatus,
   updateAdSlot,
   updateSiteConfig,
   uploadAdBanner,
@@ -93,8 +98,10 @@ export default function AdminPanel() {
   const [slotUploadState, setSlotUploadState] = useState({});
 
   // Server & Maintenance working state
+  const [syncStatus, setSyncStatus] = useState(() => getSupabaseSyncStatus());
   const [maintenanceMode, setMaintenanceMode] = useState(false);
   const [maintenanceMsg, setMaintenanceMsg] = useState('');
+  const [maintenanceFeedback, setMaintenanceFeedback] = useState('');
   const [disabledTools, setDisabledTools] = useState([]);
   const [toolConfigFeedback, setToolConfigFeedback] = useState('');
   const [activeBackend, setActiveBackend] = useState('render');
@@ -106,11 +113,14 @@ export default function AdminPanel() {
   const loadDashboardData = useCallback(async () => {
     setIsLoading(true);
     try {
-      const [cfg, slots, analytics] = await Promise.all([
+      const [cfgResult, slotsResult, analyticsResult] = await Promise.allSettled([
         getSiteConfig(),
         getAdSlots(),
         getAnalyticsEvents(),
       ]);
+
+      const cfg =
+        cfgResult.status === 'fulfilled' ? cfgResult.value : getCachedSiteConfig();
       setSiteConfig(cfg);
       setMaintenanceMode(Boolean(cfg.maintenance_mode));
       setMaintenanceMsg(cfg.maintenance_message || '');
@@ -118,12 +128,19 @@ export default function AdminPanel() {
       setActiveBackend(cfg.active_backend || 'render');
       setCloudrunUrl(cfg.cloudrun_url || '');
       setRenderUrl(cfg.render_url || '');
-      setAdSlots(slots);
-      setEvents(analytics);
+
+      if (slotsResult.status === 'fulfilled') setAdSlots(slotsResult.value);
+      if (analyticsResult.status === 'fulfilled') setEvents(analyticsResult.value);
+      setSyncStatus(getSupabaseSyncStatus());
       setReferenceNowMs(Date.now());
     } finally {
       setIsLoading(false);
     }
+  }, []);
+
+  useEffect(() => {
+    const unsubscribeSync = subscribeSupabaseSyncStatus(setSyncStatus);
+    return unsubscribeSync;
   }, []);
 
   useEffect(() => {
@@ -420,15 +437,24 @@ export default function AdminPanel() {
   };
 
   // ---------------- Server & Maintenance Handlers ----------------
-  const handleSaveConfig = async (patch) => {
-    setConfigFeedback('saving');
+  const saveSitePatch = async (patch, setFeedback) => {
+    setFeedback('saving');
     try {
       const updated = await updateSiteConfig(patch);
       setSiteConfig(updated);
-      setConfigFeedback('Settings saved and synced.');
-      setTimeout(() => setConfigFeedback(''), 3000);
+      if (Array.isArray(updated?.disabled_tools)) {
+        setDisabledTools(updated.disabled_tools);
+      }
+      setSyncStatus(getSupabaseSyncStatus());
+      setFeedback(
+        isSupabaseConnected()
+          ? 'Saved globally for all users'
+          : 'Saved locally in this browser only — add Supabase env vars for global sync.'
+      );
+      setTimeout(() => setFeedback(''), 4000);
     } catch (err) {
-      setConfigFeedback(`Error: ${err.message || 'Could not save config.'}`);
+      setSyncStatus(getSupabaseSyncStatus());
+      setFeedback(`Error: ${err?.message || 'Could not save settings.'}`);
     }
   };
 
@@ -448,18 +474,8 @@ export default function AdminPanel() {
     setToolConfigFeedback('');
   };
 
-  const handleSaveToolSettings = async () => {
-    setToolConfigFeedback('saving');
-    try {
-      const updated = await updateSiteConfig({ disabled_tools: disabledTools });
-      setSiteConfig(updated);
-      setDisabledTools(Array.isArray(updated.disabled_tools) ? updated.disabled_tools : []);
-      setToolConfigFeedback('Tool settings saved and synced.');
-      setTimeout(() => setToolConfigFeedback(''), 3000);
-    } catch (err) {
-      setToolConfigFeedback(`Error: ${err.message || 'Could not save tool settings.'}`);
-    }
-  };
+  const handleSaveToolSettings = () =>
+    saveSitePatch({ disabled_tools: disabledTools }, setToolConfigFeedback);
 
   const handlePingBackend = async (backendKey, rawUrl) => {
     const cleanUrl = normalizeBackendUrl(rawUrl);
@@ -574,11 +590,6 @@ export default function AdminPanel() {
             </Link>
             <span>/</span>
             <span className="text-[var(--accent-red)]">Admin</span>
-            {!isSupabaseConfigured && (
-              <span className="ml-2 px-2 py-0.5 rounded-[99px] bg-[var(--bg-surface-hover)] border border-[var(--border-subtle)] text-[10px]">
-                LocalStorage Mode
-              </span>
-            )}
           </div>
           <h1 className="font-display font-extrabold text-2xl sm:text-3xl uppercase tracking-tight text-[var(--text-primary)]">
             DOOM PDF <span className="text-[var(--accent-red)]">Control Panel</span>
@@ -605,6 +616,45 @@ export default function AdminPanel() {
           </button>
         </div>
       </header>
+
+      {/* Live Global Sync Status Banner */}
+      {syncStatus.isGlobalSyncActive ? (
+        <div
+          role="status"
+          style={{
+            backgroundColor: 'var(--status-live-bg)',
+            borderColor: 'var(--status-live-border)',
+            color: 'var(--status-live-text)',
+          }}
+          className="rounded-[14px] border px-4 py-2.5 flex items-center justify-between gap-3 text-xs font-semibold"
+        >
+          <div className="flex items-center gap-2.5 min-w-0">
+            <Cloud className="w-4 h-4 shrink-0" strokeWidth={2} />
+            <span>Global Cloud Sync Active (Supabase)</span>
+          </div>
+          <span className="font-mono text-[10px] uppercase tracking-wider shrink-0 opacity-85">
+            Live across all visitors
+          </span>
+        </div>
+      ) : (
+        <div
+          role="alert"
+          className="rounded-[14px] border border-[var(--accent-red)]/55 bg-[var(--accent-red)]/10 px-4 py-3 flex items-start gap-2.5 text-xs text-[var(--accent-red)]"
+        >
+          <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" strokeWidth={2} />
+          <div className="space-y-1 min-w-0">
+            <p className="font-semibold leading-snug">
+              Local-Only Mode — Add VITE_SUPABASE_URL &amp; VITE_SUPABASE_ANON_KEY in Vercel so
+              changes apply to all visitors
+            </p>
+            {syncStatus.error && (
+              <p className="font-mono text-[11px] opacity-90 break-words">
+                Supabase error: {syncStatus.error}
+              </p>
+            )}
+          </div>
+        </div>
+      )}
 
       {/* Main Navigation Tabs */}
       <nav aria-label="Admin sections" className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1">
@@ -1158,19 +1208,41 @@ export default function AdminPanel() {
               />
             </div>
 
-            <button
-              type="button"
-              disabled={configFeedback === 'saving'}
-              onClick={() =>
-                handleSaveConfig({
-                  maintenance_mode: maintenanceMode,
-                  maintenance_message: maintenanceMsg,
-                })
-              }
-              className="w-full py-3 rounded-[14px] bg-[var(--accent-red)] hover:bg-[var(--accent-red-hover)] text-[var(--accent-text)] font-display font-bold text-sm cursor-pointer disabled:opacity-60"
-            >
-              Save Maintenance Settings
-            </button>
+            <div className="space-y-2">
+              <button
+                type="button"
+                disabled={maintenanceFeedback === 'saving'}
+                onClick={() =>
+                  saveSitePatch(
+                    {
+                      maintenance_mode: maintenanceMode,
+                      maintenance_message: maintenanceMsg,
+                    },
+                    setMaintenanceFeedback
+                  )
+                }
+                className="w-full py-3 rounded-[14px] bg-[var(--accent-red)] hover:bg-[var(--accent-red-hover)] text-[var(--accent-text)] font-display font-bold text-sm cursor-pointer disabled:opacity-60"
+              >
+                {maintenanceFeedback === 'saving' ? 'Saving...' : 'Save Maintenance Settings'}
+              </button>
+
+              {maintenanceFeedback && maintenanceFeedback !== 'saving' && (
+                <p
+                  style={
+                    maintenanceFeedback === 'Saved globally for all users'
+                      ? { color: 'var(--status-live-text)' }
+                      : undefined
+                  }
+                  className={`text-xs font-semibold text-center ${
+                    maintenanceFeedback === 'Saved globally for all users'
+                      ? ''
+                      : 'text-[var(--accent-red)]'
+                  }`}
+                >
+                  {maintenanceFeedback}
+                </p>
+              )}
+            </div>
           </section>
 
           {/* Backend Server Switcher Card */}
@@ -1271,19 +1343,33 @@ export default function AdminPanel() {
                 type="button"
                 disabled={configFeedback === 'saving'}
                 onClick={() =>
-                  handleSaveConfig({
-                    active_backend: activeBackend,
-                    cloudrun_url: cloudrunUrl,
-                    render_url: renderUrl,
-                  })
+                  saveSitePatch(
+                    {
+                      active_backend: activeBackend,
+                      cloudrun_url: cloudrunUrl,
+                      render_url: renderUrl,
+                    },
+                    setConfigFeedback
+                  )
                 }
                 className="w-full py-3 rounded-[14px] bg-[var(--accent-red)] hover:bg-[var(--accent-red-hover)] text-[var(--accent-text)] font-display font-bold text-sm cursor-pointer disabled:opacity-60"
               >
-                Save Backend Settings
+                {configFeedback === 'saving' ? 'Saving...' : 'Save Backend Settings'}
               </button>
 
               {configFeedback && configFeedback !== 'saving' && (
-                <p className="text-xs font-semibold text-center text-[var(--accent-red)]">
+                <p
+                  style={
+                    configFeedback === 'Saved globally for all users'
+                      ? { color: 'var(--status-live-text)' }
+                      : undefined
+                  }
+                  className={`text-xs font-semibold text-center ${
+                    configFeedback === 'Saved globally for all users'
+                      ? ''
+                      : 'text-[var(--accent-red)]'
+                  }`}
+                >
                   {configFeedback}
                 </p>
               )}
@@ -1423,7 +1509,18 @@ export default function AdminPanel() {
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-2 border-t border-[var(--border-subtle)]">
               <div className="text-xs font-medium min-h-[18px]">
                 {toolConfigFeedback && toolConfigFeedback !== 'saving' ? (
-                  <span className="text-[var(--accent-red)] font-semibold">
+                  <span
+                    style={
+                      toolConfigFeedback === 'Saved globally for all users'
+                        ? { color: 'var(--status-live-text)' }
+                        : undefined
+                    }
+                    className={`font-semibold ${
+                      toolConfigFeedback === 'Saved globally for all users'
+                        ? ''
+                        : 'text-[var(--accent-red)]'
+                    }`}
+                  >
                     {toolConfigFeedback}
                   </span>
                 ) : hasUnsavedToolChanges ? (

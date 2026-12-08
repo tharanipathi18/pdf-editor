@@ -27,9 +27,15 @@ function AppShell() {
   const lastTrackedPathRef = useRef('');
 
   const refreshSiteConfig = useCallback(async () => {
-    const cfg = await getSiteConfig();
-    setSiteConfig(cfg);
-    return cfg;
+    try {
+      const cfg = await getSiteConfig();
+      setSiteConfig(cfg);
+      return cfg;
+    } catch {
+      const fallback = getCachedSiteConfig();
+      setSiteConfig(fallback);
+      return fallback;
+    }
   }, []);
 
   useEffect(() => {
@@ -42,7 +48,18 @@ function AppShell() {
       wakePrecisionServer();
     })();
 
-    return unsubscribe;
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        refreshSiteConfig();
+      }
+    };
+
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      unsubscribe();
+    };
   }, [refreshSiteConfig]);
 
   useEffect(() => {

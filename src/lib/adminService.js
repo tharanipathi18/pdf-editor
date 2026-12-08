@@ -6,9 +6,22 @@ const SUPABASE_ANON_KEY = String(import.meta.env.VITE_SUPABASE_ANON_KEY || '').t
 
 export const isSupabaseConfigured = Boolean(SUPABASE_URL && SUPABASE_ANON_KEY);
 
+function noStoreFetch(input, init = {}) {
+  return fetch(input, { ...init, cache: 'no-store' });
+}
+
 export const supabase = isSupabaseConfigured
-  ? createClient(SUPABASE_URL, SUPABASE_ANON_KEY)
+  ? createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
+      global: { fetch: noStoreFetch },
+    })
   : null;
+
+/**
+ * Verify both VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY are configured.
+ */
+export function isSupabaseConnected() {
+  return Boolean(SUPABASE_URL && SUPABASE_ANON_KEY && supabase);
+}
 
 export const SERVER_ENGINE_TOOLS = new Set([
   'word-to-pdf',
@@ -75,12 +88,16 @@ function buildDefaultAdSlots() {
   }));
 }
 
-let cachedSiteConfig = normalizeSiteConfig(readLocalJson(SITE_CONFIG_STORAGE_KEY));
+let cachedSiteConfig = isSupabaseConnected()
+  ? normalizeSiteConfig(DEFAULT_SITE_CONFIG)
+  : normalizeSiteConfig(readLocalJson(SITE_CONFIG_STORAGE_KEY));
 let cachedAdSlots = normalizeAdSlotsList(readLocalJson(AD_SLOTS_STORAGE_KEY));
+let lastSupabaseSyncError = null;
 
 const siteConfigListeners = new Set();
 const adSlotsListeners = new Set();
 const adminSessionListeners = new Set();
+const syncStatusListeners = new Set();
 
 function readLocalJson(key) {
   if (typeof localStorage === 'undefined') return null;
@@ -195,6 +212,34 @@ function notifyAdSlotsListeners(slots) {
       // Ignore subscriber errors
     }
   });
+}
+
+export function getSupabaseSyncStatus() {
+  const connected = isSupabaseConnected();
+  return {
+    connected,
+    error: lastSupabaseSyncError,
+    isGlobalSyncActive: connected && !lastSupabaseSyncError,
+  };
+}
+
+function setSupabaseSyncError(message) {
+  const normalized = message ? String(message) : null;
+  if (lastSupabaseSyncError === normalized) return;
+  lastSupabaseSyncError = normalized;
+  const status = getSupabaseSyncStatus();
+  syncStatusListeners.forEach((cb) => {
+    try {
+      cb(status);
+    } catch {
+      // Ignore subscriber errors
+    }
+  });
+}
+
+export function subscribeSupabaseSyncStatus(callback) {
+  syncStatusListeners.add(callback);
+  return () => syncStatusListeners.delete(callback);
 }
 
 export function subscribeSiteConfig(callback) {
@@ -314,26 +359,39 @@ export function getDeviceType() {
 }
 
 /**
- * Load site_config from Supabase with seamless localStorage fallback.
+ * Load site_config fresh from Supabase whenever connected; use localStorage only in local-only mode.
  */
 export async function getSiteConfig() {
-  if (supabase) {
+  if (isSupabaseConnected()) {
     try {
       const { data, error } = await supabase
         .from('site_config')
         .select('*')
         .eq('id', 1)
-        .maybeSingle();
+        .single();
 
-      if (!error && data) {
-        const normalized = normalizeSiteConfig(data);
-        cachedSiteConfig = normalized;
-        writeLocalJson(SITE_CONFIG_STORAGE_KEY, normalized);
-        notifySiteConfigListeners(normalized);
-        return normalized;
+      if (error) {
+        if (error.code === 'PGRST116') {
+          // Row id=1 not yet inserted; treat as healthy connection with default config.
+          setSupabaseSyncError(null);
+          const defaults = normalizeSiteConfig(DEFAULT_SITE_CONFIG);
+          cachedSiteConfig = defaults;
+          notifySiteConfigListeners(defaults);
+          return defaults;
+        }
+        setSupabaseSyncError(error.message || 'Failed to read site_config from Supabase.');
+        throw error;
       }
-    } catch {
-      // Fall back to local cache gracefully
+
+      setSupabaseSyncError(null);
+      const normalized = normalizeSiteConfig(data);
+      cachedSiteConfig = normalized;
+      writeLocalJson(SITE_CONFIG_STORAGE_KEY, normalized);
+      notifySiteConfigListeners(normalized);
+      return normalized;
+    } catch (err) {
+      setSupabaseSyncError(err?.message || 'Failed to read site_config from Supabase.');
+      throw err;
     }
   }
 
@@ -345,24 +403,28 @@ export async function getSiteConfig() {
 }
 
 /**
- * Persist site_config patch to Supabase & local cache.
+ * Persist site_config patch to Supabase explicitly (throws on Supabase errors) or localStorage in local-only mode.
  */
 export async function updateSiteConfig(patch) {
-  const current = await getSiteConfig();
-  const next = normalizeSiteConfig({ ...current, ...(patch || {}), id: 1 });
+  const cleanPatch = patch && typeof patch === 'object' ? patch : {};
+  let current;
+  try {
+    current = await getSiteConfig();
+  } catch {
+    current = normalizeSiteConfig(cachedSiteConfig);
+  }
 
-  cachedSiteConfig = next;
-  writeLocalJson(SITE_CONFIG_STORAGE_KEY, next);
-  notifySiteConfigListeners(next);
+  const next = normalizeSiteConfig({ ...current, ...cleanPatch, id: 1 });
 
-  if (supabase) {
+  if (isSupabaseConnected()) {
     const basePayload = {
-      id: 1,
       maintenance_mode: next.maintenance_mode,
       maintenance_message: next.maintenance_message,
       active_backend: next.active_backend,
       cloudrun_url: next.cloudrun_url,
       render_url: next.render_url,
+      ...cleanPatch,
+      id: 1,
       updated_at: new Date().toISOString(),
     };
     const fullPayload = {
@@ -370,41 +432,54 @@ export async function updateSiteConfig(patch) {
       disabled_tools: next.disabled_tools,
     };
 
-    let { data, error } = await supabase
-      .from('site_config')
-      .upsert(fullPayload, { onConflict: 'id' })
-      .select()
-      .maybeSingle();
-
-    const errMsg = String(error?.message || '');
-    const missingDisabledToolsColumn =
-      Boolean(error) && /disabled_tools/i.test(errMsg) && /(column|schema cache)/i.test(errMsg);
-
-    if (missingDisabledToolsColumn && !('disabled_tools' in (patch || {}))) {
-      // Allow unrelated backend/maintenance saves to succeed before DB migration is applied.
-      ({ data, error } = await supabase
+    try {
+      let { data, error } = await supabase
         .from('site_config')
-        .upsert(basePayload, { onConflict: 'id' })
+        .upsert(fullPayload, { onConflict: 'id' })
         .select()
-        .maybeSingle());
-    } else if (missingDisabledToolsColumn) {
-      throw new Error(
-        "Supabase site_config is missing the disabled_tools column. Run: ALTER TABLE site_config ADD COLUMN IF NOT EXISTS disabled_tools jsonb NOT NULL DEFAULT '[]'::jsonb;"
-      );
-    }
+        .single();
 
-    if (error) {
-      throw new Error(error.message || 'Failed to update site_config in Supabase.');
-    }
-    if (data) {
-      const saved = normalizeSiteConfig(data);
+      const errMsg = String(error?.message || '');
+      const missingDisabledToolsColumn =
+        Boolean(error) && /disabled_tools/i.test(errMsg) && /(column|schema cache)/i.test(errMsg);
+
+      if (missingDisabledToolsColumn && !('disabled_tools' in cleanPatch)) {
+        // Keep maintenance/backend saves working if disabled_tools column has not been migrated yet.
+        const fallbackPayload = { ...basePayload };
+        delete fallbackPayload.disabled_tools;
+        ({ data, error } = await supabase
+          .from('site_config')
+          .upsert(fallbackPayload, { onConflict: 'id' })
+          .select()
+          .single());
+      } else if (missingDisabledToolsColumn) {
+        const msg =
+          "Supabase site_config is missing the disabled_tools column. Run: ALTER TABLE site_config ADD COLUMN IF NOT EXISTS disabled_tools jsonb NOT NULL DEFAULT '[]'::jsonb;";
+        setSupabaseSyncError(msg);
+        throw new Error(msg);
+      }
+
+      if (error) {
+        setSupabaseSyncError(error.message || 'Failed to update site_config in Supabase.');
+        throw error;
+      }
+
+      setSupabaseSyncError(null);
+      const saved = normalizeSiteConfig(data || next);
       cachedSiteConfig = saved;
       writeLocalJson(SITE_CONFIG_STORAGE_KEY, saved);
       notifySiteConfigListeners(saved);
       return saved;
+    } catch (err) {
+      setSupabaseSyncError(err?.message || 'Failed to update site_config in Supabase.');
+      throw err;
     }
   }
 
+  // Local-only fallback when Supabase env vars are absent
+  cachedSiteConfig = next;
+  writeLocalJson(SITE_CONFIG_STORAGE_KEY, next);
+  notifySiteConfigListeners(next);
   return next;
 }
 
