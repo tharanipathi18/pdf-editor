@@ -38,6 +38,7 @@ RUN sed -i 's/\r$//' /app/start.sh /app/uno_convert.py \
     && chmod -R a+rX /opt/lo_template_profile
 
 ENV HOME=/home/doompdf
+ENV PORT=8000
 USER doompdf
 
 EXPOSE 8000

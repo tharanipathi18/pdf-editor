@@ -1101,6 +1101,599 @@ def test_generic_error_responses_do_not_leak_exceptions():
     print("✓ Generic server error responses & exception suppression OK")
 
 
+def test_rate_limiting_and_proxy_ip_safety():
+    from unittest.mock import patch
+    from app import reset_rate_limiter
+
+    pdf_bytes = create_sample_pdf()
+    reset_rate_limiter()
+    try:
+        with TestClient(app) as c:
+            with patch("app.RATE_LIMIT_ENABLED", True), patch("app.RATE_LIMIT_PROCESSING_REQUESTS", 3), patch("app.RATE_LIMIT_TRUST_PROXY", False):
+                for idx in range(3):
+                    # Spoofed X-Forwarded-For must be ignored when proxy trust is disabled
+                    ok_res = c.post(
+                        "/api/inspect-pdf",
+                        files={"file": ("s.pdf", io.BytesIO(pdf_bytes), "application/pdf")},
+                        headers={"X-Forwarded-For": f"203.0.113.{idx + 1}"},
+                    )
+                    assert ok_res.status_code == 200
+
+                blocked_res = c.post(
+                    "/api/inspect-pdf",
+                    files={"file": ("s.pdf", io.BytesIO(pdf_bytes), "application/pdf")},
+                    headers={"X-Forwarded-For": "203.0.113.99"},
+                )
+                assert blocked_res.status_code == 429
+                assert "retry-after" in blocked_res.headers
+                assert "too many requests" in blocked_res.json()["detail"].lower()
+
+            reset_rate_limiter()
+            with patch("app.RATE_LIMIT_ENABLED", True), patch("app.RATE_LIMIT_PROCESSING_REQUESTS", 2), patch("app.RATE_LIMIT_TRUST_PROXY", True), patch("app.RATE_LIMIT_TRUSTED_PROXIES", ""), patch("app.RATE_LIMIT_PROXY_HOPS", 1):
+                # Leftmost spoofed IPs do not bypass rate limit for the rightmost real client IP (198.51.100.5)
+                r1 = c.post(
+                    "/api/inspect-pdf",
+                    files={"file": ("s.pdf", io.BytesIO(pdf_bytes), "application/pdf")},
+                    headers={"X-Forwarded-For": "1.1.1.1, 198.51.100.5"},
+                )
+                r2 = c.post(
+                    "/api/inspect-pdf",
+                    files={"file": ("s.pdf", io.BytesIO(pdf_bytes), "application/pdf")},
+                    headers={"X-Forwarded-For": "8.8.8.8, 198.51.100.5"},
+                )
+                r3 = c.post(
+                    "/api/inspect-pdf",
+                    files={"file": ("s.pdf", io.BytesIO(pdf_bytes), "application/pdf")},
+                    headers={"X-Forwarded-For": "9.9.9.9, 198.51.100.5"},
+                )
+                assert r1.status_code == 200 and r2.status_code == 200
+                assert r3.status_code == 429
+
+                # Different client IP (198.51.100.6) has independent allowance
+                r_other = c.post(
+                    "/api/inspect-pdf",
+                    files={"file": ("s.pdf", io.BytesIO(pdf_bytes), "application/pdf")},
+                    headers={"X-Forwarded-For": "198.51.100.6"},
+                )
+                assert r_other.status_code == 200
+    finally:
+        reset_rate_limiter()
+
+    print("✓ Rate limiting & safe X-Forwarded-For proxy IP handling OK")
+
+
+def test_bounded_conversion_queue_and_rejections():
+    import app as app_mod
+    from unittest.mock import patch
+    from app import try_reserve_conversion_slot, release_conversion_slot, reset_rate_limiter
+
+    pdf_bytes = create_sample_pdf()
+    reset_rate_limiter()
+    try:
+        with TestClient(app) as c:
+            with patch("app.MAX_CONVERSION_QUEUE", 2):
+                assert try_reserve_conversion_slot() is True
+                assert try_reserve_conversion_slot() is True
+                assert try_reserve_conversion_slot() is False
+
+                try:
+                    # Excess async pdf-to-word rejected cleanly with 503 + Retry-After
+                    rej_p2w = c.post(
+                        "/api/pdf-to-word",
+                        files={"file": ("full.pdf", io.BytesIO(pdf_bytes), "application/pdf")},
+                    )
+                    assert rej_p2w.status_code == 503
+                    assert "retry-after" in rej_p2w.headers
+
+                    # Excess async word-to-pdf rejected cleanly with 503
+                    with patch("app._find_soffice_path", return_value="soffice"):
+                        rej_w2p = c.post(
+                            "/api/word-to-pdf",
+                            files={"file": ("full.docx", io.BytesIO(b"PK\x03\x04docx"), "application/vnd.openxmlformats-officedocument.wordprocessingml.document")},
+                        )
+                        assert rej_w2p.status_code == 503
+
+                        # Excess sync ppt-to-pdf rejected cleanly with 503
+                        rej_ppt = c.post(
+                            "/api/ppt-to-pdf",
+                            files={"file": ("full.pptx", io.BytesIO(b"PK\x03\x04pptx"), "application/vnd.openxmlformats-officedocument.presentationml.presentation")},
+                        )
+                        assert rej_ppt.status_code == 503
+                finally:
+                    release_conversion_slot()
+                    release_conversion_slot()
+
+        assert app_mod.ACTIVE_CONVERSION_TASKS == 0
+    finally:
+        reset_rate_limiter()
+
+    print("✓ Bounded conversion queue & graceful 503 rejections OK")
+
+
+def test_temp_file_cleanup_boundaries_and_stale_jobs():
+    import os
+    import time
+    from app import (
+        JOBS,
+        JOBS_LOCK,
+        cleanup,
+        cleanup_stale_temp_dirs,
+        get_temp_base,
+        make_job_dir,
+        reset_rate_limiter,
+    )
+
+    reset_rate_limiter()
+    base = get_temp_base()
+    unrelated_dir = base / f"unrelated_test_dir_{int(time.time() * 1000)}"
+    unrelated_dir.mkdir(parents=True, exist_ok=True)
+    stale_dir = base / f"doompdf_stale_{int(time.time() * 1000)}"
+    stale_dir.mkdir(parents=True, exist_ok=True)
+    active_job_dir = make_job_dir("active_protect_test")
+    expired_job_dir = make_job_dir("expired_prune_test")
+
+    try:
+        # 1. cleanup() refuses to touch non-doompdf directories
+        cleanup(unrelated_dir)
+        assert unrelated_dir.exists()
+
+        # 2. Backdate stale orphan dir so startup/janitor sweeps it while sparing active sync & job dirs
+        old_ts = time.time() - 3600
+        os.utime(stale_dir, (old_ts, old_ts))
+
+        with JOBS_LOCK:
+            JOBS["expired_prune_test"] = {
+                "job_id": "expired_prune_test",
+                "status": "done",
+                "error": None,
+                "job_dir": expired_job_dir,
+                "output_path": None,
+                "created_at": time.time() - 7200,
+                "finished_at": time.time() - 7200,
+            }
+
+        removed_count = cleanup_stale_temp_dirs(max_age_seconds=0)
+        assert removed_count >= 2
+        assert not stale_dir.exists()
+        assert not expired_job_dir.exists()
+        assert "expired_prune_test" not in JOBS
+        assert active_job_dir.exists()  # Active registered dir was NOT deleted
+        assert unrelated_dir.exists()
+    finally:
+        cleanup(active_job_dir)
+        unrelated_dir.rmdir() if unrelated_dir.exists() else None
+        if stale_dir.exists():
+            cleanup(stale_dir)
+        with JOBS_LOCK:
+            JOBS.pop("expired_prune_test", None)
+
+    print("✓ Temp cleanup safety boundaries, active job protection & stale sweep OK")
+
+
+def test_pdf_resource_limits_and_timeouts():
+    import time
+    from unittest.mock import patch
+    from app import cleanup, get_temp_base, reset_rate_limiter, semaphore
+
+    reset_rate_limiter()
+    # Oversized dimensions PDF (6000x6000 pt > MAX_PDF_PAGE_DIM_PT=5000)
+    big_doc = fitz.open()
+    big_doc.new_page(width=6000, height=6000)
+    big_bytes = big_doc.tobytes()
+    big_doc.close()
+
+    # 3-page standard PDF for page limit checks
+    multi_doc = fitz.open()
+    for _ in range(3):
+        p = multi_doc.new_page(width=595, height=842)
+        p.insert_text((50, 100), "Page limit test", fontsize=12)
+    multi_bytes = multi_doc.tobytes()
+    multi_doc.close()
+
+    before_dirs = {d.name for d in get_temp_base().glob("doompdf_*")}
+    try:
+        with TestClient(app) as c:
+            # 1. Dimension rejection across inspect-pdf, pdf-layout, and pdf-edit
+            res_ins = c.post(
+                "/api/inspect-pdf",
+                files={"file": ("big.pdf", io.BytesIO(big_bytes), "application/pdf")},
+            )
+            assert res_ins.status_code == 422
+            assert "dimensions" in res_ins.json()["detail"].lower()
+
+            res_lay = c.post(
+                "/api/pdf-layout",
+                files={"file": ("big.pdf", io.BytesIO(big_bytes), "application/pdf")},
+                data={"page_num": "1"},
+            )
+            assert res_lay.status_code == 422
+
+            res_edit = c.post(
+                "/api/pdf-edit",
+                files={"file": ("big.pdf", io.BytesIO(big_bytes), "application/pdf")},
+                data={"edits": json.dumps([{"page": 0, "is_new": True, "new_text": "hi"}])},
+            )
+            assert res_edit.status_code == 422
+
+            # 2. Page limit enforcement on inspect-pdf & pdf-to-word
+            with patch("app.MAX_PAGES_INSPECT", 2):
+                res_p = c.post(
+                    "/api/inspect-pdf",
+                    files={"file": ("3p.pdf", io.BytesIO(multi_bytes), "application/pdf")},
+                )
+                assert res_p.status_code == 422
+                assert "page limit" in res_p.json()["detail"].lower()
+
+            with patch("app.MAX_PAGES_PDF_TO_WORD", 2):
+                res_p2w = c.post(
+                    "/api/pdf-to-word",
+                    files={"file": ("3p.pdf", io.BytesIO(multi_bytes), "application/pdf")},
+                )
+                assert res_p2w.status_code == 422
+
+            # 3. Edit operations count cap
+            with patch("app.MAX_EDIT_OPERATIONS", 2):
+                too_many_edits = [{"page": 0, "is_new": True, "new_text": str(i)} for i in range(3)]
+                res_ops = c.post(
+                    "/api/pdf-edit",
+                    files={"file": ("3p.pdf", io.BytesIO(multi_bytes), "application/pdf")},
+                    data={"edits": json.dumps(too_many_edits)},
+                )
+                assert res_ops.status_code == 422
+
+            # 4. Async thread timeout returns 504, cleans temp dir, and releases semaphore
+            def slow_inspect(_in_pdf):
+                time.sleep(0.25)
+                return []
+
+            with patch("app.PDF_OP_TIMEOUT_S", 0.05), patch("app._run_inspect_pdf", side_effect=slow_inspect):
+                to_res = c.post(
+                    "/api/inspect-pdf",
+                    files={"file": ("slow.pdf", io.BytesIO(multi_bytes), "application/pdf")},
+                )
+                assert to_res.status_code == 504
+            time.sleep(0.3)
+
+        after_dirs = {d.name for d in get_temp_base().glob("doompdf_*")}
+        assert after_dirs == before_dirs
+        assert semaphore._value == 1
+    finally:
+        reset_rate_limiter()
+
+    print("✓ PDF page/dimension/pixel/edit limits, timeouts & zero temp leaks OK")
+
+
+def test_pymupdf_timeout_holds_semaphore_and_temp_until_thread_exits():
+    import threading
+    import time
+    from unittest.mock import patch
+    from app import get_temp_base, reset_rate_limiter, semaphore
+
+    reset_rate_limiter()
+    sample_bytes = create_sample_pdf()
+    before_dirs = {d.name for d in get_temp_base().glob("doompdf_*")}
+
+    try:
+        # Case 1: Slow inspect-pdf hits 504 while worker thread continues running;
+        # semaphore must remain held and job_dir must stay alive until thread exits cleanly.
+        started_ev = threading.Event()
+        release_ev = threading.Event()
+        finished_ev = threading.Event()
+        observed_in_pdf_exists = {"during_run": False, "at_finish": False}
+
+        def blocked_inspect(in_pdf):
+            observed_in_pdf_exists["during_run"] = in_pdf.exists()
+            started_ev.set()
+            release_ev.wait(timeout=5.0)
+            observed_in_pdf_exists["at_finish"] = in_pdf.exists()
+            finished_ev.set()
+            return []
+
+        with TestClient(app) as c:
+            with patch("app.PDF_OP_TIMEOUT_S", 0.05), patch("app.MAX_SEMAPHORE_WAIT_S", 0.04), patch("app._run_inspect_pdf", side_effect=blocked_inspect):
+                t0 = time.monotonic()
+                res_timeout = c.post(
+                    "/api/inspect-pdf",
+                    files={"file": ("slow.pdf", io.BytesIO(sample_bytes), "application/pdf")},
+                )
+                elapsed = time.monotonic() - t0
+                assert res_timeout.status_code == 504
+                assert elapsed < 0.4, f"504 should return promptly, took {elapsed:.3f}s"
+                assert started_ev.wait(timeout=1.0)
+                assert semaphore._value == 0, "Semaphore released prematurely while timed-out thread still running!"
+
+                active_dirs = {d.name for d in get_temp_base().glob("doompdf_*")} - before_dirs
+                assert len(active_dirs) == 1, f"Expected live temp dir preserved during thread work, got {active_dirs}"
+
+                # Concurrent request while thread still runs must receive 503 (never overlap fitz work)
+                res_busy = c.post(
+                    "/api/inspect-pdf",
+                    files={"file": ("second.pdf", io.BytesIO(sample_bytes), "application/pdf")},
+                )
+                assert res_busy.status_code == 503
+
+                # Unblock slow worker thread and verify cleanup + semaphore release
+                release_ev.set()
+                assert finished_ev.wait(timeout=2.0)
+                # Poll briefly for loop.call_soon_threadsafe release callback to execute
+                for _ in range(40):
+                    if semaphore._value == 1 and ({d.name for d in get_temp_base().glob("doompdf_*")} == before_dirs):
+                        break
+                    time.sleep(0.02)
+
+                assert observed_in_pdf_exists["during_run"] is True
+                assert observed_in_pdf_exists["at_finish"] is True, "Temp file deleted before running thread finished!"
+                assert semaphore._value == 1
+                assert {d.name for d in get_temp_base().glob("doompdf_*")} == before_dirs
+
+            # Normal subsequent request recovers cleanly
+            res_ok = c.post(
+                "/api/inspect-pdf",
+                files={"file": ("recover.pdf", io.BytesIO(sample_bytes), "application/pdf")},
+            )
+            assert res_ok.status_code == 200
+
+        # Case 2: Post-timeout worker exception on /api/pdf-edit is drained cleanly without leaking semaphore or dir
+        edit_started = threading.Event()
+        edit_release = threading.Event()
+        edit_done = threading.Event()
+
+        def failing_after_timeout_edit(in_pdf, out_pdf, edits_list):
+            edit_started.set()
+            edit_release.wait(timeout=5.0)
+            try:
+                assert in_pdf.exists(), "Input PDF deleted before running edit thread finished!"
+                raise RuntimeError("Synthetic background fitz failure after timeout")
+            finally:
+                edit_done.set()
+
+        with TestClient(app) as c:
+            with patch("app.PDF_OP_TIMEOUT_S", 0.05), patch("app.MAX_SEMAPHORE_WAIT_S", 0.04), patch("app._run_apply_edits", side_effect=failing_after_timeout_edit):
+                res_to_edit = c.post(
+                    "/api/pdf-edit",
+                    files={"file": ("slow_edit.pdf", io.BytesIO(sample_bytes), "application/pdf")},
+                    data={"edits": json.dumps([{"page": 0, "is_new": True, "new_text": "hi"}])},
+                )
+                assert res_to_edit.status_code == 504
+                assert edit_started.wait(timeout=1.0)
+                assert semaphore._value == 0
+
+                edit_release.set()
+                assert edit_done.wait(timeout=2.0)
+                for _ in range(40):
+                    if semaphore._value == 1 and ({d.name for d in get_temp_base().glob("doompdf_*")} == before_dirs):
+                        break
+                    time.sleep(0.02)
+
+                assert semaphore._value == 1
+                assert {d.name for d in get_temp_base().glob("doompdf_*")} == before_dirs
+    finally:
+        reset_rate_limiter()
+
+    print("✓ PyMuPDF timeout concurrency, temp preservation & post-timeout exception safety OK")
+
+
+def test_cross_worker_temp_dir_protection_and_crash_orphan_cleanup():
+    import os
+    import subprocess
+    import sys
+    import time
+    from pathlib import Path
+    from app import cleanup_stale_temp_dirs, get_temp_base, make_job_dir
+
+    server_dir = str(Path(__file__).resolve().parent)
+    before_dirs = {d.name for d in get_temp_base().glob("doompdf_*")}
+
+    live_script = (
+        "import sys; "
+        f"sys.path.insert(0, {server_dir!r}); "
+        "from app import make_job_dir; "
+        "d = make_job_dir('worker_live_sim'); "
+        "print(str(d), flush=True); "
+        "sys.stdin.read()"
+    )
+    crash_script = (
+        "import sys; "
+        f"sys.path.insert(0, {server_dir!r}); "
+        "from app import make_job_dir; "
+        "d = make_job_dir('worker_crash_sim'); "
+        "print(str(d), flush=True)"
+    )
+
+    live_proc = subprocess.Popen(
+        [sys.executable, "-c", live_script],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    live_dir = None
+    crash_dir = None
+
+    try:
+        live_line = live_proc.stdout.readline().strip()
+        assert live_line, f"Live worker subprocess failed: {live_proc.stderr.read()}"
+        live_dir = Path(live_line)
+        assert live_dir.exists()
+
+        # Backdate live worker's temp dir well past STALE_STARTUP_TEMP_AGE_S
+        old_ts = time.time() - 7200
+        os.utime(live_dir, (old_ts, old_ts))
+
+        # Simulate a second worker process that created a dir and exited without cleanup
+        crash_proc = subprocess.Popen(
+            [sys.executable, "-c", crash_script],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        crash_line = crash_proc.stdout.readline().strip()
+        crash_rc = crash_proc.wait(timeout=10)
+        assert crash_rc == 0
+        crash_dir = Path(crash_line)
+        assert crash_dir.exists()
+
+        # Run startup/janitor cleanup from current worker (even aggressive max_age_seconds=0)
+        removed = cleanup_stale_temp_dirs(max_age_seconds=0)
+        assert removed >= 1
+        assert not crash_dir.exists(), "Crash orphan from dead worker should be purged!"
+        assert live_dir.exists(), "Live worker temp dir must NEVER be deleted by another worker!"
+
+        # Terminate live worker cleanly without temp cleanup; subsequent sweep must purge it
+        if live_proc.stdin:
+            live_proc.stdin.close()
+        live_proc.wait(timeout=10)
+
+        removed_after = cleanup_stale_temp_dirs()
+        assert removed_after >= 1
+        assert not live_dir.exists(), "Exited worker temp dir should be purged once process ends!"
+        assert {d.name for d in get_temp_base().glob("doompdf_*")} == before_dirs
+    finally:
+        if live_proc.poll() is None:
+            live_proc.kill()
+            live_proc.wait(timeout=5)
+        if live_dir and live_dir.exists():
+            import shutil
+            shutil.rmtree(live_dir, ignore_errors=True)
+        if crash_dir and crash_dir.exists():
+            import shutil
+            shutil.rmtree(crash_dir, ignore_errors=True)
+
+    print("✓ Cross-worker temp protection & dead-worker crash orphan cleanup OK")
+
+
+def test_concurrent_queue_capacity_expiry_and_rate_limit_bounds():
+    import threading
+    import time
+    from concurrent.futures import ThreadPoolExecutor
+    from pathlib import Path
+    from unittest.mock import patch
+    import app as app_mod
+    from app import (
+        JOBS,
+        JOBS_LOCK,
+        RATE_LIMITER,
+        get_temp_base,
+        make_job_dir,
+        reset_rate_limiter,
+    )
+
+    sample_pdf = create_sample_pdf()
+    before_dirs = {d.name for d in get_temp_base().glob("doompdf_*")}
+    reset_rate_limiter()
+    try:
+        # 1. Concurrent burst across word-to-pdf, pdf-to-word, ppt-to-pdf enforces bounded queue
+        gate_ev = threading.Event()
+        peak_lock = threading.Lock()
+        state_stats = {"peak_active": 0}
+
+        def slow_fake_office(soffice_path, job_dir: Path, in_path: Path) -> Path:
+            with JOBS_LOCK:
+                cur = app_mod.ACTIVE_CONVERSION_TASKS
+            with peak_lock:
+                state_stats["peak_active"] = max(state_stats["peak_active"], cur)
+            gate_ev.wait(timeout=2.0)
+            out_p = job_dir / f"{in_path.stem}.pdf"
+            out_p.write_bytes(sample_pdf)
+            return out_p
+
+        def slow_fake_p2w(in_pdf: Path, out_docx: Path, mode: str = "text") -> None:
+            with JOBS_LOCK:
+                cur = app_mod.ACTIVE_CONVERSION_TASKS
+            with peak_lock:
+                state_stats["peak_active"] = max(state_stats["peak_active"], cur)
+            gate_ev.wait(timeout=2.0)
+            out_docx.write_bytes(b"PK\x03\x04fake-docx")
+
+        with TestClient(app) as c:
+            with patch("app.MAX_CONVERSION_QUEUE", 2), patch("app.RATE_LIMIT_ENABLED", False), patch("app._find_soffice_path", return_value="soffice"), patch("app._run_soffice_convert", side_effect=slow_fake_office), patch("app._run_pdf2docx_convert", side_effect=slow_fake_p2w):
+                def _fire_request(idx: int):
+                    kind = idx % 3
+                    if kind == 0:
+                        return c.post("/api/word-to-pdf", files={"file": (f"w{idx}.docx", io.BytesIO(b"PK\x03\x04docx"), "application/vnd.openxmlformats-officedocument.wordprocessingml.document")})
+                    if kind == 1:
+                        return c.post("/api/pdf-to-word", files={"file": (f"p{idx}.pdf", io.BytesIO(sample_pdf), "application/pdf")})
+                    return c.post("/api/ppt-to-pdf", files={"file": (f"s{idx}.pptx", io.BytesIO(b"PK\x03\x04pptx"), "application/vnd.openxmlformats-officedocument.presentationml.presentation")})
+
+                with ThreadPoolExecutor(max_workers=8) as pool:
+                    futures = [pool.submit(_fire_request, i) for i in range(8)]
+                    time.sleep(0.15)
+                    gate_ev.set()
+                    responses = [f.result(timeout=5) for f in futures]
+
+                accepted_async_ids = []
+                accepted_sync = 0
+                rejected = 0
+                for resp in responses:
+                    assert resp.status_code in (200, 202, 503), f"Unexpected status {resp.status_code}: {resp.text}"
+                    if resp.status_code == 202:
+                        accepted_async_ids.append(resp.json()["job_id"])
+                    elif resp.status_code == 200:
+                        accepted_sync += 1
+                    else:
+                        rejected += 1
+
+                assert rejected >= 1, "Expected 503 queue rejections during burst with MAX_CONVERSION_QUEUE=2"
+                assert state_stats["peak_active"] <= 2, f"Queue capacity exceeded: peak={state_stats['peak_active']}"
+
+                # Poll accepted async jobs to completion and verify zero rejected ghosts in JOBS
+                with JOBS_LOCK:
+                    stored_ids = set(JOBS.keys())
+                assert set(accepted_async_ids).issubset(stored_ids)
+                assert len(stored_ids) == len(accepted_async_ids)
+
+                for jid in accepted_async_ids:
+                    for _ in range(40):
+                        st = c.get(f"/api/jobs/{jid}").json()["status"]
+                        if st == "done":
+                            break
+                        time.sleep(0.02)
+                    dl = c.get(f"/api/jobs/{jid}/download")
+                    assert dl.status_code == 200
+
+            assert app_mod.ACTIVE_CONVERSION_TASKS == 0
+            assert {d.name for d in get_temp_base().glob("doompdf_*")} == before_dirs
+
+            # 2. Expired finished job cannot be polled or downloaded even BEFORE janitor tick
+            exp_dir = make_job_dir("expired_direct_download")
+            exp_file = exp_dir / "done.pdf"
+            exp_file.write_bytes(sample_pdf)
+            with JOBS_LOCK:
+                JOBS["expired_direct_download"] = {
+                    "job_id": "expired_direct_download",
+                    "status": "done",
+                    "error": None,
+                    "job_dir": exp_dir,
+                    "output_path": exp_file,
+                    "download_filename": "expired.pdf",
+                    "media_type": "application/pdf",
+                    "created_at": time.time() - 5000,
+                    "finished_at": time.time() - 5000,
+                }
+
+            res_exp_dl = c.get("/api/jobs/expired_direct_download/download")
+            assert res_exp_dl.status_code == 404
+            assert not exp_dir.exists()
+            with JOBS_LOCK:
+                assert "expired_direct_download" not in JOBS
+
+            # 3. Rate limiter bucket map stays strictly bounded by RATE_LIMIT_MAX_CLIENTS
+            reset_rate_limiter()
+            with patch("app.RATE_LIMIT_ENABLED", True), patch("app.RATE_LIMIT_MAX_CLIENTS", 100), patch("app.RATE_LIMIT_PROCESSING_REQUESTS", 5), patch("app.RATE_LIMIT_TRUST_PROXY", True), patch("app.RATE_LIMIT_PROXY_HOPS", 1):
+                for i in range(135):
+                    r = c.post(
+                        "/api/inspect-pdf",
+                        files={"file": ("b.pdf", io.BytesIO(sample_pdf), "application/pdf")},
+                        headers={"X-Forwarded-For": f"198.51.{i // 250}.{i % 250 + 1}"},
+                    )
+                    assert r.status_code == 200
+                assert len(RATE_LIMITER._buckets) <= 100
+    finally:
+        reset_rate_limiter()
+
+    print("✓ Concurrent queue burst, expired download 404 & rate-limiter bound checks OK")
+
+
 if __name__ == "__main__":
     test_health_endpoint()
     test_magic_bytes_validation_mismatch()
@@ -1118,4 +1711,11 @@ if __name__ == "__main__":
     test_rotated_inline_edit_and_added_text_defaults()
     test_ppt_to_pdf_endpoint()
     test_generic_error_responses_do_not_leak_exceptions()
+    test_rate_limiting_and_proxy_ip_safety()
+    test_bounded_conversion_queue_and_rejections()
+    test_temp_file_cleanup_boundaries_and_stale_jobs()
+    test_pdf_resource_limits_and_timeouts()
+    test_pymupdf_timeout_holds_semaphore_and_temp_until_thread_exits()
+    test_cross_worker_temp_dir_protection_and_crash_orphan_cleanup()
+    test_concurrent_queue_capacity_expiry_and_rate_limit_bounds()
     print("\nALL SERVER TESTS PASSED PERFECTLY!")

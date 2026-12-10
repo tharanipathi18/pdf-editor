@@ -8,8 +8,10 @@ Dedicated, Dockerized microservice providing high-fidelity conversion and layout
 Zero-retention architecture:
 - Files reside in temporary server-generated directories `/tmp/doompdf_<uuid>/`.
 - Directories are deleted immediately upon request completion.
-- Background janitor sweeps and purges any orphaned directories older than 3 minutes every 60 seconds.
+- Startup sweeps and the background janitor purge orphaned directories safely without touching active jobs.
 - Files are never saved, logged, cached, or used for AI training.
+
+> **Single-worker / Single-instance note:** `JOBS`, `ACTIVE_CONVERSION_TASKS`, the PyMuPDF semaphore, and the in-memory rate limiter live in process memory. Keep `UVICORN_WORKERS=1` cleanly sized for 512 MB containers; multi-instance deployments maintain independent per-instance rate-limit windows and require sticky sessions or an external store for `/api/jobs/{job_id}` polling.
 
 ---
 
@@ -35,26 +37,27 @@ Hugging Face Spaces offers free 16 GB RAM containers with Docker support:
    - **Root Directory**: `server`
    - **Environment**: `Docker`
    - **Plan**: Free or Starter
-4. Render detects `Dockerfile` and binds port `7860` automatically.
+4. Render detects `Dockerfile`, sets `PORT` automatically (defaulting to `8000` when unset), and starts via `/app/start.sh` (`--workers 1`).
 5. In your frontend configuration or hosting dashboard, set:
    ```bash
    VITE_API_URL=https://<your-service>.onrender.com
    ```
+   When running behind Render/Cloud Run/reverse proxies, optionally set `RATE_LIMIT_TRUST_PROXY=true` (with `RATE_LIMIT_TRUSTED_PROXIES` or `RATE_LIMIT_PROXY_HOPS`) so per-IP rate limiting reads the rightmost proxy-verified client IP instead of the shared load-balancer IP.
 
 ---
 
 ## 💻 Local Development with Docker
 
-Run locally on port 7860:
+Run locally on port 8000:
 ```bash
 cd server
 docker build -t doompdf-server .
-docker run -p 7860:7860 --rm doompdf-server
+docker run -p 8000:8000 --rm doompdf-server
 ```
 
 Verify health:
 ```bash
-curl http://localhost:7860/health
+curl http://localhost:8000/health
 ```
 
 Expected response:

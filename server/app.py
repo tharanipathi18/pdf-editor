@@ -18,11 +18,14 @@ Features:
 
 import asyncio
 import base64
+from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 import gc
+import ipaddress
 import json
 import logging
+import math
 import os
 import re
 import shutil
@@ -35,7 +38,7 @@ import threading
 import time
 import uuid
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Deque, Dict, List, Optional
 
 logging.basicConfig(
     level=logging.INFO,
@@ -43,16 +46,70 @@ logging.basicConfig(
 )
 logger = logging.getLogger("doompdf")
 
-from fastapi import BackgroundTasks, FastAPI, File, Form, HTTPException, UploadFile
+from fastapi import BackgroundTasks, FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 
-MAX_UPLOAD = 50 * 1024 * 1024  # 50 MB
-MAX_SEMAPHORE_WAIT_S = 30
-MAX_PAGES_INSPECT = 100
-CONVERSION_TIMEOUT_S = 300
-JOB_TTL_S = 600  # 10 minutes
+
+def _env_int(name: str, default: int, minimum: int = 1) -> int:
+    raw = os.environ.get(name, "").strip()
+    if not raw:
+        return default
+    try:
+        return max(minimum, int(raw))
+    except ValueError:
+        logger.warning("Invalid %s=%r; using default %s", name, raw, default)
+        return default
+
+
+def _env_float(name: str, default: float, minimum: float = 0.0) -> float:
+    raw = os.environ.get(name, "").strip()
+    if not raw:
+        return default
+    try:
+        val = float(raw)
+        return val if val >= minimum else default
+    except ValueError:
+        logger.warning("Invalid %s=%r; using default %s", name, raw, default)
+        return default
+
+
+def _env_bool(name: str, default: bool) -> bool:
+    raw = os.environ.get(name)
+    if raw is None or not raw.strip():
+        return default
+    return raw.strip().lower() in ("1", "true", "yes", "on")
+
+
+MAX_UPLOAD_MB = _env_int("MAX_UPLOAD_MB", 50, minimum=1)
+MAX_UPLOAD = MAX_UPLOAD_MB * 1024 * 1024
+PDF_SEMAPHORE_LIMIT = _env_int("PDF_SEMAPHORE_LIMIT", 1, minimum=1)
+MAX_SEMAPHORE_WAIT_S = _env_int("SEMAPHORE_WAIT_SECONDS", 30, minimum=1)
+CONVERSION_WORKERS = _env_int("CONVERSION_WORKERS", 1, minimum=1)
+MAX_CONVERSION_QUEUE = _env_int("MAX_CONVERSION_QUEUE", 10, minimum=1)
+MAX_STORED_JOBS = _env_int("MAX_STORED_JOBS", 100, minimum=10)
+MAX_PAGES_INSPECT = _env_int("MAX_INSPECT_PAGES", 100, minimum=1)
+MAX_PAGES_PDF_TO_WORD = _env_int("MAX_PDF_TO_WORD_PAGES", 150, minimum=1)
+MAX_PAGES_EDIT = _env_int("MAX_PDF_EDIT_PAGES", 200, minimum=1)
+MAX_PDF_PAGE_DIM_PT = _env_float("MAX_PDF_PAGE_DIMENSION_PT", 5000.0, minimum=100.0)
+MAX_PAGE_RENDER_PIXELS = _env_int("MAX_PAGE_RENDER_PIXELS", 16_000_000, minimum=100_000)
+MAX_TOTAL_RENDER_PIXELS = _env_int("MAX_TOTAL_RENDER_PIXELS", 120_000_000, minimum=500_000)
+MAX_EDIT_OPERATIONS = _env_int("MAX_EDIT_OPERATIONS", 1000, minimum=1)
+CONVERSION_TIMEOUT_S = _env_int("CONVERSION_TIMEOUT_SECONDS", 300, minimum=10)
+PDF_OP_TIMEOUT_S = _env_int("PDF_PROCESSING_TIMEOUT_SECONDS", 90, minimum=5)
+JOB_TTL_S = _env_int("JOB_TTL_SECONDS", 600, minimum=30)
+STALE_STARTUP_TEMP_AGE_S = _env_float("STALE_STARTUP_TEMP_AGE_SECONDS", 60.0, minimum=0.0)
+
+RATE_LIMIT_ENABLED = _env_bool("RATE_LIMIT_ENABLED", True)
+RATE_LIMIT_WINDOW_S = _env_int("RATE_LIMIT_WINDOW_SECONDS", 60, minimum=1)
+RATE_LIMIT_CONVERSION_REQUESTS = _env_int("RATE_LIMIT_CONVERSION_REQUESTS", 20, minimum=1)
+RATE_LIMIT_PROCESSING_REQUESTS = _env_int("RATE_LIMIT_PROCESSING_REQUESTS", 60, minimum=1)
+RATE_LIMIT_TRUST_PROXY = _env_bool("RATE_LIMIT_TRUST_PROXY", False)
+RATE_LIMIT_TRUSTED_PROXIES = os.environ.get("RATE_LIMIT_TRUSTED_PROXIES", "")
+RATE_LIMIT_PROXY_HOPS = _env_int("RATE_LIMIT_PROXY_HOPS", 1, minimum=1)
+RATE_LIMIT_MAX_CLIENTS = _env_int("RATE_LIMIT_MAX_CLIENTS", 10000, minimum=100)
+
 PDF_CHUNK_SIZE = 10
 LARGE_DOCX_RECYCLE_BYTES = 2 * 1024 * 1024  # 2 MB
 LO_TEMPLATE_PROFILE = Path("/opt/lo_template_profile")
@@ -60,14 +117,245 @@ UNO_HOST = "127.0.0.1"
 UNO_PORT = 2002
 UNO_CONVERT_SCRIPT = Path(__file__).resolve().parent / "uno_convert.py"
 
-semaphore = asyncio.Semaphore(1)
-CONVERSION_EXECUTOR = ThreadPoolExecutor(max_workers=1, thread_name_prefix="doompdf-convert")
+def _is_current_event_loop(target_loop: asyncio.AbstractEventLoop) -> bool:
+    try:
+        return asyncio.get_running_loop() is target_loop
+    except RuntimeError:
+        return False
+
+
+class _LoopSafeAsyncSemaphore:
+    """Thread-safe, event-loop-agnostic async Semaphore preserving `_value` and FIFO wakeups."""
+
+    def __init__(self, value: int = 1) -> None:
+        if value < 0:
+            raise ValueError("Semaphore initial value must be >= 0")
+        self._lock = threading.Lock()
+        self._value = value
+        self._waiters: Deque[List[Any]] = deque()
+
+    def locked(self) -> bool:
+        with self._lock:
+            return self._value == 0
+
+    async def acquire(self) -> bool:
+        loop = asyncio.get_running_loop()
+        with self._lock:
+            if self._value > 0:
+                self._value -= 1
+                return True
+            fut = loop.create_future()
+            entry: List[Any] = [loop, fut, "waiting"]
+            self._waiters.append(entry)
+
+        try:
+            await fut
+            return True
+        except BaseException:
+            needs_release = False
+            with self._lock:
+                if entry[2] == "waiting":
+                    entry[2] = "cancelled"
+                    try:
+                        self._waiters.remove(entry)
+                    except ValueError:
+                        pass
+                elif entry[2] == "handed_off":
+                    entry[2] = "returned"
+                    needs_release = True
+            if needs_release:
+                self.release()
+            raise
+
+    def release(self) -> None:
+        while True:
+            wake_entry: Optional[List[Any]] = None
+            with self._lock:
+                while self._waiters:
+                    entry = self._waiters.popleft()
+                    waiter_loop, fut, _ = entry
+                    if not fut.done() and not waiter_loop.is_closed():
+                        entry[2] = "handed_off"
+                        wake_entry = entry
+                        break
+                    entry[2] = "skipped"
+                if wake_entry is None:
+                    self._value += 1
+                    return
+
+            waiter_loop, fut, _ = wake_entry
+
+            def _resolve(target_fut: asyncio.Future = fut) -> None:
+                if not target_fut.done():
+                    target_fut.set_result(None)
+
+            try:
+                if _is_current_event_loop(waiter_loop):
+                    _resolve()
+                    return
+                waiter_loop.call_soon_threadsafe(_resolve)
+                return
+            except RuntimeError:
+                with self._lock:
+                    if wake_entry[2] == "handed_off":
+                        wake_entry[2] = "skipped"
+                continue
+
+
+semaphore = _LoopSafeAsyncSemaphore(PDF_SEMAPHORE_LIMIT)
+CONVERSION_EXECUTOR = ThreadPoolExecutor(max_workers=CONVERSION_WORKERS, thread_name_prefix="doompdf-convert")
 JOBS: dict[str, dict] = {}
 JOBS_LOCK = threading.Lock()
+ACTIVE_CONVERSION_TASKS = 0
+ACTIVE_TEMP_DIRS: set[str] = set()
+WORKER_INSTANCE_ID = uuid.uuid4().hex
+_OWNER_FILE_NAME = ".doompdf_owner.json"
+
+
+def _parse_trusted_proxy_networks(raw: str) -> List[Any]:
+    networks: List[Any] = []
+    for entry in (raw or "").split(","):
+        cleaned = entry.strip()
+        if not cleaned:
+            continue
+        try:
+            networks.append(ipaddress.ip_network(cleaned, strict=False))
+        except ValueError:
+            logger.warning("Ignoring invalid RATE_LIMIT_TRUSTED_PROXIES entry: %s", cleaned)
+    return networks
+
+
+class SlidingWindowRateLimiter:
+    """Thread-safe in-memory per-IP sliding-window rate limiter for single-instance backends."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._buckets: Dict[tuple[str, str], Deque[float]] = {}
+
+    def clear(self) -> None:
+        with self._lock:
+            self._buckets.clear()
+
+    def check_and_record(self, tier: str, client_ip: str, limit: int, window_s: int) -> Optional[int]:
+        """Return None when allowed, or Retry-After seconds when over limit."""
+        now = time.monotonic()
+        cutoff = now - window_s
+        key = (tier, client_ip)
+        with self._lock:
+            bucket = self._buckets.get(key)
+            if bucket is None:
+                if len(self._buckets) >= RATE_LIMIT_MAX_CLIENTS:
+                    # Prune expired buckets cleanly before admitting new clients
+                    for existing_key, q in list(self._buckets.items()):
+                        while q and q[0] <= cutoff:
+                            q.popleft()
+                        if not q:
+                            self._buckets.pop(existing_key, None)
+                    if len(self._buckets) >= RATE_LIMIT_MAX_CLIENTS:
+                        oldest_key = next(iter(self._buckets))
+                        self._buckets.pop(oldest_key, None)
+                bucket = deque()
+                self._buckets[key] = bucket
+
+            while bucket and bucket[0] <= cutoff:
+                bucket.popleft()
+
+            if len(bucket) >= limit:
+                retry_after = max(1, int(math.ceil(bucket[0] + window_s - now)))
+                return retry_after
+
+            bucket.append(now)
+            return None
+
+
+RATE_LIMITER = SlidingWindowRateLimiter()
+
+
+def resolve_client_ip(request: Optional[Request]) -> str:
+    """Resolve client IP safely without blindly trusting arbitrary X-Forwarded-For headers."""
+    if request is None:
+        return "local"
+    peer_host = request.client.host if (request.client and request.client.host) else "unknown"
+    if not RATE_LIMIT_TRUST_PROXY:
+        return peer_host
+
+    trusted_nets = _parse_trusted_proxy_networks(RATE_LIMIT_TRUSTED_PROXIES)
+    if trusted_nets:
+        try:
+            peer_ip_obj = ipaddress.ip_address(peer_host)
+        except ValueError:
+            return peer_host
+        if not any(peer_ip_obj in net for net in trusted_nets):
+            return peer_host
+
+    xff = request.headers.get("x-forwarded-for", "")
+    valid_ips: List[Any] = []
+    for raw_part in xff.split(","):
+        candidate = raw_part.strip()
+        if not candidate:
+            continue
+        try:
+            valid_ips.append(ipaddress.ip_address(candidate))
+        except ValueError:
+            continue
+
+    if not valid_ips:
+        return peer_host
+
+    if trusted_nets:
+        for ip_obj in reversed(valid_ips):
+            if not any(ip_obj in net for net in trusted_nets):
+                return str(ip_obj)
+        return str(valid_ips[0])
+
+    idx = max(0, len(valid_ips) - RATE_LIMIT_PROXY_HOPS)
+    return str(valid_ips[idx])
+
+
+def enforce_rate_limit(request: Optional[Request], tier: str) -> None:
+    """Enforce per-IP rate limit for expensive endpoints and return HTTP 429 on excess."""
+    if not RATE_LIMIT_ENABLED:
+        return
+    limit = (
+        RATE_LIMIT_CONVERSION_REQUESTS
+        if tier == "conversion"
+        else RATE_LIMIT_PROCESSING_REQUESTS
+    )
+    client_ip = resolve_client_ip(request)
+    retry_after = RATE_LIMITER.check_and_record(tier, client_ip, limit, RATE_LIMIT_WINDOW_S)
+    if retry_after is not None:
+        logger.warning("Rate limit exceeded: tier=%s retry_after=%ss", tier, retry_after)
+        raise HTTPException(
+            status_code=429,
+            detail="Too many requests. Please wait and try again.",
+            headers={"Retry-After": str(retry_after)},
+        )
+
+
+def reset_rate_limiter() -> None:
+    """Clear in-memory rate limit counters (useful in test suites)."""
+    RATE_LIMITER.clear()
+
+
+def _get_conversion_executor() -> ThreadPoolExecutor:
+    """Return active conversion ThreadPoolExecutor, recreating safely across ASGI lifespan restarts."""
+    global CONVERSION_EXECUTOR
+    with JOBS_LOCK:
+        if CONVERSION_EXECUTOR is None or getattr(CONVERSION_EXECUTOR, "_shutdown", False):
+            CONVERSION_EXECUTOR = ThreadPoolExecutor(
+                max_workers=CONVERSION_WORKERS,
+                thread_name_prefix="doompdf-convert",
+            )
+        return CONVERSION_EXECUTOR
+
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
-    """Manage background janitor lifecycle without deprecated on_event hooks."""
+    """Run startup temp purge, manage janitor lifecycle, and shut down executor cleanly."""
+    _get_conversion_executor()
+    removed = cleanup_stale_temp_dirs(max_age_seconds=STALE_STARTUP_TEMP_AGE_S)
+    if removed > 0:
+        logger.info("Startup cleanup removed %d stale temporary directory(ies)", removed)
     janitor = asyncio.create_task(janitor_task())
     try:
         yield
@@ -77,6 +365,8 @@ async def lifespan(_app: FastAPI):
             await janitor
         except asyncio.CancelledError:
             pass
+        if CONVERSION_EXECUTOR is not None:
+            CONVERSION_EXECUTOR.shutdown(wait=False, cancel_futures=True)
 
 
 app = FastAPI(
@@ -138,25 +428,161 @@ def get_temp_base() -> Path:
     return Path("/tmp")
 
 
+def _is_managed_temp_dir(path: Path) -> bool:
+    """Return True strictly for direct `doompdf_*` directories inside get_temp_base()."""
+    try:
+        if path.is_symlink():
+            return False
+        base = get_temp_base().resolve()
+        resolved = path.resolve()
+        return resolved != base and resolved.parent == base and resolved.name.startswith("doompdf_")
+    except Exception:
+        return False
+
+
+def _is_pid_alive(pid: int) -> bool:
+    """Return True if an OS process with the given PID is currently running and non-zombie."""
+    if not isinstance(pid, int) or pid <= 0:
+        return False
+    if pid == os.getpid():
+        return True
+
+    if os.name == "nt":
+        try:
+            import ctypes
+            from ctypes import wintypes
+
+            PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+            STILL_ACTIVE = 259
+            ERROR_ACCESS_DENIED = 5
+
+            kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+            kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+            kernel32.OpenProcess.restype = ctypes.c_void_p
+            kernel32.GetExitCodeProcess.argtypes = [ctypes.c_void_p, ctypes.POINTER(wintypes.DWORD)]
+            kernel32.GetExitCodeProcess.restype = wintypes.BOOL
+            kernel32.CloseHandle.argtypes = [ctypes.c_void_p]
+            kernel32.CloseHandle.restype = wintypes.BOOL
+
+            handle = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
+            if not handle:
+                return ctypes.get_last_error() == ERROR_ACCESS_DENIED
+            try:
+                exit_code = wintypes.DWORD()
+                ok = kernel32.GetExitCodeProcess(handle, ctypes.byref(exit_code))
+                return bool(ok and exit_code.value == STILL_ACTIVE)
+            finally:
+                kernel32.CloseHandle(handle)
+        except Exception:
+            return False
+
+    # POSIX: reject Linux zombies via /proc/<pid>/stat before falling back to kill(pid, 0)
+    try:
+        proc_stat = Path(f"/proc/{pid}/stat")
+        if proc_stat.exists():
+            raw = proc_stat.read_text(encoding="utf-8", errors="ignore")
+            rparen = raw.rfind(")")
+            if rparen != -1 and len(raw) > rparen + 2:
+                state_char = raw[rparen + 2 : rparen + 3]
+                if state_char in ("Z", "X"):
+                    return False
+    except Exception:
+        pass
+
+    try:
+        os.kill(pid, 0)
+        return True
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    except OSError:
+        return False
+
+
+def _owner_lease_seconds() -> float:
+    """Compute cross-worker lease duration covering max job execution plus TTL."""
+    return float(max(60, JOB_TTL_S + CONVERSION_TIMEOUT_S))
+
+
+def _write_owner_file(job_dir: Path, created_at: Optional[float] = None) -> None:
+    """Atomically write worker PID and lease metadata inside a managed temp dir."""
+    try:
+        now = time.time()
+        payload = {
+            "pid": os.getpid(),
+            "worker_id": WORKER_INSTANCE_ID,
+            "created_at": now if created_at is None else created_at,
+            "expires_at": now + _owner_lease_seconds(),
+        }
+        owner_path = job_dir / _OWNER_FILE_NAME
+        tmp_path = job_dir / f"{_OWNER_FILE_NAME}.{uuid.uuid4().hex}.tmp"
+        tmp_path.write_text(json.dumps(payload), encoding="utf-8")
+        os.replace(tmp_path, owner_path)
+    except Exception:
+        pass
+
+
+def _read_owner_file(job_dir: Path) -> Optional[Dict[str, Any]]:
+    """Read cross-worker owner metadata from a temp dir, returning None if absent/invalid."""
+    try:
+        owner_path = job_dir / _OWNER_FILE_NAME
+        if not owner_path.is_file():
+            return None
+        data = json.loads(owner_path.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else None
+    except Exception:
+        return None
+
+
+def _refresh_dir_lease(job_dir: Path) -> None:
+    """Renew lease expiration on a live local temp directory for long-running work."""
+    if not job_dir.is_dir():
+        return
+    existing = _read_owner_file(job_dir)
+    created_at = existing.get("created_at") if existing else None
+    _write_owner_file(job_dir, created_at=created_at)
+
+
 def make_job_dir(job_id: Optional[str] = None) -> Path:
-    """Create isolated temp directory in /tmp/doompdf_<uuid4>/."""
+    """Create isolated temp directory in /tmp/doompdf_<uuid4>/ and register owner lease."""
     resolved_id = job_id or uuid.uuid4().hex
     job_dir = get_temp_base() / f"doompdf_{resolved_id}"
     job_dir.mkdir(parents=True, exist_ok=True)
+    _write_owner_file(job_dir)
+    try:
+        resolved = str(job_dir.resolve())
+        with JOBS_LOCK:
+            ACTIVE_TEMP_DIRS.add(resolved)
+    except Exception:
+        pass
     return job_dir
 
 
 def cleanup(job_dir: Optional[Path]) -> None:
-    """Safely and silently purge the job directory."""
+    """Safely purge only application-owned `doompdf_*` temp directories inside get_temp_base()."""
+    if not job_dir:
+        return
     try:
-        if job_dir and job_dir.exists():
-            shutil.rmtree(job_dir, ignore_errors=True)
+        target = Path(job_dir)
+        try:
+            resolved_key = str(target.resolve())
+            with JOBS_LOCK:
+                ACTIVE_TEMP_DIRS.discard(resolved_key)
+        except Exception:
+            pass
+
+        if not _is_managed_temp_dir(target):
+            logger.warning("Refused cleanup outside managed temp dir: %s", target.name)
+            return
+        if target.exists():
+            shutil.rmtree(target, ignore_errors=True)
     except Exception:
         pass
 
 
 async def read_limited_upload(file: UploadFile) -> bytes:
-    """Stream upload chunks up to MAX_UPLOAD (50 MB), raising 413 on overflow."""
+    """Stream upload chunks up to MAX_UPLOAD, raising 413 on overflow."""
     chunks = []
     total = 0
     chunk_size = 64 * 1024  # 64 KB chunks
@@ -166,7 +592,10 @@ async def read_limited_upload(file: UploadFile) -> bytes:
             break
         total += len(chunk)
         if total > MAX_UPLOAD:
-            raise HTTPException(status_code=413, detail="File exceeds maximum 50 MB upload limit.")
+            raise HTTPException(
+                status_code=413,
+                detail=f"File exceeds maximum {MAX_UPLOAD_MB} MB upload limit.",
+            )
         chunks.append(chunk)
     return b"".join(chunks)
 
@@ -176,7 +605,7 @@ async def write_limited_upload(
     dest_path: Path,
     expected_magic: Optional[str] = None,
 ) -> int:
-    """Stream upload chunks directly to disk up to MAX_UPLOAD (50 MB) to avoid RAM spikes."""
+    """Stream upload chunks directly to disk up to MAX_UPLOAD to avoid RAM spikes."""
     total = 0
     chunk_size = 64 * 1024  # 64 KB chunks
     first_chunk = True
@@ -191,7 +620,10 @@ async def write_limited_upload(
                     validate_magic_bytes(chunk, expected_magic)
             total += len(chunk)
             if total > MAX_UPLOAD:
-                raise HTTPException(status_code=413, detail="File exceeds maximum 50 MB upload limit.")
+                raise HTTPException(
+                    status_code=413,
+                    detail=f"File exceeds maximum {MAX_UPLOAD_MB} MB upload limit.",
+                )
             out_f.write(chunk)
     if first_chunk and expected_magic:
         validate_magic_bytes(b"", expected_magic)
@@ -372,7 +804,275 @@ async def acquire_semaphore_slot():
         )
 
 
-# Background Janitor: purge completed/expired jobs and doompdf_* dirs older than 10 minutes
+async def _run_guarded_pdf_thread(
+    job_dir: Path,
+    func: Any,
+    *args: Any,
+    op_name: str,
+    timeout_detail: str,
+    timeout_s: Optional[float] = None,
+    cleanup_on_success: bool = True,
+) -> Any:
+    """Run synchronous PyMuPDF work in a worker thread while holding semaphore & temp dir until thread exit.
+
+    If the request hits asyncio.TimeoutError (or client cancellation), HTTP 504 is raised promptly
+    without freeing the semaphore or deleting job_dir early; once the worker thread exits, it logs
+    any deferred exception, deletes job_dir, and releases the semaphore once.
+    """
+    effective_timeout = PDF_OP_TIMEOUT_S if timeout_s is None else timeout_s
+    loop = asyncio.get_running_loop()
+    lock = threading.Lock()
+    state = {
+        "timed_out": False,
+        "worker_done": False,
+        "released": False,
+        "cleaned": False,
+    }
+
+    def _release_semaphore_once() -> None:
+        should_release = False
+        with lock:
+            if not state["released"]:
+                state["released"] = True
+                should_release = True
+        if should_release:
+            semaphore.release()
+            gc.collect()
+
+    def _cleanup_once() -> None:
+        should_clean = False
+        with lock:
+            if not state["cleaned"]:
+                state["cleaned"] = True
+                should_clean = True
+        if should_clean:
+            cleanup(job_dir)
+
+    def _thread_wrapper() -> Any:
+        try:
+            return func(*args)
+        except BaseException as exc:
+            with lock:
+                post_timeout = state["timed_out"]
+            if post_timeout:
+                if isinstance(exc, HTTPException):
+                    logger.warning(
+                        "%s background thread finished after timeout with HTTP %s: %s",
+                        op_name,
+                        exc.status_code,
+                        exc.detail,
+                    )
+                else:
+                    logger.exception("%s background thread failed after timeout", op_name)
+                return None
+            raise
+        finally:
+            with lock:
+                state["worker_done"] = True
+                post_timeout = state["timed_out"]
+            if post_timeout:
+                _cleanup_once()
+                try:
+                    loop.call_soon_threadsafe(_release_semaphore_once)
+                except RuntimeError:
+                    # Event loop already closed (e.g., server/test client shutdown)
+                    _release_semaphore_once()
+
+    worker_future = loop.run_in_executor(None, _thread_wrapper)
+
+    def _drain_future_exception(fut: asyncio.Future) -> None:
+        if fut.cancelled():
+            return
+        try:
+            exc = fut.exception()
+        except Exception:
+            return
+        if exc is not None:
+            with lock:
+                was_timed_out = state["timed_out"]
+            if was_timed_out:
+                logger.warning(
+                    "%s background future exited after timeout with %s",
+                    op_name,
+                    type(exc).__name__,
+                )
+
+    worker_future.add_done_callback(_drain_future_exception)
+
+    try:
+        result = await asyncio.wait_for(asyncio.shield(worker_future), timeout=effective_timeout)
+        if cleanup_on_success:
+            _cleanup_once()
+        _release_semaphore_once()
+        return result
+    except asyncio.TimeoutError:
+        worker_finished_at_boundary = False
+        with lock:
+            if state["worker_done"]:
+                worker_finished_at_boundary = True
+            else:
+                state["timed_out"] = True
+
+        if worker_finished_at_boundary:
+            try:
+                result = await worker_future
+                if cleanup_on_success:
+                    _cleanup_once()
+                _release_semaphore_once()
+                return result
+            except Exception:
+                _cleanup_once()
+                _release_semaphore_once()
+                raise
+
+        logger.warning("%s timed out after %ss", op_name, effective_timeout)
+        raise HTTPException(status_code=504, detail=timeout_detail)
+    except HTTPException:
+        with lock:
+            is_timed_out = state["timed_out"]
+        if not is_timed_out:
+            _cleanup_once()
+            _release_semaphore_once()
+        raise
+    except asyncio.CancelledError:
+        with lock:
+            done_already = state["worker_done"]
+            if not done_already:
+                state["timed_out"] = True
+        if done_already:
+            _cleanup_once()
+            _release_semaphore_once()
+        raise
+    except Exception:
+        with lock:
+            is_timed_out = state["timed_out"]
+        if not is_timed_out:
+            _cleanup_once()
+            _release_semaphore_once()
+        raise
+
+
+def _prune_expired_jobs_locked(now: float) -> List[Path]:
+    """Must be called with JOBS_LOCK held. Evicts expired finished/abandoned jobs."""
+    expired_dirs: List[Path] = []
+    for jid, job in list(JOBS.items()):
+        status = job.get("status")
+        ref_time = job.get("finished_at") or job.get("created_at", now)
+        age = now - ref_time
+        total_age = now - job.get("created_at", now)
+
+        if (status != "processing" and age > JOB_TTL_S) or total_age > (JOB_TTL_S + CONVERSION_TIMEOUT_S):
+            JOBS.pop(jid, None)
+            jdir = job.get("job_dir")
+            if jdir:
+                try:
+                    ACTIVE_TEMP_DIRS.discard(str(Path(jdir).resolve()))
+                except Exception:
+                    pass
+                expired_dirs.append(Path(jdir))
+    return expired_dirs
+
+
+def try_reserve_conversion_slot() -> bool:
+    """Atomically reserve a slot in the bounded conversion queue; return False if full."""
+    global ACTIVE_CONVERSION_TASKS
+    now = time.time()
+    reserved = False
+    with JOBS_LOCK:
+        expired_dirs = _prune_expired_jobs_locked(now)
+        if ACTIVE_CONVERSION_TASKS < MAX_CONVERSION_QUEUE and len(JOBS) < MAX_STORED_JOBS:
+            ACTIVE_CONVERSION_TASKS += 1
+            reserved = True
+    for d in expired_dirs:
+        cleanup(d)
+    return reserved
+
+
+def release_conversion_slot() -> None:
+    """Release a reserved slot in the bounded conversion queue."""
+    global ACTIVE_CONVERSION_TASKS
+    with JOBS_LOCK:
+        if ACTIVE_CONVERSION_TASKS > 0:
+            ACTIVE_CONVERSION_TASKS -= 1
+
+
+def cleanup_stale_temp_dirs(max_age_seconds: Optional[float] = None) -> int:
+    """Safely purge stale or dead-worker `doompdf_*` directories without deleting live workers' files."""
+    threshold_age = STALE_STARTUP_TEMP_AGE_S if max_age_seconds is None else max(0.0, float(max_age_seconds))
+    now = time.time()
+
+    with JOBS_LOCK:
+        expired_dirs = _prune_expired_jobs_locked(now)
+        protected_dirs: set[str] = set(ACTIVE_TEMP_DIRS)
+        for job in JOBS.values():
+            jdir = job.get("job_dir")
+            if jdir:
+                try:
+                    protected_dirs.add(str(Path(jdir).resolve()))
+                except Exception:
+                    pass
+
+    for p in protected_dirs:
+        _refresh_dir_lease(Path(p))
+
+    removed = 0
+    for d in expired_dirs:
+        if _is_managed_temp_dir(d) and d.exists():
+            cleanup(d)
+            removed += 1
+
+    temp_base = get_temp_base()
+    if not temp_base.exists():
+        return removed
+
+    for candidate in temp_base.glob("doompdf_*"):
+        try:
+            if not _is_managed_temp_dir(candidate) or not candidate.is_dir():
+                continue
+            resolved = str(candidate.resolve())
+            if resolved in protected_dirs:
+                continue
+
+            age_s = now - candidate.stat().st_mtime
+            owner = _read_owner_file(candidate)
+            should_remove = False
+
+            if owner is not None and isinstance(owner.get("pid"), int):
+                owner_pid = owner["pid"]
+                owner_worker = owner.get("worker_id")
+                expires_at = owner.get("expires_at")
+
+                if owner_pid == os.getpid() and owner_worker == WORKER_INSTANCE_ID:
+                    # Same process instance, untracked/unprotected leftover
+                    should_remove = age_s >= threshold_age
+                else:
+                    # Another worker process (or prior process whose PID may have been reused)
+                    pid_alive = _is_pid_alive(owner_pid)
+                    lease_expired = False
+                    if expires_at is not None:
+                        try:
+                            lease_expired = now >= float(expires_at)
+                        except (TypeError, ValueError):
+                            lease_expired = True
+
+                    if not pid_alive or lease_expired:
+                        should_remove = True
+                    else:
+                        # Live worker owns this directory — never delete it
+                        should_remove = False
+            else:
+                # Legacy or unowned orphan directory (e.g. crash before owner write)
+                should_remove = age_s >= threshold_age
+
+            if should_remove:
+                shutil.rmtree(candidate, ignore_errors=True)
+                removed += 1
+        except Exception:
+            pass
+    return removed
+
+
+# Background Janitor: purge completed/expired jobs and stale doompdf_* dirs every 60 seconds
 def _cleanup_job_entry(job_id: str, job_dir: Optional[Path] = None) -> None:
     """Remove a job from JOBS and purge its temporary directory."""
     with JOBS_LOCK:
@@ -386,37 +1086,7 @@ async def janitor_task():
     while True:
         await asyncio.sleep(60)
         try:
-            now = time.time()
-            active_dirs = set()
-            expired_jobs = []
-
-            with JOBS_LOCK:
-                for jid, job in list(JOBS.items()):
-                    status = job.get("status")
-                    ref_time = job.get("finished_at") or job.get("created_at", now)
-                    age = now - ref_time
-                    total_age = now - job.get("created_at", now)
-
-                    if (status != "processing" and age > JOB_TTL_S) or total_age > (JOB_TTL_S + CONVERSION_TIMEOUT_S):
-                        expired_jobs.append((jid, job.get("job_dir")))
-                        JOBS.pop(jid, None)
-                    elif job.get("job_dir"):
-                        active_dirs.add(str(job["job_dir"]))
-
-            for _, jdir in expired_jobs:
-                if jdir:
-                    cleanup(jdir)
-
-            temp_base = get_temp_base()
-            threshold = now - JOB_TTL_S  # 10 minutes
-            for d in temp_base.glob("doompdf_*"):
-                try:
-                    if str(d) in active_dirs:
-                        continue
-                    if d.is_dir() and d.stat().st_mtime < threshold:
-                        shutil.rmtree(d, ignore_errors=True)
-                except Exception:
-                    pass
+            cleanup_stale_temp_dirs(max_age_seconds=JOB_TTL_S)
         except Exception:
             pass
 
@@ -719,14 +1389,19 @@ def _convert_office_sync(soffice_path: str, job_dir: Path, in_path: Path) -> Pat
 
 
 def _word_to_pdf_job(job_id: str, soffice_path: str, job_dir: Path, in_path: Path) -> None:
-    """Background worker for Word -> PDF jobs on single-worker executor."""
+    """Background worker for Word -> PDF jobs on bounded conversion executor."""
     try:
         out_pdf_path = _convert_office_sync(soffice_path, job_dir, in_path)
+        orphaned_job = False
         with JOBS_LOCK:
             if job_id in JOBS:
                 JOBS[job_id]["status"] = "done"
                 JOBS[job_id]["output_path"] = out_pdf_path
                 JOBS[job_id]["finished_at"] = time.time()
+            else:
+                orphaned_job = True
+        if orphaned_job:
+            cleanup(job_dir)
     except TimeoutError:
         logger.exception("Word-to-PDF job %s timed out", job_id)
         cleanup(job_dir)
@@ -743,12 +1418,18 @@ def _word_to_pdf_job(job_id: str, soffice_path: str, job_dir: Path, in_path: Pat
                 JOBS[job_id]["status"] = "error"
                 JOBS[job_id]["error"] = "Word to PDF conversion failed. Please verify the file and try again."
                 JOBS[job_id]["finished_at"] = time.time()
+    finally:
+        release_conversion_slot()
+        gc.collect()
 
 
 @app.post("/api/word-to-pdf", status_code=202)
 async def convert_word_to_pdf(
-    file: UploadFile = File(...)
+    request: Request,
+    file: UploadFile = File(...),
 ):
+    enforce_rate_limit(request, "conversion")
+
     lower_filename = (file.filename or "").lower()
     if not (lower_filename.endswith(".docx") or lower_filename.endswith(".doc")):
         raise HTTPException(status_code=415, detail="Expected a Word document (.docx or .doc).")
@@ -763,8 +1444,16 @@ async def convert_word_to_pdf(
             detail="LibreOffice is not installed on this server. Deploy with Docker to enable Word -> PDF."
         )
 
+    if not try_reserve_conversion_slot():
+        raise HTTPException(
+            status_code=503,
+            detail="Conversion queue is full. Please retry shortly.",
+            headers={"Retry-After": "15"},
+        )
+
     job_id = uuid.uuid4().hex
     job_dir = make_job_dir(job_id)
+    submitted = False
 
     try:
         input_filename = "input.docx" if lower_filename.endswith(".docx") else "input.doc"
@@ -786,13 +1475,14 @@ async def convert_word_to_pdf(
                 "finished_at": None,
             }
 
-        CONVERSION_EXECUTOR.submit(
+        _get_conversion_executor().submit(
             _word_to_pdf_job,
             job_id,
             soffice_path or "soffice",
             job_dir,
             in_path,
         )
+        submitted = True
         return JSONResponse(status_code=202, content={"job_id": job_id, "status": "processing"})
     except HTTPException:
         cleanup(job_dir)
@@ -805,6 +1495,9 @@ async def convert_word_to_pdf(
         with JOBS_LOCK:
             JOBS.pop(job_id, None)
         raise HTTPException(status_code=500, detail="Failed to queue Word to PDF conversion.")
+    finally:
+        if not submitted:
+            release_conversion_slot()
 
 
 # ---------------------------------------------------------------------------
@@ -813,10 +1506,13 @@ async def convert_word_to_pdf(
 
 @app.post("/api/ppt-to-pdf")
 async def convert_ppt_to_pdf(
+    request: Request,
     background_tasks: BackgroundTasks,
     file: UploadFile = File(...),
 ):
     """Convert .ppt or .pptx presentation to PDF via LibreOffice Impress headless."""
+    enforce_rate_limit(request, "conversion")
+
     lower_filename = (file.filename or "").lower()
     if not (lower_filename.endswith(".pptx") or lower_filename.endswith(".ppt")):
         raise HTTPException(status_code=415, detail="Expected a PowerPoint presentation (.ppt or .pptx).")
@@ -828,6 +1524,13 @@ async def convert_ppt_to_pdf(
             detail="LibreOffice Impress is not installed on this server. Deploy with Docker to enable PPT -> PDF.",
         )
 
+    if not try_reserve_conversion_slot():
+        raise HTTPException(
+            status_code=503,
+            detail="Conversion queue is full. Please retry shortly.",
+            headers={"Retry-After": "15"},
+        )
+
     job_dir = make_job_dir()
 
     try:
@@ -837,7 +1540,7 @@ async def convert_ppt_to_pdf(
 
         loop = asyncio.get_running_loop()
         out_pdf = await loop.run_in_executor(
-            CONVERSION_EXECUTOR,
+            _get_conversion_executor(),
             _convert_office_sync,
             soffice_path or "soffice",
             job_dir,
@@ -867,6 +1570,7 @@ async def convert_ppt_to_pdf(
         cleanup(job_dir)
         raise HTTPException(status_code=500, detail="PowerPoint to PDF conversion failed.")
     finally:
+        release_conversion_slot()
         gc.collect()
 
 
@@ -887,6 +1591,8 @@ def _run_pdf2docx_convert(in_pdf: Path, out_docx: Path, mode: str = "text") -> N
 
     if total_pages == 0:
         raise RuntimeError("PDF has zero pages.")
+    if total_pages > MAX_PAGES_PDF_TO_WORD:
+        raise RuntimeError("PDF exceeds maximum supported page count.")
 
     logger.info(
         "pdf2docx started: pages=%d chunk_size=%d mode=%s",
@@ -954,11 +1660,16 @@ def _pdf_to_word_job(job_id: str, job_dir: Path, in_pdf: Path, out_docx: Path, m
             in_pdf.unlink(missing_ok=True)
         except Exception:
             pass
+        orphaned_job = False
         with JOBS_LOCK:
             if job_id in JOBS:
                 JOBS[job_id]["status"] = "done"
                 JOBS[job_id]["output_path"] = out_docx
                 JOBS[job_id]["finished_at"] = time.time()
+            else:
+                orphaned_job = True
+        if orphaned_job:
+            cleanup(job_dir)
     except TimeoutError:
         logger.exception("PDF-to-Word job %s timed out", job_id)
         cleanup(job_dir)
@@ -976,14 +1687,18 @@ def _pdf_to_word_job(job_id: str, job_dir: Path, in_pdf: Path, out_docx: Path, m
                 JOBS[job_id]["error"] = "PDF to Word conversion failed. Please verify the file and try again."
                 JOBS[job_id]["finished_at"] = time.time()
     finally:
+        release_conversion_slot()
         gc.collect()
 
 
 @app.post("/api/pdf-to-word", status_code=202)
 async def convert_pdf_to_word(
+    request: Request,
     file: UploadFile = File(...),
     mode: str = Form("text"),
 ):
+    enforce_rate_limit(request, "conversion")
+
     lower_filename = (file.filename or "").lower()
     if not lower_filename.endswith(".pdf"):
         raise HTTPException(status_code=415, detail="Expected a PDF document (.pdf).")
@@ -991,27 +1706,43 @@ async def convert_pdf_to_word(
     content = await read_limited_upload(file)
     validate_magic_bytes(content, "pdf")
 
+    # Validate encryption & page count before reserving a conversion queue slot
+    import pymupdf as fitz
+
+    try:
+        with fitz.open(stream=content, filetype="pdf") as doc:
+            if doc.is_encrypted and not doc.authenticate(""):
+                raise HTTPException(
+                    status_code=422,
+                    detail="This PDF is password-protected. Please unlock it before converting."
+                )
+            total_pages = len(doc)
+            if total_pages == 0:
+                raise HTTPException(status_code=422, detail="PDF document contains no pages.")
+            if total_pages > MAX_PAGES_PDF_TO_WORD:
+                raise HTTPException(
+                    status_code=422,
+                    detail=f"PDF exceeds maximum {MAX_PAGES_PDF_TO_WORD} pages for Word conversion.",
+                )
+    except fitz.FileDataError:
+        raise HTTPException(status_code=422, detail="Corrupted or invalid PDF structure.")
+
+    if not try_reserve_conversion_slot():
+        raise HTTPException(
+            status_code=503,
+            detail="Conversion queue is full. Please retry shortly.",
+            headers={"Retry-After": "15"},
+        )
+
     job_id = uuid.uuid4().hex
     job_dir = make_job_dir(job_id)
+    submitted = False
 
     try:
         in_pdf = job_dir / "input.pdf"
         out_docx = job_dir / "output.docx"
         in_pdf.write_bytes(content)
         del content
-
-        # Check for password encryption via fitz before enqueuing
-        import pymupdf as fitz
-
-        try:
-            with fitz.open(str(in_pdf)) as doc:
-                if doc.is_encrypted and not doc.authenticate(""):
-                    raise HTTPException(
-                        status_code=422,
-                        detail="This PDF is password-protected. Please unlock it before converting."
-                    )
-        except fitz.FileDataError:
-            raise HTTPException(status_code=422, detail="Corrupted or invalid PDF structure.")
 
         stem = Path(file.filename or "document").stem
         with JOBS_LOCK:
@@ -1027,7 +1758,8 @@ async def convert_pdf_to_word(
                 "finished_at": None,
             }
 
-        CONVERSION_EXECUTOR.submit(_pdf_to_word_job, job_id, job_dir, in_pdf, out_docx, mode)
+        _get_conversion_executor().submit(_pdf_to_word_job, job_id, job_dir, in_pdf, out_docx, mode)
+        submitted = True
         return JSONResponse(status_code=202, content={"job_id": job_id, "status": "processing"})
 
     except HTTPException:
@@ -1041,6 +1773,9 @@ async def convert_pdf_to_word(
         with JOBS_LOCK:
             JOBS.pop(job_id, None)
         raise HTTPException(status_code=500, detail="Failed to queue PDF to Word conversion.")
+    finally:
+        if not submitted:
+            release_conversion_slot()
 
 
 # ---------------------------------------------------------------------------
@@ -1050,30 +1785,50 @@ async def convert_pdf_to_word(
 @app.get("/api/jobs/{job_id}")
 async def get_job_status(job_id: str):
     """Poll status of an async Word/PDF conversion job."""
+    now = time.time()
+    job_snapshot: Optional[Dict[str, Any]] = None
     with JOBS_LOCK:
+        expired_dirs = _prune_expired_jobs_locked(now)
         job = JOBS.get(job_id)
-        if not job:
-            raise HTTPException(status_code=404, detail="Job not found or expired.")
-        return JSONResponse({
-            "job_id": job_id,
-            "status": job["status"],
-            "error": job.get("error"),
-        })
+        if job:
+            job_snapshot = {
+                "job_id": job_id,
+                "status": job["status"],
+                "error": job.get("error"),
+            }
+    for d in expired_dirs:
+        cleanup(d)
+    if job_snapshot is None:
+        raise HTTPException(status_code=404, detail="Job not found or expired.")
+    return JSONResponse(job_snapshot)
 
 
 @app.get("/api/jobs/{job_id}/download")
 async def download_job_result(job_id: str, background_tasks: BackgroundTasks):
     """Stream completed conversion artifact and purge temp files immediately afterward."""
+    now = time.time()
+    job_found = False
+    status = None
+    error = None
+    output_path = None
+    job_dir = None
+    download_filename = "DOOM_PDF_output"
+    media_type = "application/octet-stream"
     with JOBS_LOCK:
+        expired_dirs = _prune_expired_jobs_locked(now)
         job = JOBS.get(job_id)
-        if not job:
-            raise HTTPException(status_code=404, detail="Job not found or expired.")
-        status = job["status"]
-        error = job.get("error")
-        output_path = job.get("output_path")
-        job_dir = job.get("job_dir")
-        download_filename = job.get("download_filename") or "DOOM_PDF_output"
-        media_type = job.get("media_type") or "application/octet-stream"
+        if job:
+            job_found = True
+            status = job["status"]
+            error = job.get("error")
+            output_path = job.get("output_path")
+            job_dir = job.get("job_dir")
+            download_filename = job.get("download_filename") or "DOOM_PDF_output"
+            media_type = job.get("media_type") or "application/octet-stream"
+    for d in expired_dirs:
+        cleanup(d)
+    if not job_found:
+        raise HTTPException(status_code=404, detail="Job not found or expired.")
 
     if status == "processing":
         raise HTTPException(status_code=409, detail="Job is still processing.")
@@ -1201,6 +1956,10 @@ def _detect_block_bg_color(
     if clip_rect.is_empty:
         return "#ffffff"
 
+    projected_px = int(math.ceil(clip_rect.width * 0.5) * math.ceil(clip_rect.height * 0.5))
+    if projected_px > 4_000_000:
+        return "#ffffff"
+
     pix = page.get_pixmap(dpi=36, clip=clip_rect, alpha=False)
     try:
         return _sample_clipped_border_median(pix)
@@ -1318,57 +2077,76 @@ def _run_pdf_layout(in_pdf: Path, page_num: int = 1) -> Dict[str, Any]:
     """Extract paragraph blocks for a single requested page (1-indexed) using <5 MB RAM."""
     import pymupdf as fitz
 
-    with fitz.open(str(in_pdf)) as doc:
-        if doc.is_encrypted and not doc.authenticate(""):
-            raise HTTPException(status_code=422, detail="This PDF is password-protected.")
+    try:
+        with fitz.open(str(in_pdf)) as doc:
+            if doc.is_encrypted and not doc.authenticate(""):
+                raise HTTPException(status_code=422, detail="This PDF is password-protected.")
 
-        total_pages = len(doc)
-        if page_num < 1 or page_num > total_pages:
-            raise HTTPException(
-                status_code=422,
-                detail=f"Invalid page_num {page_num}. PDF has {total_pages} pages.",
-            )
+            total_pages = len(doc)
+            if total_pages > MAX_PAGES_EDIT:
+                raise HTTPException(
+                    status_code=422,
+                    detail=f"PDF exceeds maximum {MAX_PAGES_EDIT} page limit.",
+                )
+            if page_num < 1 or page_num > total_pages:
+                raise HTTPException(
+                    status_code=422,
+                    detail=f"Invalid page_num {page_num}. PDF has {total_pages} pages.",
+                )
 
-        page_idx = page_num - 1
-        page = doc[page_idx]
-        drawings = page.get_drawings()
-        has_images = bool(page.get_images())
-        text_dict = page.get_text("dict", flags=fitz.TEXT_PRESERVE_WHITESPACE)
+            page_idx = page_num - 1
+            page = doc[page_idx]
+            if (
+                float(abs(page.rect.width)) > MAX_PDF_PAGE_DIM_PT
+                or float(abs(page.rect.height)) > MAX_PDF_PAGE_DIM_PT
+            ):
+                raise HTTPException(
+                    status_code=422,
+                    detail="PDF page dimensions exceed supported limits.",
+                )
 
-        blocks_out: List[Dict[str, Any]] = []
-        for block_idx, block in enumerate(text_dict.get("blocks", [])):
-            if block.get("type") != 0:
-                continue
-            extracted = _extract_block_paragraph(block)
-            if not extracted:
-                continue
-            bg_color = _detect_block_bg_color(fitz, page, extracted["bbox"], drawings, has_images)
-            blocks_out.append({
-                "id": f"p{page_idx}_b{block_idx}",
+            drawings = page.get_drawings()
+            has_images = bool(page.get_images())
+            text_dict = page.get_text("dict", flags=fitz.TEXT_PRESERVE_WHITESPACE)
+
+            blocks_out: List[Dict[str, Any]] = []
+            for block_idx, block in enumerate(text_dict.get("blocks", [])):
+                if block.get("type") != 0:
+                    continue
+                extracted = _extract_block_paragraph(block)
+                if not extracted:
+                    continue
+                bg_color = _detect_block_bg_color(fitz, page, extracted["bbox"], drawings, has_images)
+                blocks_out.append({
+                    "id": f"p{page_idx}_b{block_idx}",
+                    "page": page_idx,
+                    **extracted,
+                    "bg_color": bg_color,
+                })
+
+            result = {
                 "page": page_idx,
-                **extracted,
-                "bg_color": bg_color,
-            })
-
-        result = {
-            "page": page_idx,
-            "page_num": page_num,
-            "total_pages": total_pages,
-            "width": float(page.rect.width),
-            "height": float(page.rect.height),
-            "blocks": blocks_out,
-        }
-
-    gc.collect()
-    return result
+                "page_num": page_num,
+                "total_pages": total_pages,
+                "width": float(page.rect.width),
+                "height": float(page.rect.height),
+                "blocks": blocks_out,
+            }
+        return result
+    finally:
+        fitz.TOOLS.store_shrink(100)
+        gc.collect()
 
 
 @app.post("/api/pdf-layout")
 async def get_pdf_layout(
+    request: Request,
     file: UploadFile = File(...),
     page_num: int = Form(1),
 ):
     """Extract paragraph blocks for a single page with zero-memory vector bg_color detection."""
+    enforce_rate_limit(request, "processing")
+
     lower_filename = (file.filename or "").lower()
     if not lower_filename.endswith(".pdf"):
         raise HTTPException(status_code=415, detail="Expected a PDF document (.pdf).")
@@ -1377,6 +2155,7 @@ async def get_pdf_layout(
 
     await acquire_semaphore_slot()
     job_dir = make_job_dir()
+    ownership_transferred = False
 
     try:
         content = await read_limited_upload(file)
@@ -1386,7 +2165,16 @@ async def get_pdf_layout(
         in_pdf.write_bytes(content)
         del content
 
-        page_data = await asyncio.to_thread(_run_pdf_layout, in_pdf, page_num)
+        ownership_transferred = True
+        page_data = await _run_guarded_pdf_thread(
+            job_dir,
+            _run_pdf_layout,
+            in_pdf,
+            page_num,
+            op_name="PDF layout extraction",
+            timeout_detail="PDF layout extraction timed out. Please try again.",
+            cleanup_on_success=True,
+        )
         gc.collect()
         return JSONResponse(page_data)
 
@@ -1396,8 +2184,9 @@ async def get_pdf_layout(
         logger.exception("PDF layout extraction failed")
         raise HTTPException(status_code=500, detail="PDF layout extraction failed.")
     finally:
-        cleanup(job_dir)
-        semaphore.release()
+        if not ownership_transferred:
+            cleanup(job_dir)
+            semaphore.release()
 
 
 # ---------------------------------------------------------------------------
@@ -1405,73 +2194,116 @@ async def get_pdf_layout(
 # ---------------------------------------------------------------------------
 
 def _run_inspect_pdf(in_pdf: Path) -> List[Dict[str, Any]]:
-    """Synchronous worker executed via asyncio.to_thread."""
+    """Synchronous worker executed via asyncio.to_thread with strict dimension and pixel budgets."""
     import pymupdf as fitz
 
+    render_scale = 2.0
     pages_result = []
-    with fitz.open(str(in_pdf)) as doc:
-        if doc.is_encrypted and not doc.authenticate(""):
-            raise HTTPException(status_code=422, detail="This PDF is password-protected.")
+    try:
+        with fitz.open(str(in_pdf)) as doc:
+            if doc.is_encrypted and not doc.authenticate(""):
+                raise HTTPException(status_code=422, detail="This PDF is password-protected.")
 
-        page_count = min(len(doc), MAX_PAGES_INSPECT)
-        for page_idx in range(page_count):
-            page = doc[page_idx]
+            page_count = len(doc)
+            if page_count == 0:
+                raise HTTPException(status_code=422, detail="PDF document contains no pages.")
+            if page_count > MAX_PAGES_INSPECT:
+                raise HTTPException(
+                    status_code=422,
+                    detail=f"PDF exceeds maximum {MAX_PAGES_INSPECT} page limit for inspection.",
+                )
 
-            # Render 144 DPI preview (scale 2.0 on 72 dpi)
-            matrix = fitz.Matrix(2.0, 2.0)
-            pix = page.get_pixmap(matrix=matrix, alpha=False)
-            png_bytes = pix.tobytes("png")
-            preview_b64 = f"data:image/png;base64,{base64.b64encode(png_bytes).decode('ascii')}"
+            # Enforce dimension and pixel budgets across all pages before rendering any bitmap
+            projected_total_pixels = 0
+            for idx in range(page_count):
+                rect = doc[idx].rect
+                w_pt = float(abs(rect.width))
+                h_pt = float(abs(rect.height))
+                if w_pt > MAX_PDF_PAGE_DIM_PT or h_pt > MAX_PDF_PAGE_DIM_PT:
+                    raise HTTPException(
+                        status_code=422,
+                        detail="PDF page dimensions exceed supported limits.",
+                    )
+                page_pixels = int(math.ceil(w_pt * render_scale) * math.ceil(h_pt * render_scale))
+                if page_pixels > MAX_PAGE_RENDER_PIXELS:
+                    raise HTTPException(
+                        status_code=422,
+                        detail="PDF page resolution exceeds maximum per-page pixel budget.",
+                    )
+                projected_total_pixels += page_pixels
+                if projected_total_pixels > MAX_TOTAL_RENDER_PIXELS:
+                    raise HTTPException(
+                        status_code=422,
+                        detail="PDF exceeds maximum total rendered pixel budget.",
+                    )
 
-            # Extract structured text spans
-            text_dict = page.get_text("dict", flags=fitz.TEXT_PRESERVE_WHITESPACE)
-            spans = []
-            span_counter = 0
+            for page_idx in range(page_count):
+                page = doc[page_idx]
 
-            for block in text_dict.get("blocks", []):
-                if block.get("type") != 0:  # 0 is text block
-                    continue
-                for line in block.get("lines", []):
-                    for span in line.get("spans", []):
-                        text = span.get("text", "")
-                        if not text or not text.strip():
-                            continue
+                # Render 144 DPI preview (scale 2.0 on 72 dpi)
+                matrix = fitz.Matrix(render_scale, render_scale)
+                pix = page.get_pixmap(matrix=matrix, alpha=False)
+                try:
+                    png_bytes = pix.tobytes("png")
+                finally:
+                    del pix
+                preview_b64 = f"data:image/png;base64,{base64.b64encode(png_bytes).decode('ascii')}"
+                del png_bytes
 
-                        # Convert integer color to hex
-                        color_int = span.get("color", 0)
-                        hex_color = f"#{color_int:06x}"
+                # Extract structured text spans
+                text_dict = page.get_text("dict", flags=fitz.TEXT_PRESERVE_WHITESPACE)
+                spans = []
+                span_counter = 0
 
-                        spans.append({
-                            "id": f"p{page_idx}_s{span_counter}",
-                            "page": page_idx,
-                            "text": text,
-                            "bbox": span.get("bbox", [0, 0, 0, 0]),
-                            "font": span.get("font", "Helvetica"),
-                            "size": span.get("size", 11),
-                            "color": hex_color,
-                            "flags": span.get("flags", 0),
-                        })
-                        span_counter += 1
+                for block in text_dict.get("blocks", []):
+                    if block.get("type") != 0:  # 0 is text block
+                        continue
+                    for line in block.get("lines", []):
+                        for span in line.get("spans", []):
+                            text = span.get("text", "")
+                            if not text or not text.strip():
+                                continue
 
-            pages_result.append({
-                "page": page_idx,
-                "width": page.rect.width,
-                "height": page.rect.height,
-                "preview": preview_b64,
-                "spans": spans,
-            })
+                            color_int = span.get("color", 0)
+                            hex_color = f"#{color_int:06x}"
 
-    return pages_result
+                            spans.append({
+                                "id": f"p{page_idx}_s{span_counter}",
+                                "page": page_idx,
+                                "text": text,
+                                "bbox": span.get("bbox", [0, 0, 0, 0]),
+                                "font": span.get("font", "Helvetica"),
+                                "size": span.get("size", 11),
+                                "color": hex_color,
+                                "flags": span.get("flags", 0),
+                            })
+                            span_counter += 1
+
+                pages_result.append({
+                    "page": page_idx,
+                    "width": page.rect.width,
+                    "height": page.rect.height,
+                    "preview": preview_b64,
+                    "spans": spans,
+                })
+
+        return pages_result
+    finally:
+        fitz.TOOLS.store_shrink(100)
+        gc.collect()
 
 
 @app.post("/api/inspect-pdf")
-async def inspect_pdf(file: UploadFile = File(...)):
+async def inspect_pdf(request: Request, file: UploadFile = File(...)):
+    enforce_rate_limit(request, "processing")
+
     lower_filename = (file.filename or "").lower()
     if not lower_filename.endswith(".pdf"):
         raise HTTPException(status_code=415, detail="Expected a PDF document (.pdf).")
 
     await acquire_semaphore_slot()
     job_dir = make_job_dir()
+    ownership_transferred = False
 
     try:
         content = await read_limited_upload(file)
@@ -1481,7 +2313,15 @@ async def inspect_pdf(file: UploadFile = File(...)):
         in_pdf.write_bytes(content)
         del content
 
-        pages_data = await asyncio.to_thread(_run_inspect_pdf, in_pdf)
+        ownership_transferred = True
+        pages_data = await _run_guarded_pdf_thread(
+            job_dir,
+            _run_inspect_pdf,
+            in_pdf,
+            op_name="PDF inspection",
+            timeout_detail="PDF inspection timed out. Please try again.",
+            cleanup_on_success=True,
+        )
         return JSONResponse({"pages": pages_data})
 
     except HTTPException:
@@ -1490,9 +2330,9 @@ async def inspect_pdf(file: UploadFile = File(...)):
         logger.exception("PDF inspection failed")
         raise HTTPException(status_code=500, detail="PDF inspection failed.")
     finally:
-        if job_dir and job_dir.exists():
-            shutil.rmtree(job_dir, ignore_errors=True)
-        semaphore.release()
+        if not ownership_transferred:
+            cleanup(job_dir)
+            semaphore.release()
 
 
 # ---------------------------------------------------------------------------
@@ -2416,12 +3256,26 @@ def _run_apply_edits(in_pdf: Path, out_pdf: Path, edits_list: List[Dict[str, Any
     try:
         if doc.is_encrypted and not doc.authenticate(""):
             raise HTTPException(status_code=422, detail="This PDF is password-protected.")
+        if len(doc) > MAX_PAGES_EDIT:
+            raise HTTPException(
+                status_code=422,
+                detail=f"PDF exceeds maximum {MAX_PAGES_EDIT} page limit.",
+            )
 
         edits_by_page: Dict[int, List[Dict[str, Any]]] = {}
         for edit in edits_list:
             p = int(edit.get("page", 0))
             if p < 0 or p >= len(doc):
                 raise HTTPException(status_code=422, detail=f"Invalid page index {p}. PDF has {len(doc)} pages.")
+            page_rect = doc[p].rect
+            if (
+                float(abs(page_rect.width)) > MAX_PDF_PAGE_DIM_PT
+                or float(abs(page_rect.height)) > MAX_PDF_PAGE_DIM_PT
+            ):
+                raise HTTPException(
+                    status_code=422,
+                    detail="PDF page dimensions exceed supported limits.",
+                )
             edits_by_page.setdefault(p, []).append(edit)
 
         for page_idx, page_edits in edits_by_page.items():
@@ -2927,10 +3781,13 @@ def _run_apply_edits(in_pdf: Path, out_pdf: Path, edits_list: List[Dict[str, Any
 @app.post("/api/pdf-edit")
 @app.post("/api/apply-pdf-edits")
 async def apply_pdf_edits(
+    request: Request,
     background_tasks: BackgroundTasks,
     file: UploadFile = File(...),
     edits: str = Form(...)
 ):
+    enforce_rate_limit(request, "processing")
+
     lower_filename = (file.filename or "").lower()
     if not lower_filename.endswith(".pdf"):
         raise HTTPException(status_code=415, detail="Expected a PDF document (.pdf).")
@@ -2943,15 +3800,35 @@ async def apply_pdf_edits(
         logger.warning("Rejected invalid edits JSON payload")
         raise HTTPException(status_code=422, detail="Invalid edits JSON payload. Expected a JSON array.")
 
+    if len(edits_list) > MAX_EDIT_OPERATIONS:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Edit operation count exceeds maximum ({MAX_EDIT_OPERATIONS}) per request.",
+        )
+
     await acquire_semaphore_slot()
     job_dir = make_job_dir()
+    ownership_transferred = False
+    worker_succeeded = False
+    cleanup_scheduled = False
 
     try:
         in_pdf = job_dir / "input.pdf"
         out_pdf = job_dir / "output.pdf"
         await write_limited_upload(file, in_pdf, expected_magic="pdf")
 
-        await asyncio.to_thread(_run_apply_edits, in_pdf, out_pdf, edits_list)
+        ownership_transferred = True
+        await _run_guarded_pdf_thread(
+            job_dir,
+            _run_apply_edits,
+            in_pdf,
+            out_pdf,
+            edits_list,
+            op_name="Applying PDF edits",
+            timeout_detail="Applying PDF edits timed out. Please try again.",
+            cleanup_on_success=False,
+        )
+        worker_succeeded = True
 
         if not out_pdf.exists() or out_pdf.stat().st_size == 0:
             raise HTTPException(status_code=500, detail="Edited PDF generation failed.")
@@ -2970,20 +3847,29 @@ async def apply_pdf_edits(
             background=background_tasks,
         )
         background_tasks.add_task(cleanup, job_dir)
+        cleanup_scheduled = True
         return response
 
     except HTTPException:
-        cleanup(job_dir)
+        if worker_succeeded and not cleanup_scheduled:
+            cleanup(job_dir)
         raise
     except Exception:
         logger.exception("Applying PDF edits failed")
-        cleanup(job_dir)
+        if worker_succeeded and not cleanup_scheduled:
+            cleanup(job_dir)
         raise HTTPException(status_code=500, detail="Applying PDF edits failed.")
     finally:
-        semaphore.release()
+        if not ownership_transferred:
+            cleanup(job_dir)
+            semaphore.release()
         gc.collect()
 
 
 if __name__ == "__main__":
     import uvicorn
-    uvicorn.run("app:app", host="0.0.0.0", port=7860, reload=True)
+
+    host = os.environ.get("HOST", "0.0.0.0")
+    port = int(os.environ.get("PORT", "8000"))
+    reload_enabled = _env_bool("UVICORN_RELOAD", False)
+    uvicorn.run("app:app", host=host, port=port, reload=reload_enabled)

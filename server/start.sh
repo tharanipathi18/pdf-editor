@@ -1,4 +1,8 @@
 #!/bin/sh
 set -e
 
-exec uvicorn app:app --host 0.0.0.0 --port "${PORT:-10000}" --workers 1
+HOST="${HOST:-0.0.0.0}"
+PORT="${PORT:-8000}"
+WORKERS="${UVICORN_WORKERS:-1}"
+
+exec uvicorn app:app --host "$HOST" --port "$PORT" --workers "$WORKERS"
