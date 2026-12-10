@@ -2,20 +2,22 @@ import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ArrowLeft, ShieldAlert, Wrench } from 'lucide-react';
 import {
+  getAdminAuthState,
   getCachedSiteConfig,
-  isAdminSession,
   isToolDisabled,
-  subscribeAdminSession,
+  subscribeAdminAuth,
   subscribeSiteConfig,
+  verifyAdminSession,
 } from '../../lib/adminService';
 
 export default function ToolGuard({ toolKey, toolName = '', children }) {
   const [siteConfig, setSiteConfig] = useState(() => getCachedSiteConfig());
-  const [isAdmin, setIsAdmin] = useState(() => isAdminSession());
+  const [isAdmin, setIsAdmin] = useState(() => getAdminAuthState().isAdmin);
 
   useEffect(() => {
     const unsubConfig = subscribeSiteConfig(setSiteConfig);
-    const unsubAdmin = subscribeAdminSession(setIsAdmin);
+    const unsubAdmin = subscribeAdminAuth((authState) => setIsAdmin(Boolean(authState.isAdmin)));
+    verifyAdminSession().catch(() => {});
     return () => {
       unsubConfig();
       unsubAdmin();

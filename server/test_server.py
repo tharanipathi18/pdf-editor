@@ -994,6 +994,113 @@ def test_ppt_to_pdf_endpoint():
     assert semaphore._value == 1
     print("✓ PPT to PDF (.ppt/.pptx) validation, MIME type, CORS header, 504 timeout & temp cleanup OK")
 
+
+def test_generic_error_responses_do_not_leak_exceptions():
+    import logging
+    from unittest.mock import patch
+    from app import JOBS
+
+    secret_marker = "INTERNAL_DB_PATH_SECRET_DO_NOT_LEAK"
+    pdf_bytes = create_sample_pdf()
+    log_messages: list[str] = []
+
+    class CaptureHandler(logging.Handler):
+        def emit(self, record: logging.LogRecord) -> None:
+            log_messages.append(record.getMessage())
+
+    doom_logger = logging.getLogger("doompdf")
+    handler = CaptureHandler()
+    doom_logger.addHandler(handler)
+    try:
+        with TestClient(app, raise_server_exceptions=False) as c:
+            # 1. Inspect PDF unexpected error -> 500 generic detail, detail logged server-side
+            with patch("app._run_inspect_pdf", side_effect=RuntimeError(secret_marker)):
+                res = c.post(
+                    "/api/inspect-pdf",
+                    files={"file": ("sample.pdf", io.BytesIO(pdf_bytes), "application/pdf")},
+                )
+                assert res.status_code == 500
+                assert secret_marker not in res.text
+                assert res.json()["detail"] == "PDF inspection failed."
+
+            # 2. PDF layout unexpected error -> 500 generic detail
+            with patch("app._run_pdf_layout", side_effect=RuntimeError(secret_marker)):
+                res = c.post(
+                    "/api/pdf-layout",
+                    files={"file": ("sample.pdf", io.BytesIO(pdf_bytes), "application/pdf")},
+                    data={"page_num": "1"},
+                )
+                assert res.status_code == 500
+                assert secret_marker not in res.text
+                assert res.json()["detail"] == "PDF layout extraction failed."
+
+            # 3. Apply edits invalid JSON & internal error -> generic 422 / 500
+            bad_json_res = c.post(
+                "/api/pdf-edit",
+                files={"file": ("sample.pdf", io.BytesIO(pdf_bytes), "application/pdf")},
+                data={"edits": f"{secret_marker}_not_json"},
+            )
+            assert bad_json_res.status_code == 422
+            assert secret_marker not in bad_json_res.text
+
+            with patch("app._run_apply_edits", side_effect=RuntimeError(secret_marker)):
+                res = c.post(
+                    "/api/pdf-edit",
+                    files={"file": ("sample.pdf", io.BytesIO(pdf_bytes), "application/pdf")},
+                    data={"edits": "[]"},
+                )
+                assert res.status_code == 500
+                assert secret_marker not in res.text
+                assert res.json()["detail"] == "Applying PDF edits failed."
+
+            # 4. PPT timeout & internal error -> generic 504 / 500
+            with patch("app._find_soffice_path", return_value="soffice"):
+                with patch("app._run_soffice_convert", side_effect=TimeoutError(secret_marker)):
+                    to_res = c.post(
+                        "/api/ppt-to-pdf",
+                        files={"file": ("deck.pptx", io.BytesIO(b"PK\x03\x04pptx"), "application/vnd.openxmlformats-officedocument.presentationml.presentation")},
+                    )
+                    assert to_res.status_code == 504
+                    assert secret_marker not in to_res.text
+
+                with patch("app._run_soffice_convert", side_effect=RuntimeError(secret_marker)):
+                    err_res = c.post(
+                        "/api/ppt-to-pdf",
+                        files={"file": ("deck.pptx", io.BytesIO(b"PK\x03\x04pptx"), "application/vnd.openxmlformats-officedocument.presentationml.presentation")},
+                    )
+                    assert err_res.status_code == 500
+                    assert secret_marker not in err_res.text
+
+            # 5. Async job error stored & returned as generic message
+            import time
+            with patch("app._run_pdf2docx_convert", side_effect=RuntimeError(secret_marker)):
+                q_res = c.post(
+                    "/api/pdf-to-word",
+                    files={"file": ("doc.pdf", io.BytesIO(pdf_bytes), "application/pdf")},
+                )
+                assert q_res.status_code == 202
+                jid = q_res.json()["job_id"]
+                status_payload = None
+                for _ in range(40):
+                    s_res = c.get(f"/api/jobs/{jid}")
+                    status_payload = s_res.json()
+                    if status_payload["status"] != "processing":
+                        break
+                    time.sleep(0.05)
+                assert status_payload is not None and status_payload["status"] == "error"
+                assert secret_marker not in str(status_payload.get("error", ""))
+                dl_err = c.get(f"/api/jobs/{jid}/download")
+                assert dl_err.status_code == 500
+                assert secret_marker not in dl_err.text
+                JOBS.pop(jid, None)
+
+        assert any("failed" in m.lower() or "rejected" in m.lower() for m in log_messages)
+    finally:
+        doom_logger.removeHandler(handler)
+
+    print("✓ Generic server error responses & exception suppression OK")
+
+
 if __name__ == "__main__":
     test_health_endpoint()
     test_magic_bytes_validation_mismatch()
@@ -1010,4 +1117,5 @@ if __name__ == "__main__":
     test_cors_content_disposition_doc_validation_and_pdf2docx_layout()
     test_rotated_inline_edit_and_added_text_defaults()
     test_ppt_to_pdf_endpoint()
+    test_generic_error_responses_do_not_leak_exceptions()
     print("\nALL SERVER TESTS PASSED PERFECTLY!")

@@ -20,25 +20,27 @@ import {
 } from 'lucide-react';
 import {
   getAdSlots,
+  getAdminAuthState,
   getAnalyticsEvents,
   getCachedSiteConfig,
   getSiteConfig,
   getSupabaseSyncStatus,
-  isAdminSession,
   isSupabaseConnected,
   normalizeBackendUrl,
   normalizeToolKey,
   SERVER_ENGINE_TOOLS,
-  setAdminSession,
+  signInAdmin,
+  signOutAdmin,
+  subscribeAdminAuth,
   subscribeSupabaseSyncStatus,
   updateAdSlot,
   updateSiteConfig,
   uploadAdBanner,
+  verifyAdminSession,
 } from '../lib/adminService';
 import { TOOLS_REGISTRY } from '../config/toolsRegistry';
 import ToolIcon from '../components/common/ToolIcon';
 
-const ADMIN_PASSCODE = import.meta.env.VITE_ADMIN_PASSWORD || 'doomadmin2026';
 const MONTHLY_SERVER_QUOTA = 2000;
 
 const TIMEFRAMES = [
@@ -80,9 +82,12 @@ function escapeCsvCell(value) {
 }
 
 export default function AdminPanel() {
-  const [isAuthed, setIsAuthed] = useState(() => isAdminSession());
-  const [passcode, setPasscode] = useState('');
-  const [showPasscode, setShowPasscode] = useState(false);
+  const [authState, setAuthState] = useState(() => getAdminAuthState());
+  const isAuthed = authState.isAdmin;
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const [isSigningIn, setIsSigningIn] = useState(false);
   const [authError, setAuthError] = useState('');
 
   const [activeTab, setActiveTab] = useState('analytics');
@@ -140,7 +145,12 @@ export default function AdminPanel() {
 
   useEffect(() => {
     const unsubscribeSync = subscribeSupabaseSyncStatus(setSyncStatus);
-    return unsubscribeSync;
+    const unsubscribeAuth = subscribeAdminAuth(setAuthState);
+    verifyAdminSession().catch(() => {});
+    return () => {
+      unsubscribeSync();
+      unsubscribeAuth();
+    };
   }, []);
 
   useEffect(() => {
@@ -151,21 +161,25 @@ export default function AdminPanel() {
     return () => clearTimeout(t);
   }, [isAuthed, loadDashboardData]);
 
-  const handleLogin = (e) => {
+  const handleLogin = async (e) => {
     e.preventDefault();
-    if (passcode === ADMIN_PASSCODE) {
-      setAuthError('');
-      setIsAuthed(true);
-      setAdminSession(true);
-    } else {
-      setAuthError('Invalid admin passcode.');
+    setAuthError('');
+    setIsSigningIn(true);
+    try {
+      await signInAdmin({ email, password });
+      setPassword('');
+    } catch (err) {
+      setAuthError(err?.message || 'Administrator sign-in failed.');
+    } finally {
+      setIsSigningIn(false);
     }
   };
 
-  const handleLogout = () => {
-    setAdminSession(false);
-    setIsAuthed(false);
-    setPasscode('');
+  const handleLogout = async () => {
+    await signOutAdmin();
+    setEmail('');
+    setPassword('');
+    setEvents([]);
   };
 
   // ---------------- Analytics Computations ----------------
@@ -401,10 +415,10 @@ export default function AdminPanel() {
     try {
       await updateAdSlot(slot.slot_key, {
         enabled: slot.enabled,
-        ad_type: slot.ad_type,
+        ad_type: slot.ad_type === 'text' ? 'text' : 'banner',
         image_url: slot.image_url,
         link_url: slot.link_url,
-        script_code: slot.script_code,
+        text_ad: slot.text_ad,
       });
       setSlotSaveState((prev) => ({ ...prev, [slot.slot_key]: 'saved' }));
       setTimeout(() => {
@@ -521,8 +535,10 @@ export default function AdminPanel() {
     }
   };
 
-  // ---------------- Passcode Login View ----------------
+  // ---------------- Authenticated Admin Login View ----------------
   if (!isAuthed) {
+    const supabaseReady = isSupabaseConnected();
+
     return (
       <div className="flex-1 flex items-center justify-center px-4 py-12">
         <div className="w-full max-w-md rounded-[18px] bg-[var(--bg-surface)] border border-[var(--border-subtle)] p-6 sm:p-8 space-y-6">
@@ -535,43 +551,94 @@ export default function AdminPanel() {
                 Admin <span className="text-[var(--accent-red)]">Access</span>
               </h1>
               <p className="text-xs text-[var(--text-secondary)]">
-                Enter passcode to manage analytics, ads, and servers.
+                Sign in with your Supabase administrator account.
               </p>
             </div>
           </div>
 
-          <form onSubmit={handleLogin} className="space-y-4">
-            <div className="relative">
-              <input
-                type={showPasscode ? 'text' : 'password'}
-                value={passcode}
-                onChange={(e) => setPasscode(e.target.value)}
-                placeholder="Enter admin passcode..."
-                autoFocus
-                aria-label="Admin passcode"
-                className="w-full h-12 pl-4 pr-11 rounded-[14px] bg-[var(--bg-primary)] border border-[var(--border-subtle)] text-sm text-[var(--text-primary)] placeholder-[var(--text-secondary)] focus:outline-none focus:border-[var(--accent-red)]"
-              />
-              <button
-                type="button"
-                onClick={() => setShowPasscode((v) => !v)}
-                aria-label={showPasscode ? 'Hide passcode' : 'Show passcode'}
-                className="absolute right-3 top-1/2 -translate-y-1/2 text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer p-1"
-              >
-                {showPasscode ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-              </button>
+          {!authState.checked && supabaseReady ? (
+            <div className="py-6 text-center text-xs text-[var(--text-secondary)]">
+              Verifying administrator session...
             </div>
+          ) : (
+            <form onSubmit={handleLogin} className="space-y-4">
+              {!supabaseReady && (
+                <div
+                  role="alert"
+                  className="rounded-[12px] border border-[var(--accent-red)]/55 bg-[var(--accent-red)]/10 p-3 text-xs text-[var(--accent-red)] space-y-1"
+                >
+                  <p className="font-semibold">Supabase Auth Not Configured</p>
+                  <p className="opacity-90">
+                    Set VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY and assign{' '}
+                    <code className="font-mono">app_metadata.role = &apos;admin&apos;</code> in
+                    Supabase Auth. Unauthenticated admin access is disabled.
+                  </p>
+                </div>
+              )}
 
-            {authError && (
-              <p className="text-xs font-semibold text-[var(--accent-red)]">{authError}</p>
-            )}
+              <div className="space-y-1">
+                <label
+                  htmlFor="admin-email"
+                  className="font-mono text-[10px] uppercase tracking-wider text-[var(--text-secondary)] block"
+                >
+                  Admin Email
+                </label>
+                <input
+                  id="admin-email"
+                  type="email"
+                  autoComplete="email"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder="admin@yourdomain.com"
+                  disabled={!supabaseReady || isSigningIn}
+                  required
+                  className="w-full h-12 px-4 rounded-[14px] bg-[var(--bg-primary)] border border-[var(--border-subtle)] text-sm text-[var(--text-primary)] placeholder-[var(--text-secondary)] focus:outline-none focus:border-[var(--accent-red)] disabled:opacity-60"
+                />
+              </div>
 
-            <button
-              type="submit"
-              className="w-full py-3.5 px-5 rounded-[14px] bg-[var(--accent-red)] hover:bg-[var(--accent-red-hover)] text-[var(--accent-text)] font-display font-bold text-sm transition-all duration-150 active:scale-[0.97] cursor-pointer"
-            >
-              Unlock Control Panel
-            </button>
-          </form>
+              <div className="space-y-1">
+                <label
+                  htmlFor="admin-password"
+                  className="font-mono text-[10px] uppercase tracking-wider text-[var(--text-secondary)] block"
+                >
+                  Password
+                </label>
+                <div className="relative">
+                  <input
+                    id="admin-password"
+                    type={showPassword ? 'text' : 'password'}
+                    autoComplete="current-password"
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    placeholder="Enter password..."
+                    disabled={!supabaseReady || isSigningIn}
+                    required
+                    className="w-full h-12 pl-4 pr-11 rounded-[14px] bg-[var(--bg-primary)] border border-[var(--border-subtle)] text-sm text-[var(--text-primary)] placeholder-[var(--text-secondary)] focus:outline-none focus:border-[var(--accent-red)] disabled:opacity-60"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword((v) => !v)}
+                    aria-label={showPassword ? 'Hide password' : 'Show password'}
+                    className="absolute right-3 top-1/2 -translate-y-1/2 text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer p-1"
+                  >
+                    {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                </div>
+              </div>
+
+              {authError && (
+                <p className="text-xs font-semibold text-[var(--accent-red)]">{authError}</p>
+              )}
+
+              <button
+                type="submit"
+                disabled={!supabaseReady || isSigningIn}
+                className="w-full py-3.5 px-5 rounded-[14px] bg-[var(--accent-red)] hover:bg-[var(--accent-red-hover)] text-[var(--accent-text)] font-display font-bold text-sm transition-all duration-150 active:scale-[0.97] cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
+              >
+                {isSigningIn ? 'Signing in...' : 'Sign In to Control Panel'}
+              </button>
+            </form>
+          )}
         </div>
       </div>
     );
@@ -1032,18 +1099,97 @@ export default function AdminPanel() {
                   </button>
                   <button
                     type="button"
-                    onClick={() => updateLocalSlotField(slot.slot_key, { ad_type: 'script' })}
+                    onClick={() => updateLocalSlotField(slot.slot_key, { ad_type: 'text' })}
                     className={`py-2 px-3 rounded-[10px] text-xs font-semibold transition-colors cursor-pointer ${
-                      slot.ad_type === 'script'
+                      slot.ad_type === 'text'
                         ? 'bg-[var(--bg-surface-hover)] text-[var(--text-primary)]'
                         : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                     }`}
                   >
-                    AdSense / HTML Script
+                    Text Advertisement
                   </button>
                 </div>
 
-                {slot.ad_type === 'banner' ? (
+                {slot.ad_type === 'unsupported_legacy' && (
+                  <p className="text-[11px] font-medium text-[var(--accent-red)]">
+                    Legacy HTML/script ad disabled for security. Choose Image Banner or Text Advertisement and save.
+                  </p>
+                )}
+
+                {slot.ad_type === 'text' ? (
+                  <div className="space-y-3">
+                    <div className="space-y-1">
+                      <label className="font-mono text-[10px] uppercase tracking-wider text-[var(--text-secondary)] block">
+                        Headline
+                      </label>
+                      <input
+                        type="text"
+                        maxLength={120}
+                        value={slot.text_ad?.headline || ''}
+                        onChange={(e) =>
+                          updateLocalSlotField(slot.slot_key, {
+                            text_ad: { ...(slot.text_ad || {}), headline: e.target.value },
+                          })
+                        }
+                        placeholder="Sponsored promotion headline"
+                        className="w-full h-10 px-3.5 rounded-[14px] bg-[var(--bg-primary)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)] placeholder-[var(--text-secondary)] focus:outline-none focus:border-[var(--accent-red)]"
+                      />
+                    </div>
+
+                    <div className="space-y-1">
+                      <label className="font-mono text-[10px] uppercase tracking-wider text-[var(--text-secondary)] block">
+                        Body Copy
+                      </label>
+                      <textarea
+                        rows={3}
+                        maxLength={280}
+                        value={slot.text_ad?.body || ''}
+                        onChange={(e) =>
+                          updateLocalSlotField(slot.slot_key, {
+                            text_ad: { ...(slot.text_ad || {}), body: e.target.value },
+                          })
+                        }
+                        placeholder="Short plain-text description (no HTML or scripts)"
+                        className="w-full p-3 rounded-[14px] bg-[var(--bg-primary)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)] placeholder-[var(--text-secondary)] focus:outline-none focus:border-[var(--accent-red)]"
+                      />
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div className="space-y-1">
+                        <label className="font-mono text-[10px] uppercase tracking-wider text-[var(--text-secondary)] block">
+                          Button Label (Optional)
+                        </label>
+                        <input
+                          type="text"
+                          maxLength={40}
+                          value={slot.text_ad?.cta || ''}
+                          onChange={(e) =>
+                            updateLocalSlotField(slot.slot_key, {
+                              text_ad: { ...(slot.text_ad || {}), cta: e.target.value },
+                            })
+                          }
+                          placeholder="Learn more"
+                          className="w-full h-10 px-3.5 rounded-[14px] bg-[var(--bg-primary)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)] placeholder-[var(--text-secondary)] focus:outline-none focus:border-[var(--accent-red)]"
+                        />
+                      </div>
+
+                      <div className="space-y-1">
+                        <label className="font-mono text-[10px] uppercase tracking-wider text-[var(--text-secondary)] block">
+                          Destination URL
+                        </label>
+                        <input
+                          type="url"
+                          value={slot.link_url}
+                          onChange={(e) =>
+                            updateLocalSlotField(slot.slot_key, { link_url: e.target.value })
+                          }
+                          placeholder="https://example.com"
+                          className="w-full h-10 px-3.5 rounded-[14px] bg-[var(--bg-primary)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)] placeholder-[var(--text-secondary)] focus:outline-none focus:border-[var(--accent-red)]"
+                        />
+                      </div>
+                    </div>
+                  </div>
+                ) : (
                   <div className="space-y-3">
                     <div className="flex flex-wrap items-center gap-3">
                       <label className="px-3.5 py-2 rounded-[14px] bg-[var(--bg-surface-hover)] border border-[var(--border-subtle)] hover:border-[var(--accent-red)] text-xs font-semibold text-[var(--text-primary)] inline-flex items-center gap-2 cursor-pointer transition-colors">
@@ -1053,7 +1199,7 @@ export default function AdminPanel() {
                         </span>
                         <input
                           type="file"
-                          accept="image/*"
+                          accept=".png,.jpg,.jpeg,.webp,.gif,.avif,image/png,image/jpeg,image/webp,image/gif,image/avif"
                           className="hidden"
                           onChange={(e) => {
                             const f = e.target.files?.[0];
@@ -1114,21 +1260,6 @@ export default function AdminPanel() {
                         className="w-full h-10 px-3.5 rounded-[14px] bg-[var(--bg-primary)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)] placeholder-[var(--text-secondary)] focus:outline-none focus:border-[var(--accent-red)]"
                       />
                     </div>
-                  </div>
-                ) : (
-                  <div className="space-y-1.5">
-                    <label className="font-mono text-[10px] uppercase tracking-wider text-[var(--text-secondary)] block">
-                      AdSense / HTML Script Code
-                    </label>
-                    <textarea
-                      rows={4}
-                      value={slot.script_code}
-                      onChange={(e) =>
-                        updateLocalSlotField(slot.slot_key, { script_code: e.target.value })
-                      }
-                      placeholder="<ins class='adsbygoogle' ...></ins><script>...</script>"
-                      className="w-full p-3 rounded-[14px] bg-[var(--bg-primary)] border border-[var(--border-subtle)] font-mono text-xs text-[var(--text-primary)] placeholder-[var(--text-secondary)] focus:outline-none focus:border-[var(--accent-red)]"
-                    />
                   </div>
                 )}
 

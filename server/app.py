@@ -44,6 +44,7 @@ logging.basicConfig(
 logger = logging.getLogger("doompdf")
 
 from fastapi import BackgroundTasks, FastAPI, File, Form, HTTPException, UploadFile
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 
@@ -95,12 +96,23 @@ async def gc_after_request(request: Any, call_next: Any) -> Any:
 
 
 @app.exception_handler(Exception)
-async def global_exception_handler(_request: Any, exc: Exception) -> JSONResponse:
-    """Return JSON 500 with explicit CORS header so browser errors never look like Failed to fetch."""
-    logger.exception("Unhandled server exception: %s", exc)
+async def global_exception_handler(_request: Any, _exc: Exception) -> JSONResponse:
+    """Return generic JSON 500 with explicit CORS header while logging details server-side."""
+    logger.exception("Unhandled server exception")
     return JSONResponse(
         status_code=500,
-        content={"detail": f"Internal server error: {str(exc)}"},
+        content={"detail": "An internal server error occurred. Please try again."},
+        headers={"Access-Control-Allow-Origin": "*"},
+    )
+
+
+@app.exception_handler(RequestValidationError)
+async def validation_exception_handler(_request: Any, exc: RequestValidationError) -> JSONResponse:
+    """Return generic 422 without reflecting raw request inputs back to clients."""
+    logger.warning("Request validation error (%d issues)", len(exc.errors()))
+    return JSONResponse(
+        status_code=422,
+        content={"detail": "Invalid request payload."},
         headers={"Access-Control-Allow-Origin": "*"},
     )
 
@@ -715,13 +727,21 @@ def _word_to_pdf_job(job_id: str, soffice_path: str, job_dir: Path, in_path: Pat
                 JOBS[job_id]["status"] = "done"
                 JOBS[job_id]["output_path"] = out_pdf_path
                 JOBS[job_id]["finished_at"] = time.time()
-    except Exception as exc:
+    except TimeoutError:
+        logger.exception("Word-to-PDF job %s timed out", job_id)
+        cleanup(job_dir)
+        with JOBS_LOCK:
+            if job_id in JOBS:
+                JOBS[job_id]["status"] = "error"
+                JOBS[job_id]["error"] = "Word to PDF conversion timed out. Please try again."
+                JOBS[job_id]["finished_at"] = time.time()
+    except Exception:
         logger.exception("Word-to-PDF job %s failed", job_id)
         cleanup(job_dir)
         with JOBS_LOCK:
             if job_id in JOBS:
                 JOBS[job_id]["status"] = "error"
-                JOBS[job_id]["error"] = str(exc)
+                JOBS[job_id]["error"] = "Word to PDF conversion failed. Please verify the file and try again."
                 JOBS[job_id]["finished_at"] = time.time()
 
 
@@ -774,11 +794,17 @@ async def convert_word_to_pdf(
             in_path,
         )
         return JSONResponse(status_code=202, content={"job_id": job_id, "status": "processing"})
-    except Exception as exc:
+    except HTTPException:
         cleanup(job_dir)
         with JOBS_LOCK:
             JOBS.pop(job_id, None)
-        raise HTTPException(status_code=500, detail=f"Failed to queue Word to PDF conversion: {str(exc)}")
+        raise
+    except Exception:
+        logger.exception("Failed to queue Word-to-PDF conversion job=%s", job_id)
+        cleanup(job_dir)
+        with JOBS_LOCK:
+            JOBS.pop(job_id, None)
+        raise HTTPException(status_code=500, detail="Failed to queue Word to PDF conversion.")
 
 
 # ---------------------------------------------------------------------------
@@ -832,13 +858,14 @@ async def convert_ppt_to_pdf(
     except HTTPException:
         cleanup(job_dir)
         raise
-    except TimeoutError as exc:
+    except TimeoutError:
+        logger.warning("PPT-to-PDF conversion timed out")
         cleanup(job_dir)
-        raise HTTPException(status_code=504, detail=str(exc))
-    except Exception as exc:
+        raise HTTPException(status_code=504, detail="PowerPoint to PDF conversion timed out. Please try again.")
+    except Exception:
         logger.exception("PPT-to-PDF conversion failed")
         cleanup(job_dir)
-        raise HTTPException(status_code=500, detail=f"PowerPoint to PDF conversion failed: {str(exc)}")
+        raise HTTPException(status_code=500, detail="PowerPoint to PDF conversion failed.")
     finally:
         gc.collect()
 
@@ -932,13 +959,21 @@ def _pdf_to_word_job(job_id: str, job_dir: Path, in_pdf: Path, out_docx: Path, m
                 JOBS[job_id]["status"] = "done"
                 JOBS[job_id]["output_path"] = out_docx
                 JOBS[job_id]["finished_at"] = time.time()
-    except Exception as exc:
+    except TimeoutError:
+        logger.exception("PDF-to-Word job %s timed out", job_id)
+        cleanup(job_dir)
+        with JOBS_LOCK:
+            if job_id in JOBS:
+                JOBS[job_id]["status"] = "error"
+                JOBS[job_id]["error"] = "PDF to Word conversion timed out. Please try again."
+                JOBS[job_id]["finished_at"] = time.time()
+    except Exception:
         logger.exception("PDF-to-Word job %s failed", job_id)
         cleanup(job_dir)
         with JOBS_LOCK:
             if job_id in JOBS:
                 JOBS[job_id]["status"] = "error"
-                JOBS[job_id]["error"] = str(exc)
+                JOBS[job_id]["error"] = "PDF to Word conversion failed. Please verify the file and try again."
                 JOBS[job_id]["finished_at"] = time.time()
     finally:
         gc.collect()
@@ -1000,11 +1035,12 @@ async def convert_pdf_to_word(
         with JOBS_LOCK:
             JOBS.pop(job_id, None)
         raise
-    except Exception as exc:
+    except Exception:
+        logger.exception("Failed to queue PDF-to-Word conversion job=%s", job_id)
         cleanup(job_dir)
         with JOBS_LOCK:
             JOBS.pop(job_id, None)
-        raise HTTPException(status_code=500, detail=f"Failed to queue PDF to Word conversion: {str(exc)}")
+        raise HTTPException(status_code=500, detail="Failed to queue PDF to Word conversion.")
 
 
 # ---------------------------------------------------------------------------
@@ -1356,8 +1392,9 @@ async def get_pdf_layout(
 
     except HTTPException:
         raise
-    except Exception as exc:
-        raise HTTPException(status_code=500, detail=f"PDF layout extraction failed: {str(exc)}")
+    except Exception:
+        logger.exception("PDF layout extraction failed")
+        raise HTTPException(status_code=500, detail="PDF layout extraction failed.")
     finally:
         cleanup(job_dir)
         semaphore.release()
@@ -1449,8 +1486,9 @@ async def inspect_pdf(file: UploadFile = File(...)):
 
     except HTTPException:
         raise
-    except Exception as exc:
-        raise HTTPException(status_code=500, detail=f"PDF inspection failed: {str(exc)}")
+    except Exception:
+        logger.exception("PDF inspection failed")
+        raise HTTPException(status_code=500, detail="PDF inspection failed.")
     finally:
         if job_dir and job_dir.exists():
             shutil.rmtree(job_dir, ignore_errors=True)
@@ -2901,8 +2939,9 @@ async def apply_pdf_edits(
         edits_list = json.loads(edits)
         if not isinstance(edits_list, list):
             raise ValueError("Edits payload must be a JSON array.")
-    except Exception as exc:
-        raise HTTPException(status_code=422, detail=f"Invalid edits JSON payload: {str(exc)}")
+    except Exception:
+        logger.warning("Rejected invalid edits JSON payload")
+        raise HTTPException(status_code=422, detail="Invalid edits JSON payload. Expected a JSON array.")
 
     await acquire_semaphore_slot()
     job_dir = make_job_dir()
@@ -2936,9 +2975,10 @@ async def apply_pdf_edits(
     except HTTPException:
         cleanup(job_dir)
         raise
-    except Exception as exc:
+    except Exception:
+        logger.exception("Applying PDF edits failed")
         cleanup(job_dir)
-        raise HTTPException(status_code=500, detail=f"Applying PDF edits failed: {str(exc)}")
+        raise HTTPException(status_code=500, detail="Applying PDF edits failed.")
     finally:
         semaphore.release()
         gc.collect()

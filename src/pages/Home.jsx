@@ -4,11 +4,12 @@ import { CATEGORIES, TOOLS_REGISTRY, getToolsByCategory } from '../config/toolsR
 import ToolCard from '../components/common/ToolCard';
 import AdSlot from '../components/AdSlot';
 import {
+  getAdminAuthState,
   getCachedSiteConfig,
-  isAdminSession,
   isToolDisabled,
-  subscribeAdminSession,
+  subscribeAdminAuth,
   subscribeSiteConfig,
+  verifyAdminSession,
 } from '../lib/adminService';
 
 const HOW_IT_WORKS = [
@@ -36,12 +37,13 @@ export default function Home() {
   const [activeCategory, setActiveCategory] = useState('All');
   const [searchQuery, setSearchQuery] = useState('');
   const [siteConfig, setSiteConfig] = useState(() => getCachedSiteConfig());
-  const [isAdmin, setIsAdmin] = useState(() => isAdminSession());
+  const [isAdmin, setIsAdmin] = useState(() => getAdminAuthState().isAdmin);
   const searchInputRef = useRef(null);
 
   useEffect(() => {
     const unsubConfig = subscribeSiteConfig(setSiteConfig);
-    const unsubAdmin = subscribeAdminSession(setIsAdmin);
+    const unsubAdmin = subscribeAdminAuth((authState) => setIsAdmin(Boolean(authState.isAdmin)));
+    verifyAdminSession().catch(() => {});
     return () => {
       unsubConfig();
       unsubAdmin();

@@ -42,7 +42,16 @@ const SITE_CONFIG_STORAGE_KEY = 'doom_admin_site_config';
 const AD_SLOTS_STORAGE_KEY = 'doom_admin_ad_slots';
 const TELEMETRY_STORAGE_KEY = 'doom_admin_telemetry_events';
 const SESSION_STORAGE_KEY = 'doom_anon_session_id';
-export const ADMIN_AUTH_KEY = 'doom_admin_authenticated';
+
+const ALLOWED_BANNER_MIME_TYPES = new Set([
+  'image/png',
+  'image/jpeg',
+  'image/webp',
+  'image/gif',
+  'image/avif',
+]);
+const ALLOWED_BANNER_EXTENSIONS = new Set(['png', 'jpg', 'jpeg', 'webp', 'gif', 'avif']);
+const MAX_BANNER_UPLOAD_BYTES = 5 * 1024 * 1024;
 
 export function normalizeBackendUrl(rawUrl) {
   const cleaned = String(rawUrl || '').trim().replace(/\/+$/, '');
@@ -82,7 +91,7 @@ function buildDefaultAdSlots() {
     ad_type: 'banner',
     image_url: '',
     link_url: '',
-    script_code: '',
+    text_ad: { headline: '', body: '', cta: '' },
     impressions: 0,
     clicks: 0,
   }));
@@ -93,10 +102,15 @@ let cachedSiteConfig = isSupabaseConnected()
   : normalizeSiteConfig(readLocalJson(SITE_CONFIG_STORAGE_KEY));
 let cachedAdSlots = normalizeAdSlotsList(readLocalJson(AD_SLOTS_STORAGE_KEY));
 let lastSupabaseSyncError = null;
+let cachedAdminAuthState = {
+  checked: !isSupabaseConnected(),
+  isAdmin: false,
+  user: null,
+};
 
 const siteConfigListeners = new Set();
 const adSlotsListeners = new Set();
-const adminSessionListeners = new Set();
+const adminAuthListeners = new Set();
 const syncStatusListeners = new Set();
 
 function readLocalJson(key) {
@@ -165,6 +179,56 @@ function normalizeSiteConfig(raw) {
   return merged;
 }
 
+export function sanitizeHttpUrl(rawUrl) {
+  const cleaned = String(rawUrl || '').trim();
+  if (!cleaned) return '';
+  try {
+    const parsed = new URL(cleaned);
+    if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+      return parsed.toString();
+    }
+  } catch {
+    // Reject malformed or dangerous URL schemes (e.g. javascript:, data:)
+  }
+  return '';
+}
+
+function parseStructuredTextAd(rawValue) {
+  if (!rawValue || typeof rawValue !== 'string') {
+    return { headline: '', body: '', cta: '' };
+  }
+  const trimmed = rawValue.trim();
+  if (!trimmed.startsWith('{')) {
+    // Ignore legacy raw HTML/script payloads rather than executing or parsing markup
+    return { headline: '', body: '', cta: '' };
+  }
+  try {
+    const parsed = JSON.parse(trimmed);
+    if (!parsed || typeof parsed !== 'object' || parsed.format !== 'text_v1') {
+      return { headline: '', body: '', cta: '' };
+    }
+    return {
+      headline: String(parsed.headline || '').trim().slice(0, 120),
+      body: String(parsed.body || '').trim().slice(0, 280),
+      cta: String(parsed.cta || '').trim().slice(0, 40),
+    };
+  } catch {
+    return { headline: '', body: '', cta: '' };
+  }
+}
+
+function serializeStructuredTextAd(textAd) {
+  const headline = String(textAd?.headline || '').trim().slice(0, 120);
+  const body = String(textAd?.body || '').trim().slice(0, 280);
+  const cta = String(textAd?.cta || '').trim().slice(0, 40);
+  return JSON.stringify({
+    format: 'text_v1',
+    headline,
+    body,
+    cta,
+  });
+}
+
 function normalizeAdSlotsList(rawList) {
   const byKey = new Map();
   if (Array.isArray(rawList)) {
@@ -177,17 +241,22 @@ function normalizeAdSlotsList(rawList) {
   return buildDefaultAdSlots().map((def) => {
     const existing = byKey.get(def.slot_key);
     if (!existing) return def;
+    const textAd = parseStructuredTextAd(existing.script_code);
+    const normalizedType =
+      existing.ad_type === 'text'
+        ? 'text'
+        : existing.ad_type === 'banner'
+          ? 'banner'
+          : 'unsupported_legacy';
     return {
-      ...def,
-      ...existing,
       slot_key: def.slot_key,
       label: def.label,
       placement: def.placement,
       enabled: Boolean(existing.enabled),
-      ad_type: existing.ad_type === 'script' ? 'script' : 'banner',
-      image_url: existing.image_url || '',
-      link_url: existing.link_url || '',
-      script_code: existing.script_code || '',
+      ad_type: normalizedType,
+      image_url: sanitizeHttpUrl(existing.image_url),
+      link_url: sanitizeHttpUrl(existing.link_url),
+      text_ad: textAd,
       impressions: Number(existing.impressions) || 0,
       clicks: Number(existing.clicks) || 0,
     };
@@ -253,43 +322,135 @@ export function subscribeAdSlots(callback) {
 }
 
 /**
- * Return true when an admin session flag is active in sessionStorage.
+ * Verify admin privileges using Supabase server-controlled app_metadata claims.
  */
-export function isAdminSession() {
-  if (typeof sessionStorage === 'undefined') return false;
-  try {
-    const flag = sessionStorage.getItem(ADMIN_AUTH_KEY);
-    return flag === '1' || flag === 'true';
-  } catch {
-    return false;
-  }
+export function isAdminUser(user) {
+  if (!user || typeof user !== 'object') return false;
+  const appMeta = user.app_metadata;
+  if (!appMeta || typeof appMeta !== 'object') return false;
+  if (appMeta.role === 'admin' || appMeta.is_admin === true) return true;
+  if (Array.isArray(appMeta.roles) && appMeta.roles.includes('admin')) return true;
+  return false;
 }
 
-export function setAdminSession(authenticated) {
-  const enabled = Boolean(authenticated);
-  if (typeof sessionStorage !== 'undefined') {
+function updateAdminAuthState(nextState) {
+  cachedAdminAuthState = {
+    checked: Boolean(nextState.checked),
+    isAdmin: Boolean(nextState.isAdmin),
+    user: nextState.user || null,
+  };
+  adminAuthListeners.forEach((cb) => {
     try {
-      if (enabled) {
-        sessionStorage.setItem(ADMIN_AUTH_KEY, '1');
-      } else {
-        sessionStorage.removeItem(ADMIN_AUTH_KEY);
-      }
-    } catch {
-      // Ignore sessionStorage access restrictions
-    }
-  }
-  adminSessionListeners.forEach((cb) => {
-    try {
-      cb(enabled);
+      cb(cachedAdminAuthState);
     } catch {
       // Ignore subscriber errors
     }
   });
 }
 
-export function subscribeAdminSession(callback) {
-  adminSessionListeners.add(callback);
-  return () => adminSessionListeners.delete(callback);
+export function getAdminAuthState() {
+  return cachedAdminAuthState;
+}
+
+export function subscribeAdminAuth(callback) {
+  adminAuthListeners.add(callback);
+  return () => adminAuthListeners.delete(callback);
+}
+
+/**
+ * Validate the current session against Supabase Auth server (never trusts client storage flags).
+ */
+export async function verifyAdminSession() {
+  if (!isSupabaseConnected()) {
+    const unconfigured = { checked: true, isAdmin: false, user: null };
+    updateAdminAuthState(unconfigured);
+    return unconfigured;
+  }
+
+  try {
+    const { data, error } = await supabase.auth.getUser();
+    const user = !error ? data?.user : null;
+    const isAdmin = Boolean(user && isAdminUser(user));
+    const verified = { checked: true, isAdmin, user: isAdmin ? user : null };
+    updateAdminAuthState(verified);
+    return verified;
+  } catch {
+    const failed = { checked: true, isAdmin: false, user: null };
+    updateAdminAuthState(failed);
+    return failed;
+  }
+}
+
+export async function signInAdmin({ email, password }) {
+  if (!isSupabaseConnected()) {
+    throw new Error(
+      'Supabase Auth is required. Configure VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY.'
+    );
+  }
+  const cleanEmail = String(email || '').trim();
+  const rawPassword = String(password || '');
+  if (!cleanEmail || !rawPassword) {
+    throw new Error('Email and password are required.');
+  }
+
+  const { data, error } = await supabase.auth.signInWithPassword({
+    email: cleanEmail,
+    password: rawPassword,
+  });
+  if (error) {
+    throw new Error(error.message || 'Authentication failed.');
+  }
+
+  const { data: userData, error: userErr } = await supabase.auth.getUser();
+  const verifiedUser = userData?.user || data?.user || null;
+  if (userErr || !verifiedUser || !isAdminUser(verifiedUser)) {
+    await supabase.auth.signOut().catch(() => {});
+    updateAdminAuthState({ checked: true, isAdmin: false, user: null });
+    throw new Error(
+      "Access denied: Account lacks server-assigned admin role (app_metadata.role = 'admin')."
+    );
+  }
+
+  const authState = { checked: true, isAdmin: true, user: verifiedUser };
+  updateAdminAuthState(authState);
+  return authState;
+}
+
+export async function signOutAdmin() {
+  if (isSupabaseConnected()) {
+    await supabase.auth.signOut().catch(() => {});
+  }
+  updateAdminAuthState({ checked: true, isAdmin: false, user: null });
+}
+
+async function requireVerifiedAdmin() {
+  if (!isSupabaseConnected()) {
+    throw new Error(
+      'Supabase Auth is not configured. Admin operations are disabled in unauthenticated mode.'
+    );
+  }
+  const { data, error } = await supabase.auth.getUser();
+  if (error || !data?.user) {
+    updateAdminAuthState({ checked: true, isAdmin: false, user: null });
+    throw new Error('Authentication required. Please sign in as an administrator.');
+  }
+  if (!isAdminUser(data.user)) {
+    updateAdminAuthState({ checked: true, isAdmin: false, user: null });
+    throw new Error('Forbidden: Administrator privileges are required.');
+  }
+  return data.user;
+}
+
+if (isSupabaseConnected()) {
+  supabase.auth.onAuthStateChange((event) => {
+    if (event === 'SIGNED_OUT') {
+      updateAdminAuthState({ checked: true, isAdmin: false, user: null });
+      return;
+    }
+    if (event === 'SIGNED_IN' || event === 'TOKEN_REFRESHED' || event === 'USER_UPDATED') {
+      verifyAdminSession().catch(() => {});
+    }
+  });
 }
 
 /**
@@ -403,9 +564,11 @@ export async function getSiteConfig() {
 }
 
 /**
- * Persist site_config patch to Supabase explicitly (throws on Supabase errors) or localStorage in local-only mode.
+ * Persist site_config patch to Supabase after verifying admin authorization.
  */
 export async function updateSiteConfig(patch) {
+  await requireVerifiedAdmin();
+
   const cleanPatch = patch && typeof patch === 'object' ? patch : {};
   let current;
   try {
@@ -416,71 +579,62 @@ export async function updateSiteConfig(patch) {
 
   const next = normalizeSiteConfig({ ...current, ...cleanPatch, id: 1 });
 
-  if (isSupabaseConnected()) {
-    const basePayload = {
-      maintenance_mode: next.maintenance_mode,
-      maintenance_message: next.maintenance_message,
-      active_backend: next.active_backend,
-      cloudrun_url: next.cloudrun_url,
-      render_url: next.render_url,
-      ...cleanPatch,
-      id: 1,
-      updated_at: new Date().toISOString(),
-    };
-    const fullPayload = {
-      ...basePayload,
-      disabled_tools: next.disabled_tools,
-    };
+  const basePayload = {
+    maintenance_mode: next.maintenance_mode,
+    maintenance_message: next.maintenance_message,
+    active_backend: next.active_backend,
+    cloudrun_url: next.cloudrun_url,
+    render_url: next.render_url,
+    ...cleanPatch,
+    id: 1,
+    updated_at: new Date().toISOString(),
+  };
+  const fullPayload = {
+    ...basePayload,
+    disabled_tools: next.disabled_tools,
+  };
 
-    try {
-      let { data, error } = await supabase
+  try {
+    let { data, error } = await supabase
+      .from('site_config')
+      .upsert(fullPayload, { onConflict: 'id' })
+      .select()
+      .single();
+
+    const errMsg = String(error?.message || '');
+    const missingDisabledToolsColumn =
+      Boolean(error) && /disabled_tools/i.test(errMsg) && /(column|schema cache)/i.test(errMsg);
+
+    if (missingDisabledToolsColumn && !('disabled_tools' in cleanPatch)) {
+      const fallbackPayload = { ...basePayload };
+      delete fallbackPayload.disabled_tools;
+      ({ data, error } = await supabase
         .from('site_config')
-        .upsert(fullPayload, { onConflict: 'id' })
+        .upsert(fallbackPayload, { onConflict: 'id' })
         .select()
-        .single();
-
-      const errMsg = String(error?.message || '');
-      const missingDisabledToolsColumn =
-        Boolean(error) && /disabled_tools/i.test(errMsg) && /(column|schema cache)/i.test(errMsg);
-
-      if (missingDisabledToolsColumn && !('disabled_tools' in cleanPatch)) {
-        // Keep maintenance/backend saves working if disabled_tools column has not been migrated yet.
-        const fallbackPayload = { ...basePayload };
-        delete fallbackPayload.disabled_tools;
-        ({ data, error } = await supabase
-          .from('site_config')
-          .upsert(fallbackPayload, { onConflict: 'id' })
-          .select()
-          .single());
-      } else if (missingDisabledToolsColumn) {
-        const msg =
-          "Supabase site_config is missing the disabled_tools column. Run: ALTER TABLE site_config ADD COLUMN IF NOT EXISTS disabled_tools jsonb NOT NULL DEFAULT '[]'::jsonb;";
-        setSupabaseSyncError(msg);
-        throw new Error(msg);
-      }
-
-      if (error) {
-        setSupabaseSyncError(error.message || 'Failed to update site_config in Supabase.');
-        throw error;
-      }
-
-      setSupabaseSyncError(null);
-      const saved = normalizeSiteConfig(data || next);
-      cachedSiteConfig = saved;
-      writeLocalJson(SITE_CONFIG_STORAGE_KEY, saved);
-      notifySiteConfigListeners(saved);
-      return saved;
-    } catch (err) {
-      setSupabaseSyncError(err?.message || 'Failed to update site_config in Supabase.');
-      throw err;
+        .single());
+    } else if (missingDisabledToolsColumn) {
+      const msg =
+        "Supabase site_config is missing the disabled_tools column. Run: ALTER TABLE site_config ADD COLUMN IF NOT EXISTS disabled_tools jsonb NOT NULL DEFAULT '[]'::jsonb;";
+      setSupabaseSyncError(msg);
+      throw new Error(msg);
     }
-  }
 
-  // Local-only fallback when Supabase env vars are absent
-  cachedSiteConfig = next;
-  writeLocalJson(SITE_CONFIG_STORAGE_KEY, next);
-  notifySiteConfigListeners(next);
-  return next;
+    if (error) {
+      setSupabaseSyncError(error.message || 'Failed to update site_config in Supabase.');
+      throw error;
+    }
+
+    setSupabaseSyncError(null);
+    const saved = normalizeSiteConfig(data || next);
+    cachedSiteConfig = saved;
+    writeLocalJson(SITE_CONFIG_STORAGE_KEY, saved);
+    notifySiteConfigListeners(saved);
+    return saved;
+  } catch (err) {
+    setSupabaseSyncError(err?.message || 'Failed to update site_config in Supabase.');
+    throw err;
+  }
 }
 
 /**
@@ -510,111 +664,123 @@ export async function getAdSlots() {
 }
 
 /**
- * Save updates for a specific ad slot (upsert by slot_key).
+ * Save updates for a specific ad slot (upsert by slot_key) with verified admin auth and safe structured fields.
  */
 export async function updateAdSlot(slotKey, patch) {
+  await requireVerifiedAdmin();
+
   const baseList = cachedAdSlots.length ? cachedAdSlots : await getAdSlots();
-  const nextList = baseList.map((slot) =>
-    slot.slot_key === slotKey
-      ? {
-          ...slot,
-          ...patch,
-          slot_key: slotKey,
-          enabled: patch.enabled !== undefined ? Boolean(patch.enabled) : slot.enabled,
-          ad_type: (patch.ad_type || slot.ad_type) === 'script' ? 'script' : 'banner',
-        }
-      : slot
-  );
-  const updatedSlot = nextList.find((s) => s.slot_key === slotKey);
-  if (!updatedSlot) {
+  const existing = baseList.find((s) => s.slot_key === slotKey);
+  if (!existing) {
     throw new Error(`Unknown ad slot: ${slotKey}`);
   }
 
-  cachedAdSlots = nextList;
-  writeLocalJson(AD_SLOTS_STORAGE_KEY, nextList);
-  notifyAdSlotsListeners(nextList);
+  const nextEnabled = patch.enabled !== undefined ? Boolean(patch.enabled) : existing.enabled;
+  const requestedType = patch.ad_type !== undefined ? patch.ad_type : existing.ad_type;
+  const nextAdType = requestedType === 'text' ? 'text' : 'banner';
 
-  if (supabase) {
-    const { data, error } = await supabase
-      .from('ad_slots')
-      .upsert(
-        {
-          slot_key: updatedSlot.slot_key,
-          enabled: updatedSlot.enabled,
-          ad_type: updatedSlot.ad_type,
-          image_url: updatedSlot.image_url,
-          link_url: updatedSlot.link_url,
-          script_code: updatedSlot.script_code,
-          updated_at: new Date().toISOString(),
-        },
-        { onConflict: 'slot_key' }
-      )
-      .select()
-      .maybeSingle();
-
-    if (error) {
-      throw new Error(error.message || `Failed to save ad slot "${slotKey}" in Supabase.`);
-    }
-    if (data) {
-      const merged = normalizeAdSlotsList(
-        nextList.map((s) => (s.slot_key === slotKey ? { ...s, ...data } : s))
-      );
-      cachedAdSlots = merged;
-      writeLocalJson(AD_SLOTS_STORAGE_KEY, merged);
-      notifyAdSlotsListeners(merged);
-      return merged.find((s) => s.slot_key === slotKey);
-    }
+  const rawLinkUrl = patch.link_url !== undefined ? patch.link_url : existing.link_url;
+  const trimmedLinkUrl = String(rawLinkUrl || '').trim();
+  const safeLinkUrl = trimmedLinkUrl ? sanitizeHttpUrl(trimmedLinkUrl) : '';
+  if (trimmedLinkUrl && !safeLinkUrl) {
+    throw new Error('Destination URL must start with https:// or http://.');
   }
 
-  return updatedSlot;
+  let safeImageUrl = '';
+  let serializedTextPayload = '';
+
+  if (nextAdType === 'banner') {
+    const rawImageUrl = patch.image_url !== undefined ? patch.image_url : existing.image_url;
+    const trimmedImageUrl = String(rawImageUrl || '').trim();
+    safeImageUrl = trimmedImageUrl ? sanitizeHttpUrl(trimmedImageUrl) : '';
+    if (trimmedImageUrl && !safeImageUrl) {
+      throw new Error('Banner image URL must use https:// or http://.');
+    }
+  } else {
+    const candidateText = patch.text_ad !== undefined ? patch.text_ad : existing.text_ad;
+    serializedTextPayload = serializeStructuredTextAd(candidateText);
+  }
+
+  const { data, error } = await supabase
+    .from('ad_slots')
+    .upsert(
+      {
+        slot_key: slotKey,
+        enabled: nextEnabled,
+        ad_type: nextAdType,
+        image_url: safeImageUrl,
+        link_url: safeLinkUrl,
+        script_code: serializedTextPayload,
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: 'slot_key' }
+    )
+    .select()
+    .maybeSingle();
+
+  if (error) {
+    throw new Error(error.message || `Failed to save ad slot "${slotKey}" in Supabase.`);
+  }
+
+  const normalizedUpdated = normalizeAdSlotsList(
+    baseList.map((slot) =>
+      slot.slot_key === slotKey
+        ? {
+            ...slot,
+            ...(data || {}),
+            enabled: nextEnabled,
+            ad_type: nextAdType,
+            image_url: safeImageUrl,
+            link_url: safeLinkUrl,
+            script_code: serializedTextPayload,
+          }
+        : slot
+    )
+  );
+  cachedAdSlots = normalizedUpdated;
+  writeLocalJson(AD_SLOTS_STORAGE_KEY, normalizedUpdated);
+  notifyAdSlotsListeners(normalizedUpdated);
+  return normalizedUpdated.find((s) => s.slot_key === slotKey);
 }
 
 /**
- * Upload an ad banner image to Supabase Storage bucket `ad-banners`
- * (`${slotKey}-${Date.now()}.${ext}`) and persist getPublicUrl() to ad_slots.image_url.
+ * Upload an ad banner raster image to Supabase Storage bucket `ad-banners`
+ * after verifying admin auth and strict file validation.
  */
 export async function uploadAdBanner(slotKey, file) {
+  await requireVerifiedAdmin();
   if (!file) throw new Error('No image file selected.');
-  const ext = (file.name?.split('.').pop() || 'png').toLowerCase().replace(/[^a-z0-9]/g, '') || 'png';
+
+  const ext = (file.name?.split('.').pop() || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+  const mime = String(file.type || '').toLowerCase();
+  if (!ALLOWED_BANNER_EXTENSIONS.has(ext) || !ALLOWED_BANNER_MIME_TYPES.has(mime)) {
+    throw new Error('Only PNG, JPG, WebP, GIF, or AVIF raster images are allowed.');
+  }
+  if (file.size > MAX_BANNER_UPLOAD_BYTES) {
+    throw new Error('Banner image must be 5 MB or smaller.');
+  }
+
   const filePath = `${slotKey}-${Date.now()}.${ext}`;
+  const { error: uploadErr } = await supabase.storage
+    .from('ad-banners')
+    .upload(filePath, file, {
+      cacheControl: '3600',
+      upsert: true,
+      contentType: mime,
+    });
 
-  if (supabase) {
-    const { error: uploadErr } = await supabase.storage
-      .from('ad-banners')
-      .upload(filePath, file, {
-        cacheControl: '3600',
-        upsert: true,
-        contentType: file.type || undefined,
-      });
-
-    if (uploadErr) {
-      throw new Error(uploadErr.message || 'Failed to upload banner to Supabase Storage.');
-    }
-
-    const { data: urlData } = supabase.storage.from('ad-banners').getPublicUrl(filePath);
-    const publicUrl = urlData?.publicUrl;
-    if (!publicUrl) {
-      throw new Error('Could not resolve public URL for uploaded banner.');
-    }
-
-    await updateAdSlot(slotKey, { image_url: publicUrl, ad_type: 'banner' });
-    return publicUrl;
+  if (uploadErr) {
+    throw new Error(uploadErr.message || 'Failed to upload banner to Supabase Storage.');
   }
 
-  // Local fallback preview data URL when Supabase env vars are absent
-  if (file.size > 1500 * 1024) {
-    throw new Error('Local fallback banner preview supports images up to 1.5 MB when Supabase is unconfigured.');
+  const { data: urlData } = supabase.storage.from('ad-banners').getPublicUrl(filePath);
+  const publicUrl = sanitizeHttpUrl(urlData?.publicUrl);
+  if (!publicUrl) {
+    throw new Error('Could not resolve valid public URL for uploaded banner.');
   }
 
-  const dataUrl = await new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(String(reader.result || ''));
-    reader.onerror = () => reject(new Error('Failed to read image file.'));
-    reader.readAsDataURL(file);
-  });
-
-  await updateAdSlot(slotKey, { image_url: dataUrl, ad_type: 'banner' });
-  return dataUrl;
+  await updateAdSlot(slotKey, { image_url: publicUrl, ad_type: 'banner' });
+  return publicUrl;
 }
 
 /**
@@ -673,25 +839,18 @@ export function trackEvent({
 }
 
 /**
- * Load analytics events for the Pro Analytics dashboard & Ad CTR calculation.
+ * Load analytics events for authenticated admins only.
  */
 export async function getAnalyticsEvents() {
-  if (supabase) {
-    try {
-      const { data, error } = await supabase
-        .from('analytics_events')
-        .select('*')
-        .order('created_at', { ascending: false })
-        .limit(10000);
+  await requireVerifiedAdmin();
+  const { data, error } = await supabase
+    .from('analytics_events')
+    .select('*')
+    .order('created_at', { ascending: false })
+    .limit(10000);
 
-      if (!error && Array.isArray(data)) {
-        return data;
-      }
-    } catch {
-      // Fall back to local log gracefully
-    }
+  if (error) {
+    throw new Error(error.message || 'Failed to load analytics events from Supabase.');
   }
-
-  const localEvents = readLocalJson(TELEMETRY_STORAGE_KEY);
-  return Array.isArray(localEvents) ? [...localEvents].reverse() : [];
+  return Array.isArray(data) ? data : [];
 }
