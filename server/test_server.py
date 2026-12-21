@@ -1172,7 +1172,7 @@ def test_bounded_conversion_queue_and_rejections():
     reset_rate_limiter()
     try:
         with TestClient(app) as c:
-            with patch("app.MAX_CONVERSION_QUEUE", 2):
+            with patch("config.MAX_CONVERSION_QUEUE", 2):
                 assert try_reserve_conversion_slot() is True
                 assert try_reserve_conversion_slot() is True
                 assert try_reserve_conversion_slot() is False
@@ -1204,7 +1204,8 @@ def test_bounded_conversion_queue_and_rejections():
                     release_conversion_slot()
                     release_conversion_slot()
 
-        assert app_mod.ACTIVE_CONVERSION_TASKS == 0
+        import jobs as jobs_mod
+        assert jobs_mod.ACTIVE_CONVERSION_TASKS == 0
     finally:
         reset_rate_limiter()
 
@@ -1347,7 +1348,7 @@ def test_pdf_resource_limits_and_timeouts():
                 time.sleep(0.25)
                 return []
 
-            with patch("app.PDF_OP_TIMEOUT_S", 0.05), patch("app._run_inspect_pdf", side_effect=slow_inspect):
+            with patch("config.PDF_OP_TIMEOUT_S", 0.05), patch("app._run_inspect_pdf", side_effect=slow_inspect):
                 to_res = c.post(
                     "/api/inspect-pdf",
                     files={"file": ("slow.pdf", io.BytesIO(multi_bytes), "application/pdf")},
@@ -1391,7 +1392,7 @@ def test_pymupdf_timeout_holds_semaphore_and_temp_until_thread_exits():
             return []
 
         with TestClient(app) as c:
-            with patch("app.PDF_OP_TIMEOUT_S", 0.05), patch("app.MAX_SEMAPHORE_WAIT_S", 0.04), patch("app._run_inspect_pdf", side_effect=blocked_inspect):
+            with patch("config.PDF_OP_TIMEOUT_S", 0.05), patch("config.MAX_SEMAPHORE_WAIT_S", 0.04), patch("app._run_inspect_pdf", side_effect=blocked_inspect):
                 t0 = time.monotonic()
                 res_timeout = c.post(
                     "/api/inspect-pdf",
@@ -1449,7 +1450,7 @@ def test_pymupdf_timeout_holds_semaphore_and_temp_until_thread_exits():
                 edit_done.set()
 
         with TestClient(app) as c:
-            with patch("app.PDF_OP_TIMEOUT_S", 0.05), patch("app.MAX_SEMAPHORE_WAIT_S", 0.04), patch("app._run_apply_edits", side_effect=failing_after_timeout_edit):
+            with patch("config.PDF_OP_TIMEOUT_S", 0.05), patch("config.MAX_SEMAPHORE_WAIT_S", 0.04), patch("app._run_apply_edits", side_effect=failing_after_timeout_edit):
                 res_to_edit = c.post(
                     "/api/pdf-edit",
                     files={"file": ("slow_edit.pdf", io.BytesIO(sample_bytes), "application/pdf")},
@@ -1589,9 +1590,10 @@ def test_concurrent_queue_capacity_expiry_and_rate_limit_bounds():
         peak_lock = threading.Lock()
         state_stats = {"peak_active": 0}
 
+        import jobs as jobs_mod
         def slow_fake_office(soffice_path, job_dir: Path, in_path: Path) -> Path:
             with JOBS_LOCK:
-                cur = app_mod.ACTIVE_CONVERSION_TASKS
+                cur = jobs_mod.ACTIVE_CONVERSION_TASKS
             with peak_lock:
                 state_stats["peak_active"] = max(state_stats["peak_active"], cur)
             gate_ev.wait(timeout=2.0)
@@ -1601,14 +1603,14 @@ def test_concurrent_queue_capacity_expiry_and_rate_limit_bounds():
 
         def slow_fake_p2w(in_pdf: Path, out_docx: Path, mode: str = "text") -> None:
             with JOBS_LOCK:
-                cur = app_mod.ACTIVE_CONVERSION_TASKS
+                cur = jobs_mod.ACTIVE_CONVERSION_TASKS
             with peak_lock:
                 state_stats["peak_active"] = max(state_stats["peak_active"], cur)
             gate_ev.wait(timeout=2.0)
             out_docx.write_bytes(b"PK\x03\x04fake-docx")
 
         with TestClient(app) as c:
-            with patch("app.MAX_CONVERSION_QUEUE", 2), patch("config.RATE_LIMIT_ENABLED", False), patch("app._find_soffice_path", return_value="soffice"), patch("app._run_soffice_convert", side_effect=slow_fake_office), patch("app._run_pdf2docx_convert", side_effect=slow_fake_p2w):
+            with patch("config.MAX_CONVERSION_QUEUE", 2), patch("config.RATE_LIMIT_ENABLED", False), patch("app._find_soffice_path", return_value="soffice"), patch("app._run_soffice_convert", side_effect=slow_fake_office), patch("app._run_pdf2docx_convert", side_effect=slow_fake_p2w):
                 def _fire_request(idx: int):
                     kind = idx % 3
                     if kind == 0:
@@ -1653,7 +1655,7 @@ def test_concurrent_queue_capacity_expiry_and_rate_limit_bounds():
                     dl = c.get(f"/api/jobs/{jid}/download")
                     assert dl.status_code == 200
 
-            assert app_mod.ACTIVE_CONVERSION_TASKS == 0
+            assert jobs_mod.ACTIVE_CONVERSION_TASKS == 0
             assert {d.name for d in get_temp_base().glob("doompdf_*")} == before_dirs
 
             # 2. Expired finished job cannot be polled or downloaded even BEFORE janitor tick
