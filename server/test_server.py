@@ -1163,6 +1163,7 @@ def test_rate_limiting_and_proxy_ip_safety():
 
 
 def test_bounded_conversion_queue_and_rejections():
+    import config as config_mod
     import app as app_mod
     from unittest.mock import patch
     from app import try_reserve_conversion_slot, release_conversion_slot, reset_rate_limiter
@@ -1568,6 +1569,7 @@ def test_concurrent_queue_capacity_expiry_and_rate_limit_bounds():
     from concurrent.futures import ThreadPoolExecutor
     from pathlib import Path
     from unittest.mock import patch
+    import config as config_mod
     import app as app_mod
     from app import (
         JOBS,
@@ -1703,6 +1705,7 @@ def test_libreoffice_timeout_cleans_listener_and_profile():
     from pathlib import Path
     from types import SimpleNamespace
     from unittest.mock import MagicMock, patch
+    import config as config_mod
     import app as app_mod
     from app import (
         _assign_process_to_windows_job,
@@ -2775,6 +2778,7 @@ def test_sanitize_download_filename():
 def test_cors_allowlist_and_api_key_auth():
     import logging
     from unittest.mock import patch
+    import config as config_mod
     import app as app_mod
 
     # 1. Verify ALLOWED_ORIGINS parser handles whitespace, trailing slashes, and duplicates
@@ -2802,7 +2806,7 @@ def test_cors_allowlist_and_api_key_auth():
             "/api/pdf-edit",
             "/api/apply-pdf-edits",
         ]
-        with patch.object(app_mod, "API_KEY", "test-secret-key"):
+        with patch.object(config_mod, "API_KEY", "test-secret-key"):
             for route in protected_routes:
                 missing_res = c.post(route)
                 assert missing_res.status_code == 401, f"{route} without key returned {missing_res.status_code}"
@@ -2828,7 +2832,7 @@ def test_cors_allowlist_and_api_key_auth():
         h = WarnCap()
         app_logger.addHandler(h)
         try:
-            with patch.object(app_mod, "API_KEY", ""):
+            with patch.object(config_mod, "API_KEY", ""):
                 res_unset = c.post("/api/inspect-pdf")
                 assert res_unset.status_code != 401
         finally:
