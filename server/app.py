@@ -28,6 +28,7 @@ import logging
 import math
 import os
 import re
+import secrets
 import shutil
 import signal
 import socket
@@ -48,76 +49,128 @@ logging.basicConfig(
 )
 logger = logging.getLogger("doompdf")
 
-from fastapi import BackgroundTasks, FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi import BackgroundTasks, Depends, FastAPI, File, Form, HTTPException, Header, Request, UploadFile
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 
 
-def _env_int(name: str, default: int, minimum: int = 1) -> int:
-    raw = os.environ.get(name, "").strip()
-    if not raw:
-        return default
+from config import (  # noqa: E402, F401
+    ALLOWED_ORIGINS,
+    API_KEY,
+    CONVERSION_TIMEOUT_S,
+    CONVERSION_WORKERS,
+    DEFAULT_ALLOWED_ORIGINS,
+    JOB_TTL_S,
+    LARGE_DOCX_RECYCLE_BYTES,
+    LO_TEMPLATE_PROFILE,
+    MAX_CONVERSION_QUEUE,
+    MAX_DOWNLOAD_FILENAME_LEN,
+    MAX_EDIT_OPERATIONS,
+    MAX_PAGES_EDIT,
+    MAX_PAGES_INSPECT,
+    MAX_PAGES_PDF_TO_WORD,
+    MAX_PAGE_RENDER_PIXELS,
+    MAX_PDF_PAGE_DIM_PT,
+    MAX_SEMAPHORE_WAIT_S,
+    MAX_STORED_JOBS,
+    MAX_TOTAL_RENDER_PIXELS,
+    MAX_UPLOAD,
+    MAX_UPLOAD_MB,
+    PDF_CHUNK_SIZE,
+    PDF_OP_TIMEOUT_S,
+    PDF_SEMAPHORE_LIMIT,
+    RATE_LIMIT_CONVERSION_REQUESTS,
+    RATE_LIMIT_ENABLED,
+    RATE_LIMIT_MAX_CLIENTS,
+    RATE_LIMIT_PROCESSING_REQUESTS,
+    RATE_LIMIT_PROXY_HOPS,
+    RATE_LIMIT_TRUSTED_PROXIES,
+    RATE_LIMIT_TRUST_PROXY,
+    RATE_LIMIT_WINDOW_S,
+    STALE_STARTUP_TEMP_AGE_S,
+    UNO_CONVERT_SCRIPT,
+    UNO_HOST,
+    UNO_PORT,
+    _env_bool,
+    _env_float,
+    _env_int,
+    _parse_allowed_origins,
+)
+
+
+async def require_api_key(
+    x_api_key: Optional[str] = Header(default=None, alias="X-API-Key"),
+) -> None:
+    """Require X-API-Key matching API_KEY on expensive routes; allow when API_KEY is unset."""
+    expected = API_KEY
+    if not expected:
+        logger.warning("API_KEY is unset; allowing request without authentication.")
+        return
+    provided = x_api_key or ""
+    if not provided or not secrets.compare_digest(
+        provided.encode("utf-8"),
+        expected.encode("utf-8"),
+    ):
+        raise HTTPException(status_code=401, detail="Invalid or missing API key.")
+
+
+def _cors_headers_for_request(request: Any) -> Dict[str, str]:
+    """Return Access-Control-Allow-Origin only when the request Origin is allowlisted."""
+    if request is None:
+        return {}
     try:
-        return max(minimum, int(raw))
-    except ValueError:
-        logger.warning("Invalid %s=%r; using default %s", name, raw, default)
-        return default
+        origin = request.headers.get("origin", "").strip().rstrip("/")
+    except Exception:
+        return {}
+    if origin and origin in ALLOWED_ORIGINS:
+        return {"Access-Control-Allow-Origin": origin, "Vary": "Origin"}
+    return {}
 
 
-def _env_float(name: str, default: float, minimum: float = 0.0) -> float:
-    raw = os.environ.get(name, "").strip()
-    if not raw:
-        return default
-    try:
-        val = float(raw)
-        return val if val >= minimum else default
-    except ValueError:
-        logger.warning("Invalid %s=%r; using default %s", name, raw, default)
-        return default
+def _sanitize_download_filename(
+    raw_name: Optional[str],
+    default_stem: str = "document",
+    ext: Optional[str] = None,
+    prefix: str = "",
+    suffix: str = "",
+) -> str:
+    """Sanitize user- or job-supplied filenames for Content-Disposition/FileResponse."""
+    text = str(raw_name or "")
+    # Strip ASCII and C1 control characters (including CR, LF, NUL) before path splitting
+    text = re.sub(r"[\x00-\x1f\x7f-\x9f]+", "", text)
+    # Keep only the final path segment across both POSIX and Windows separators
+    base = re.split(r"[/\\]+", text)[-1]
+    # Strip path separators, quotes, semicolons, and OS-forbidden filename characters
+    base = re.sub(r'[/\\"\'\`;:<>|?*]+', "", base).strip()
+
+    if ext is not None:
+        normalized_ext = (ext if ext.startswith(".") else f".{ext}").lower() if ext else ""
+        raw_stem = Path(base).stem if base else ""
+    else:
+        parsed = Path(base) if base else None
+        raw_ext = parsed.suffix if parsed else ""
+        if raw_ext and not re.fullmatch(r"\.[A-Za-z0-9]{1,16}", raw_ext):
+            raw_ext = ""
+        normalized_ext = raw_ext.lower()
+        raw_stem = parsed.stem if (parsed and normalized_ext) else (base if base else "")
+
+    cleaned_stem = re.sub(r"\s+", " ", raw_stem).strip(" .")
+    if not cleaned_stem or cleaned_stem in (".", ".."):
+        cleaned_stem = default_stem
+
+    max_stem_len = max(1, MAX_DOWNLOAD_FILENAME_LEN - len(prefix) - len(suffix) - len(normalized_ext))
+    cleaned_stem = cleaned_stem[:max_stem_len].rstrip(" .")
+    if not cleaned_stem:
+        cleaned_stem = default_stem[:max_stem_len] or "file"
+
+    result = f"{prefix}{cleaned_stem}{suffix}{normalized_ext}"
+    if len(result) > MAX_DOWNLOAD_FILENAME_LEN:
+        keep = max(0, MAX_DOWNLOAD_FILENAME_LEN - len(normalized_ext))
+        result = f"{result[:keep]}{normalized_ext}"[:MAX_DOWNLOAD_FILENAME_LEN]
+    return result
 
 
-def _env_bool(name: str, default: bool) -> bool:
-    raw = os.environ.get(name)
-    if raw is None or not raw.strip():
-        return default
-    return raw.strip().lower() in ("1", "true", "yes", "on")
-
-
-MAX_UPLOAD_MB = _env_int("MAX_UPLOAD_MB", 50, minimum=1)
-MAX_UPLOAD = MAX_UPLOAD_MB * 1024 * 1024
-PDF_SEMAPHORE_LIMIT = _env_int("PDF_SEMAPHORE_LIMIT", 1, minimum=1)
-MAX_SEMAPHORE_WAIT_S = _env_int("SEMAPHORE_WAIT_SECONDS", 30, minimum=1)
-CONVERSION_WORKERS = _env_int("CONVERSION_WORKERS", 1, minimum=1)
-MAX_CONVERSION_QUEUE = _env_int("MAX_CONVERSION_QUEUE", 10, minimum=1)
-MAX_STORED_JOBS = _env_int("MAX_STORED_JOBS", 100, minimum=10)
-MAX_PAGES_INSPECT = _env_int("MAX_INSPECT_PAGES", 100, minimum=1)
-MAX_PAGES_PDF_TO_WORD = _env_int("MAX_PDF_TO_WORD_PAGES", 150, minimum=1)
-MAX_PAGES_EDIT = _env_int("MAX_PDF_EDIT_PAGES", 200, minimum=1)
-MAX_PDF_PAGE_DIM_PT = _env_float("MAX_PDF_PAGE_DIMENSION_PT", 5000.0, minimum=100.0)
-MAX_PAGE_RENDER_PIXELS = _env_int("MAX_PAGE_RENDER_PIXELS", 16_000_000, minimum=100_000)
-MAX_TOTAL_RENDER_PIXELS = _env_int("MAX_TOTAL_RENDER_PIXELS", 120_000_000, minimum=500_000)
-MAX_EDIT_OPERATIONS = _env_int("MAX_EDIT_OPERATIONS", 1000, minimum=1)
-CONVERSION_TIMEOUT_S = _env_int("CONVERSION_TIMEOUT_SECONDS", 300, minimum=10)
-PDF_OP_TIMEOUT_S = _env_int("PDF_PROCESSING_TIMEOUT_SECONDS", 90, minimum=5)
-JOB_TTL_S = _env_int("JOB_TTL_SECONDS", 600, minimum=30)
-STALE_STARTUP_TEMP_AGE_S = _env_float("STALE_STARTUP_TEMP_AGE_SECONDS", 60.0, minimum=0.0)
-
-RATE_LIMIT_ENABLED = _env_bool("RATE_LIMIT_ENABLED", True)
-RATE_LIMIT_WINDOW_S = _env_int("RATE_LIMIT_WINDOW_SECONDS", 60, minimum=1)
-RATE_LIMIT_CONVERSION_REQUESTS = _env_int("RATE_LIMIT_CONVERSION_REQUESTS", 20, minimum=1)
-RATE_LIMIT_PROCESSING_REQUESTS = _env_int("RATE_LIMIT_PROCESSING_REQUESTS", 60, minimum=1)
-RATE_LIMIT_TRUST_PROXY = _env_bool("RATE_LIMIT_TRUST_PROXY", False)
-RATE_LIMIT_TRUSTED_PROXIES = os.environ.get("RATE_LIMIT_TRUSTED_PROXIES", "")
-RATE_LIMIT_PROXY_HOPS = _env_int("RATE_LIMIT_PROXY_HOPS", 1, minimum=1)
-RATE_LIMIT_MAX_CLIENTS = _env_int("RATE_LIMIT_MAX_CLIENTS", 10000, minimum=100)
-
-PDF_CHUNK_SIZE = 10
-LARGE_DOCX_RECYCLE_BYTES = 2 * 1024 * 1024  # 2 MB
-LO_TEMPLATE_PROFILE = Path("/opt/lo_template_profile")
-UNO_HOST = "127.0.0.1"
-UNO_PORT = 2002
-UNO_CONVERT_SCRIPT = Path(__file__).resolve().parent / "uno_convert.py"
 
 def _is_current_event_loop(target_loop: asyncio.AbstractEventLoop) -> bool:
     try:
@@ -388,30 +441,30 @@ async def gc_after_request(request: Any, call_next: Any) -> Any:
 
 
 @app.exception_handler(Exception)
-async def global_exception_handler(_request: Any, _exc: Exception) -> JSONResponse:
-    """Return generic JSON 500 with explicit CORS header while logging details server-side."""
+async def global_exception_handler(request: Any, _exc: Exception) -> JSONResponse:
+    """Return generic JSON 500 with allowlisted CORS header while logging details server-side."""
     logger.exception("Unhandled server exception")
     return JSONResponse(
         status_code=500,
         content={"detail": "An internal server error occurred. Please try again."},
-        headers={"Access-Control-Allow-Origin": "*"},
+        headers=_cors_headers_for_request(request),
     )
 
 
 @app.exception_handler(RequestValidationError)
-async def validation_exception_handler(_request: Any, exc: RequestValidationError) -> JSONResponse:
+async def validation_exception_handler(request: Any, exc: RequestValidationError) -> JSONResponse:
     """Return generic 422 without reflecting raw request inputs back to clients."""
     logger.warning("Request validation error (%d issues)", len(exc.errors()))
     return JSONResponse(
         status_code=422,
         content={"detail": "Invalid request payload."},
-        headers={"Access-Control-Allow-Origin": "*"},
+        headers=_cors_headers_for_request(request),
     )
 
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=ALLOWED_ORIGINS,
     allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -2372,7 +2425,7 @@ def _word_to_pdf_job(job_id: str, soffice_path: str, job_dir: Path, in_path: Pat
         gc.collect()
 
 
-@app.post("/api/word-to-pdf", status_code=202)
+@app.post("/api/word-to-pdf", status_code=202, dependencies=[Depends(require_api_key)])
 async def convert_word_to_pdf(
     request: Request,
     file: UploadFile = File(...),
@@ -2410,7 +2463,12 @@ async def convert_word_to_pdf(
         in_path.write_bytes(content)
         del content
 
-        stem = Path(file.filename or "document").stem
+        download_filename = _sanitize_download_filename(
+            file.filename,
+            default_stem="document",
+            ext=".pdf",
+            prefix="DOOM_PDF_",
+        )
         with JOBS_LOCK:
             JOBS[job_id] = {
                 "job_id": job_id,
@@ -2418,7 +2476,7 @@ async def convert_word_to_pdf(
                 "error": None,
                 "job_dir": job_dir,
                 "output_path": None,
-                "download_filename": f"DOOM_PDF_{stem}.pdf",
+                "download_filename": download_filename,
                 "media_type": "application/pdf",
                 "created_at": time.time(),
                 "finished_at": None,
@@ -2453,7 +2511,7 @@ async def convert_word_to_pdf(
 # Route 1b: PowerPoint to PDF (LibreOffice Impress Headless / UNO)
 # ---------------------------------------------------------------------------
 
-@app.post("/api/ppt-to-pdf")
+@app.post("/api/ppt-to-pdf", dependencies=[Depends(require_api_key)])
 async def convert_ppt_to_pdf(
     request: Request,
     background_tasks: BackgroundTasks,
@@ -2499,12 +2557,17 @@ async def convert_ppt_to_pdf(
         if not out_pdf.exists() or out_pdf.stat().st_size == 0:
             raise HTTPException(status_code=500, detail="PowerPoint to PDF conversion generated an empty file.")
 
-        stem = Path(file.filename or "presentation").stem
+        download_filename = _sanitize_download_filename(
+            file.filename,
+            default_stem="presentation",
+            ext=".pdf",
+            prefix="DOOM_PDF_",
+        )
         background_tasks.add_task(cleanup, job_dir)
         return FileResponse(
             path=str(out_pdf),
             media_type="application/pdf",
-            filename=f"DOOM_PDF_{stem}.pdf",
+            filename=download_filename,
             background=background_tasks,
         )
     except HTTPException:
@@ -2640,7 +2703,7 @@ def _pdf_to_word_job(job_id: str, job_dir: Path, in_pdf: Path, out_docx: Path, m
         gc.collect()
 
 
-@app.post("/api/pdf-to-word", status_code=202)
+@app.post("/api/pdf-to-word", status_code=202, dependencies=[Depends(require_api_key)])
 async def convert_pdf_to_word(
     request: Request,
     file: UploadFile = File(...),
@@ -2693,7 +2756,12 @@ async def convert_pdf_to_word(
         in_pdf.write_bytes(content)
         del content
 
-        stem = Path(file.filename or "document").stem
+        download_filename = _sanitize_download_filename(
+            file.filename,
+            default_stem="document",
+            ext=".docx",
+            prefix="DOOM_PDF_",
+        )
         with JOBS_LOCK:
             JOBS[job_id] = {
                 "job_id": job_id,
@@ -2701,7 +2769,7 @@ async def convert_pdf_to_word(
                 "error": None,
                 "job_dir": job_dir,
                 "output_path": None,
-                "download_filename": f"DOOM_PDF_{stem}.docx",
+                "download_filename": download_filename,
                 "media_type": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
                 "created_at": time.time(),
                 "finished_at": None,
@@ -2772,7 +2840,11 @@ async def download_job_result(job_id: str, background_tasks: BackgroundTasks):
             error = job.get("error")
             output_path = job.get("output_path")
             job_dir = job.get("job_dir")
-            download_filename = job.get("download_filename") or "DOOM_PDF_output"
+            download_filename = _sanitize_download_filename(
+                job.get("download_filename"),
+                default_stem="DOOM_PDF_output",
+                ext=None,
+            )
             media_type = job.get("media_type") or "application/octet-stream"
     for d in expired_dirs:
         cleanup(d)
@@ -3087,7 +3159,7 @@ def _run_pdf_layout(in_pdf: Path, page_num: int = 1) -> Dict[str, Any]:
         gc.collect()
 
 
-@app.post("/api/pdf-layout")
+@app.post("/api/pdf-layout", dependencies=[Depends(require_api_key)])
 async def get_pdf_layout(
     request: Request,
     file: UploadFile = File(...),
@@ -3242,7 +3314,7 @@ def _run_inspect_pdf(in_pdf: Path) -> List[Dict[str, Any]]:
         gc.collect()
 
 
-@app.post("/api/inspect-pdf")
+@app.post("/api/inspect-pdf", dependencies=[Depends(require_api_key)])
 async def inspect_pdf(request: Request, file: UploadFile = File(...)):
     enforce_rate_limit(request, "processing")
 
@@ -4727,8 +4799,8 @@ def _run_apply_edits(in_pdf: Path, out_pdf: Path, edits_list: List[Dict[str, Any
         gc.collect()
 
 
-@app.post("/api/pdf-edit")
-@app.post("/api/apply-pdf-edits")
+@app.post("/api/pdf-edit", dependencies=[Depends(require_api_key)])
+@app.post("/api/apply-pdf-edits", dependencies=[Depends(require_api_key)])
 async def apply_pdf_edits(
     request: Request,
     background_tasks: BackgroundTasks,
@@ -4788,11 +4860,17 @@ async def apply_pdf_edits(
         except Exception:
             pass
 
-        stem = Path(file.filename or "document").stem
+        download_filename = _sanitize_download_filename(
+            file.filename,
+            default_stem="document",
+            ext=".pdf",
+            prefix="DOOM_PDF_",
+            suffix="_edited",
+        )
         response = FileResponse(
             path=str(out_pdf),
             media_type="application/pdf",
-            filename=f"DOOM_PDF_{stem}_edited.pdf",
+            filename=download_filename,
             background=background_tasks,
         )
         background_tasks.add_task(cleanup, job_dir)

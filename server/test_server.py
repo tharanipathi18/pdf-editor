@@ -2734,6 +2734,110 @@ def test_recycle_soffice_listener_missing_or_incomplete_proc():
     print("✓ _recycle_soffice_listener missing, inaccessible & genuinely empty /proc checks OK")
 
 
+def test_sanitize_download_filename():
+    from app import MAX_DOWNLOAD_FILENAME_LEN, _sanitize_download_filename
+
+    # 1. Strips POSIX and Windows path traversal / separators
+    assert _sanitize_download_filename("../../etc/passwd.pdf", default_stem="document", ext=".pdf", prefix="DOOM_PDF_") == "DOOM_PDF_passwd.pdf"
+    assert _sanitize_download_filename(r"C:\Users\evil\..\secret\report.docx", default_stem="document", ext=".docx", prefix="DOOM_PDF_") == "DOOM_PDF_report.docx"
+    assert _sanitize_download_filename("../../../", default_stem="document", ext=".pdf", prefix="DOOM_PDF_") == "DOOM_PDF_document.pdf"
+
+    # 2. Strips control chars (CR, LF, NUL, C1), quotes, and header-injection delimiters
+    dirty = 'my"evil\r\nSet-Cookie: a=1\x00\x07\x1f\x85\'`;.pdf'
+    cleaned = _sanitize_download_filename(dirty, default_stem="document", ext=".pdf", prefix="DOOM_PDF_")
+    assert cleaned.startswith("DOOM_PDF_") and cleaned.endswith(".pdf")
+    for forbidden in ("/", "\\", '"', "'", "`", ";", ":", "\r", "\n", "\x00", "\x07", "\x1f", "\x85"):
+        assert forbidden not in cleaned, f"Forbidden char {forbidden!r} remained in {cleaned!r}"
+
+    # 3. Enforces hard 120-character limit while preserving prefix, suffix, and extension
+    very_long = ("a" * 300) + ".pdf"
+    capped = _sanitize_download_filename(very_long, default_stem="document", ext=".pdf", prefix="DOOM_PDF_", suffix="_edited")
+    assert len(capped) == MAX_DOWNLOAD_FILENAME_LEN == 120, f"Expected len 120, got {len(capped)}"
+    assert capped.startswith("DOOM_PDF_") and capped.endswith("_edited.pdf"), capped
+
+    # 4. Defense-in-depth on job metadata (ext=None preserves valid extension or falls back cleanly)
+    assert _sanitize_download_filename("DOOM_PDF_clean.docx", default_stem="DOOM_PDF_output", ext=None) == "DOOM_PDF_clean.docx"
+    assert _sanitize_download_filename("../../evil\r\n\"name\".pdf", default_stem="DOOM_PDF_output", ext=None) == "evilname.pdf"
+    assert _sanitize_download_filename("..pdf", default_stem="document", ext=".pdf", prefix="DOOM_PDF_") == "DOOM_PDF_document.pdf"
+    assert _sanitize_download_filename("", default_stem="DOOM_PDF_output", ext=None) == "DOOM_PDF_output"
+    assert _sanitize_download_filename(None, default_stem="DOOM_PDF_output", ext=None) == "DOOM_PDF_output"
+
+    # 5. Strips separators/quotes/control chars in non-extension fallback too
+    meta_long = "../../" + ("b" * 200) + "\r\n\".pdf"
+    meta_capped = _sanitize_download_filename(meta_long, default_stem="DOOM_PDF_output", ext=None)
+    assert len(meta_capped) == 120
+    assert meta_capped.endswith(".pdf")
+    assert "/" not in meta_capped and "\\" not in meta_capped and '"' not in meta_capped and "\r" not in meta_capped
+
+    print("✓ Download filename sanitizer OK")
+
+
+def test_cors_allowlist_and_api_key_auth():
+    import logging
+    from unittest.mock import patch
+    import app as app_mod
+
+    # 1. Verify ALLOWED_ORIGINS parser handles whitespace, trailing slashes, and duplicates
+    assert app_mod._parse_allowed_origins("https://a.example.com/, http://localhost:5173, https://a.example.com") == [
+        "https://a.example.com",
+        "http://localhost:5173",
+    ]
+    assert "https://doom-pdf.vercel.app" in app_mod.ALLOWED_ORIGINS
+    assert "http://localhost:5173" in app_mod.ALLOWED_ORIGINS
+
+    # 2. Verify disallowed origin does not receive Access-Control-Allow-Origin while allowlisted origin does
+    with TestClient(app) as c:
+        ok_cors = c.get("/health", headers={"Origin": "https://doom-pdf.vercel.app"})
+        assert ok_cors.headers.get("access-control-allow-origin") == "https://doom-pdf.vercel.app"
+        bad_cors = c.get("/health", headers={"Origin": "https://evil.example.com"})
+        assert bad_cors.headers.get("access-control-allow-origin") is None
+
+        # 3. Verify API_KEY enforced on all 7 expensive routes while /health & job routes stay open
+        protected_routes = [
+            "/api/word-to-pdf",
+            "/api/ppt-to-pdf",
+            "/api/pdf-to-word",
+            "/api/pdf-layout",
+            "/api/inspect-pdf",
+            "/api/pdf-edit",
+            "/api/apply-pdf-edits",
+        ]
+        with patch.object(app_mod, "API_KEY", "test-secret-key"):
+            for route in protected_routes:
+                missing_res = c.post(route)
+                assert missing_res.status_code == 401, f"{route} without key returned {missing_res.status_code}"
+                wrong_res = c.post(route, headers={"X-API-Key": "wrong-key"})
+                assert wrong_res.status_code == 401, f"{route} with wrong key returned {wrong_res.status_code}"
+            # /health and job routes remain accessible without X-API-Key
+            assert c.get("/health").status_code == 200
+            assert c.get("/api/jobs/nonexistent").status_code == 404
+            assert c.get("/api/jobs/nonexistent/download").status_code == 404
+            # Correct key passes dependency (returns 422 missing file, not 401)
+            ok_key_res = c.post("/api/inspect-pdf", headers={"X-API-Key": "test-secret-key"})
+            assert ok_key_res.status_code != 401, ok_key_res.status_code
+
+        # 4. Verify unset API_KEY logs a warning and allows request
+        warnings: list[str] = []
+
+        class WarnCap(logging.Handler):
+            def emit(self, record: logging.LogRecord) -> None:
+                if record.levelno >= logging.WARNING:
+                    warnings.append(record.getMessage())
+
+        app_logger = logging.getLogger("doompdf")
+        h = WarnCap()
+        app_logger.addHandler(h)
+        try:
+            with patch.object(app_mod, "API_KEY", ""):
+                res_unset = c.post("/api/inspect-pdf")
+                assert res_unset.status_code != 401
+        finally:
+            app_logger.removeHandler(h)
+        assert any("API_KEY" in w for w in warnings), warnings
+
+    print("✓ CORS allowlist & X-API-Key auth dependency OK")
+
+
 if __name__ == "__main__":
     test_health_endpoint()
     test_magic_bytes_validation_mismatch()
@@ -2763,4 +2867,6 @@ if __name__ == "__main__":
     test_recycle_soffice_listener_pid_reuse_and_pidfd()
     test_recycle_soffice_listener_permission_and_partial_failure()
     test_recycle_soffice_listener_missing_or_incomplete_proc()
+    test_sanitize_download_filename()
+    test_cors_allowlist_and_api_key_auth()
     print("\nALL SERVER TESTS PASSED PERFECTLY!")
