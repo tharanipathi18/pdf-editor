@@ -1109,7 +1109,7 @@ def test_rate_limiting_and_proxy_ip_safety():
     reset_rate_limiter()
     try:
         with TestClient(app) as c:
-            with patch("app.RATE_LIMIT_ENABLED", True), patch("app.RATE_LIMIT_PROCESSING_REQUESTS", 3), patch("app.RATE_LIMIT_TRUST_PROXY", False):
+            with patch("config.RATE_LIMIT_ENABLED", True), patch("config.RATE_LIMIT_PROCESSING_REQUESTS", 3), patch("config.RATE_LIMIT_TRUST_PROXY", False):
                 for idx in range(3):
                     # Spoofed X-Forwarded-For must be ignored when proxy trust is disabled
                     ok_res = c.post(
@@ -1129,7 +1129,7 @@ def test_rate_limiting_and_proxy_ip_safety():
                 assert "too many requests" in blocked_res.json()["detail"].lower()
 
             reset_rate_limiter()
-            with patch("app.RATE_LIMIT_ENABLED", True), patch("app.RATE_LIMIT_PROCESSING_REQUESTS", 2), patch("app.RATE_LIMIT_TRUST_PROXY", True), patch("app.RATE_LIMIT_TRUSTED_PROXIES", ""), patch("app.RATE_LIMIT_PROXY_HOPS", 1):
+            with patch("config.RATE_LIMIT_ENABLED", True), patch("config.RATE_LIMIT_PROCESSING_REQUESTS", 2), patch("config.RATE_LIMIT_TRUST_PROXY", True), patch("config.RATE_LIMIT_TRUSTED_PROXIES", ""), patch("config.RATE_LIMIT_PROXY_HOPS", 1):
                 # Leftmost spoofed IPs do not bypass rate limit for the rightmost real client IP (198.51.100.5)
                 r1 = c.post(
                     "/api/inspect-pdf",
@@ -1608,7 +1608,7 @@ def test_concurrent_queue_capacity_expiry_and_rate_limit_bounds():
             out_docx.write_bytes(b"PK\x03\x04fake-docx")
 
         with TestClient(app) as c:
-            with patch("app.MAX_CONVERSION_QUEUE", 2), patch("app.RATE_LIMIT_ENABLED", False), patch("app._find_soffice_path", return_value="soffice"), patch("app._run_soffice_convert", side_effect=slow_fake_office), patch("app._run_pdf2docx_convert", side_effect=slow_fake_p2w):
+            with patch("app.MAX_CONVERSION_QUEUE", 2), patch("config.RATE_LIMIT_ENABLED", False), patch("app._find_soffice_path", return_value="soffice"), patch("app._run_soffice_convert", side_effect=slow_fake_office), patch("app._run_pdf2docx_convert", side_effect=slow_fake_p2w):
                 def _fire_request(idx: int):
                     kind = idx % 3
                     if kind == 0:
@@ -1681,7 +1681,7 @@ def test_concurrent_queue_capacity_expiry_and_rate_limit_bounds():
 
             # 3. Rate limiter bucket map stays strictly bounded by RATE_LIMIT_MAX_CLIENTS
             reset_rate_limiter()
-            with patch("app.RATE_LIMIT_ENABLED", True), patch("app.RATE_LIMIT_MAX_CLIENTS", 100), patch("app.RATE_LIMIT_PROCESSING_REQUESTS", 5), patch("app.RATE_LIMIT_TRUST_PROXY", True), patch("app.RATE_LIMIT_PROXY_HOPS", 1):
+            with patch("config.RATE_LIMIT_ENABLED", True), patch("config.RATE_LIMIT_MAX_CLIENTS", 100), patch("config.RATE_LIMIT_PROCESSING_REQUESTS", 5), patch("config.RATE_LIMIT_TRUST_PROXY", True), patch("config.RATE_LIMIT_PROXY_HOPS", 1):
                 for i in range(135):
                     r = c.post(
                         "/api/inspect-pdf",
