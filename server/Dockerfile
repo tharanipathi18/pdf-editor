@@ -25,7 +25,8 @@ WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
-COPY app.py uno_convert.py start.sh ./
+COPY app.py config.py rate_limit.py security.py jobs.py process_utils.py uno_convert.py start.sh ./
+COPY routes/ ./routes/
 
 RUN sed -i 's/\r$//' /app/start.sh /app/uno_convert.py \
     && chmod +x /app/start.sh \

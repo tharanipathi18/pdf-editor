@@ -278,7 +278,7 @@ def test_async_jobs_and_chunked_pdf_to_word():
             out_pdf.write_bytes(b"%PDF-1.4\n%%EOF\n")
             return out_pdf
 
-        with patch("process_utils.shutil.which", return_value="soffice"), patch("app._run_soffice_convert", side_effect=fake_soffice_convert):
+        with patch("process_utils.shutil.which", return_value="soffice"), patch("process_utils._run_soffice_convert", side_effect=fake_soffice_convert):
             w2p_res = c.post(
                 "/api/word-to-pdf",
                 files={"file": ("sample.docx", io.BytesIO(b"PK\x03\x04fake_docx"), "application/vnd.openxmlformats-officedocument.wordprocessingml.document")}
@@ -341,7 +341,7 @@ def test_memory_optimizations():
             JOBS["large_job"] = {"status": "processing", "output_path": None, "finished_at": None}
 
         try:
-            with patch("app._run_soffice_convert", side_effect=fake_convert), patch("process_utils._recycle_soffice_listener") as mock_recycle:
+            with patch("process_utils._run_soffice_convert", side_effect=fake_convert), patch("process_utils._recycle_soffice_listener") as mock_recycle:
                 _word_to_pdf_job("small_job", "soffice", tmp_path, small_in)
                 assert mock_recycle.call_count == 0
                 _word_to_pdf_job("large_job", "soffice", tmp_path, large_in)
@@ -793,7 +793,7 @@ def test_cors_content_disposition_doc_validation_and_pdf2docx_layout():
             out_pdf.write_bytes(b"%PDF-1.4\n%%EOF\n")
             return out_pdf
 
-        with patch("process_utils.shutil.which", return_value="soffice"), patch("app._run_soffice_convert", side_effect=fake_doc_convert):
+        with patch("process_utils.shutil.which", return_value="soffice"), patch("process_utils._run_soffice_convert", side_effect=fake_doc_convert):
             doc_res = c.post(
                 "/api/word-to-pdf",
                 files={"file": ("legacy_report.doc", io.BytesIO(ole2_header), "application/msword")},
@@ -939,7 +939,7 @@ def test_ppt_to_pdf_endpoint():
         assert bad_ext.status_code == 415
 
         # 2. Invalid magic bytes for .pptx and .ppt return 415
-        with patch("app._find_soffice_path", return_value="soffice"):
+        with patch("process_utils._find_soffice_path", return_value="soffice"):
             bad_pptx = c.post(
                 "/api/ppt-to-pdf",
                 files={"file": ("slides.pptx", io.BytesIO(b"NOT_A_ZIP_PPTX"), "application/vnd.openxmlformats-officedocument.presentationml.presentation")},
@@ -961,7 +961,7 @@ def test_ppt_to_pdf_endpoint():
                 out_pdf.write_bytes(b"%PDF-1.4\n%%EOF\n")
                 return out_pdf
 
-            with patch("app._run_soffice_convert", side_effect=fake_ppt_convert):
+            with patch("process_utils._run_soffice_convert", side_effect=fake_ppt_convert):
                 pptx_res = c.post(
                     "/api/ppt-to-pdf",
                     files={"file": ("pitch_deck.pptx", io.BytesIO(b"PK\x03\x04fake_pptx_archive"), "application/vnd.openxmlformats-officedocument.presentationml.presentation")},
@@ -984,7 +984,7 @@ def test_ppt_to_pdf_endpoint():
                 assert ppt_res.content.startswith(b"%PDF-")
                 assert len(created_dirs) >= 2 and not created_dirs[-1].exists()
 
-            with patch("app._run_soffice_convert", side_effect=TimeoutError("Timed out")):
+            with patch("process_utils._run_soffice_convert", side_effect=TimeoutError("Timed out")):
                 to_res = c.post(
                     "/api/ppt-to-pdf",
                     files={"file": ("slow.pptx", io.BytesIO(b"PK\x03\x04slow_pptx"), "application/vnd.openxmlformats-officedocument.presentationml.presentation")},
@@ -1014,7 +1014,7 @@ def test_generic_error_responses_do_not_leak_exceptions():
     try:
         with TestClient(app, raise_server_exceptions=False) as c:
             # 1. Inspect PDF unexpected error -> 500 generic detail, detail logged server-side
-            with patch("app._run_inspect_pdf", side_effect=RuntimeError(secret_marker)):
+            with patch("routes.inspect._run_inspect_pdf", side_effect=RuntimeError(secret_marker)):
                 res = c.post(
                     "/api/inspect-pdf",
                     files={"file": ("sample.pdf", io.BytesIO(pdf_bytes), "application/pdf")},
@@ -1024,7 +1024,7 @@ def test_generic_error_responses_do_not_leak_exceptions():
                 assert res.json()["detail"] == "PDF inspection failed."
 
             # 2. PDF layout unexpected error -> 500 generic detail
-            with patch("app._run_pdf_layout", side_effect=RuntimeError(secret_marker)):
+            with patch("routes.pdf_layout._run_pdf_layout", side_effect=RuntimeError(secret_marker)):
                 res = c.post(
                     "/api/pdf-layout",
                     files={"file": ("sample.pdf", io.BytesIO(pdf_bytes), "application/pdf")},
@@ -1043,7 +1043,7 @@ def test_generic_error_responses_do_not_leak_exceptions():
             assert bad_json_res.status_code == 422
             assert secret_marker not in bad_json_res.text
 
-            with patch("app._run_apply_edits", side_effect=RuntimeError(secret_marker)):
+            with patch("routes.pdf_edit._run_apply_edits", side_effect=RuntimeError(secret_marker)):
                 res = c.post(
                     "/api/pdf-edit",
                     files={"file": ("sample.pdf", io.BytesIO(pdf_bytes), "application/pdf")},
@@ -1054,8 +1054,8 @@ def test_generic_error_responses_do_not_leak_exceptions():
                 assert res.json()["detail"] == "Applying PDF edits failed."
 
             # 4. PPT timeout & internal error -> generic 504 / 500
-            with patch("app._find_soffice_path", return_value="soffice"):
-                with patch("app._run_soffice_convert", side_effect=TimeoutError(secret_marker)):
+            with patch("process_utils._find_soffice_path", return_value="soffice"):
+                with patch("process_utils._run_soffice_convert", side_effect=TimeoutError(secret_marker)):
                     to_res = c.post(
                         "/api/ppt-to-pdf",
                         files={"file": ("deck.pptx", io.BytesIO(b"PK\x03\x04pptx"), "application/vnd.openxmlformats-officedocument.presentationml.presentation")},
@@ -1063,7 +1063,7 @@ def test_generic_error_responses_do_not_leak_exceptions():
                     assert to_res.status_code == 504
                     assert secret_marker not in to_res.text
 
-                with patch("app._run_soffice_convert", side_effect=RuntimeError(secret_marker)):
+                with patch("process_utils._run_soffice_convert", side_effect=RuntimeError(secret_marker)):
                     err_res = c.post(
                         "/api/ppt-to-pdf",
                         files={"file": ("deck.pptx", io.BytesIO(b"PK\x03\x04pptx"), "application/vnd.openxmlformats-officedocument.presentationml.presentation")},
@@ -1073,7 +1073,7 @@ def test_generic_error_responses_do_not_leak_exceptions():
 
             # 5. Async job error stored & returned as generic message
             import time
-            with patch("app._run_pdf2docx_convert", side_effect=RuntimeError(secret_marker)):
+            with patch("routes.conversions._run_pdf2docx_convert", side_effect=RuntimeError(secret_marker)):
                 q_res = c.post(
                     "/api/pdf-to-word",
                     files={"file": ("doc.pdf", io.BytesIO(pdf_bytes), "application/pdf")},
@@ -1187,7 +1187,7 @@ def test_bounded_conversion_queue_and_rejections():
                     assert "retry-after" in rej_p2w.headers
 
                     # Excess async word-to-pdf rejected cleanly with 503
-                    with patch("app._find_soffice_path", return_value="soffice"):
+                    with patch("process_utils._find_soffice_path", return_value="soffice"):
                         rej_w2p = c.post(
                             "/api/word-to-pdf",
                             files={"file": ("full.docx", io.BytesIO(b"PK\x03\x04docx"), "application/vnd.openxmlformats-officedocument.wordprocessingml.document")},
@@ -1318,7 +1318,7 @@ def test_pdf_resource_limits_and_timeouts():
             assert res_edit.status_code == 422
 
             # 2. Page limit enforcement on inspect-pdf & pdf-to-word
-            with patch("app.MAX_PAGES_INSPECT", 2):
+            with patch("config.MAX_PAGES_INSPECT", 2):
                 res_p = c.post(
                     "/api/inspect-pdf",
                     files={"file": ("3p.pdf", io.BytesIO(multi_bytes), "application/pdf")},
@@ -1326,7 +1326,7 @@ def test_pdf_resource_limits_and_timeouts():
                 assert res_p.status_code == 422
                 assert "page limit" in res_p.json()["detail"].lower()
 
-            with patch("app.MAX_PAGES_PDF_TO_WORD", 2):
+            with patch("config.MAX_PAGES_PDF_TO_WORD", 2):
                 res_p2w = c.post(
                     "/api/pdf-to-word",
                     files={"file": ("3p.pdf", io.BytesIO(multi_bytes), "application/pdf")},
@@ -1334,7 +1334,7 @@ def test_pdf_resource_limits_and_timeouts():
                 assert res_p2w.status_code == 422
 
             # 3. Edit operations count cap
-            with patch("app.MAX_EDIT_OPERATIONS", 2):
+            with patch("config.MAX_EDIT_OPERATIONS", 2):
                 too_many_edits = [{"page": 0, "is_new": True, "new_text": str(i)} for i in range(3)]
                 res_ops = c.post(
                     "/api/pdf-edit",
@@ -1348,7 +1348,7 @@ def test_pdf_resource_limits_and_timeouts():
                 time.sleep(0.25)
                 return []
 
-            with patch("config.PDF_OP_TIMEOUT_S", 0.05), patch("app._run_inspect_pdf", side_effect=slow_inspect):
+            with patch("config.PDF_OP_TIMEOUT_S", 0.05), patch("routes.inspect._run_inspect_pdf", side_effect=slow_inspect):
                 to_res = c.post(
                     "/api/inspect-pdf",
                     files={"file": ("slow.pdf", io.BytesIO(multi_bytes), "application/pdf")},
@@ -1392,7 +1392,7 @@ def test_pymupdf_timeout_holds_semaphore_and_temp_until_thread_exits():
             return []
 
         with TestClient(app) as c:
-            with patch("config.PDF_OP_TIMEOUT_S", 0.05), patch("config.MAX_SEMAPHORE_WAIT_S", 0.04), patch("app._run_inspect_pdf", side_effect=blocked_inspect):
+            with patch("config.PDF_OP_TIMEOUT_S", 0.05), patch("config.MAX_SEMAPHORE_WAIT_S", 0.04), patch("routes.inspect._run_inspect_pdf", side_effect=blocked_inspect):
                 t0 = time.monotonic()
                 res_timeout = c.post(
                     "/api/inspect-pdf",
@@ -1450,7 +1450,7 @@ def test_pymupdf_timeout_holds_semaphore_and_temp_until_thread_exits():
                 edit_done.set()
 
         with TestClient(app) as c:
-            with patch("config.PDF_OP_TIMEOUT_S", 0.05), patch("config.MAX_SEMAPHORE_WAIT_S", 0.04), patch("app._run_apply_edits", side_effect=failing_after_timeout_edit):
+            with patch("config.PDF_OP_TIMEOUT_S", 0.05), patch("config.MAX_SEMAPHORE_WAIT_S", 0.04), patch("routes.pdf_edit._run_apply_edits", side_effect=failing_after_timeout_edit):
                 res_to_edit = c.post(
                     "/api/pdf-edit",
                     files={"file": ("slow_edit.pdf", io.BytesIO(sample_bytes), "application/pdf")},
@@ -1610,7 +1610,7 @@ def test_concurrent_queue_capacity_expiry_and_rate_limit_bounds():
             out_docx.write_bytes(b"PK\x03\x04fake-docx")
 
         with TestClient(app) as c:
-            with patch("config.MAX_CONVERSION_QUEUE", 2), patch("config.RATE_LIMIT_ENABLED", False), patch("app._find_soffice_path", return_value="soffice"), patch("app._run_soffice_convert", side_effect=slow_fake_office), patch("app._run_pdf2docx_convert", side_effect=slow_fake_p2w):
+            with patch("config.MAX_CONVERSION_QUEUE", 2), patch("config.RATE_LIMIT_ENABLED", False), patch("process_utils._find_soffice_path", return_value="soffice"), patch("process_utils._run_soffice_convert", side_effect=slow_fake_office), patch("routes.conversions._run_pdf2docx_convert", side_effect=slow_fake_p2w):
                 def _fire_request(idx: int):
                     kind = idx % 3
                     if kind == 0:
