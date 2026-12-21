@@ -1,30 +1,9 @@
-import React, { useEffect, useState } from 'react';
+import React from 'react';
 import { Link } from 'react-router-dom';
 import { CATEGORIES, getToolsByCategory } from '../config/toolsRegistry';
 import ToolCard from '../components/common/ToolCard';
-import {
-  getAdminAuthState,
-  getCachedSiteConfig,
-  isToolDisabled,
-  subscribeAdminAuth,
-  subscribeSiteConfig,
-  verifyAdminSession,
-} from '../lib/adminService';
 
 export default function AllTools() {
-  const [siteConfig, setSiteConfig] = useState(() => getCachedSiteConfig());
-  const [isAdmin, setIsAdmin] = useState(() => getAdminAuthState().isAdmin);
-
-  useEffect(() => {
-    const unsubConfig = subscribeSiteConfig(setSiteConfig);
-    const unsubAdmin = subscribeAdminAuth((authState) => setIsAdmin(Boolean(authState.isAdmin)));
-    verifyAdminSession().catch(() => {});
-    return () => {
-      unsubConfig();
-      unsubAdmin();
-    };
-  }, []);
-
   const groupedCategories = CATEGORIES.filter((cat) => cat !== 'All');
 
   return (
@@ -63,8 +42,6 @@ export default function AllTools() {
                     key={tool.id}
                     tool={tool}
                     index={index}
-                    isDisabled={isToolDisabled(tool.slug, siteConfig)}
-                    isAdmin={isAdmin}
                   />
                 ))}
               </div>

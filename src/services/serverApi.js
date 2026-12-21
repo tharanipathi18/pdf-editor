@@ -11,25 +11,38 @@
  */
 
 import { APP_CONFIG } from '../config/appConfig.js';
-import { getActiveBackendUrl } from '../lib/adminService.js';
+import { validateBackendUrl } from '../lib/urlSecurity.js';
 
 export const SERVER_TOOLS = ['pdf-to-word', 'word-to-pdf', 'ppt-to-pdf', 'edit-pdf'];
+export const DEFAULT_PRECISION_API_URL = 'https://doom-pdf.onrender.com';
+export const SERVER_WAKING_MESSAGE =
+  'Conversion server is waking up (this can take ~30s). Please wait a moment and try again.';
 
-const DEFAULT_PRECISION_API_URL = 'https://doom-pdf.onrender.com';
 const PDF_MIME_TYPE = 'application/pdf';
 const DOCX_MIME_TYPE =
   'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
 
 export function getApiUrl() {
-  const dynamicUrl = getActiveBackendUrl();
-  if (dynamicUrl) return dynamicUrl;
-  const envUrl =
-    (typeof import.meta !== 'undefined' && import.meta.env?.VITE_API_URL) ||
-    APP_CONFIG?.apiUrl ||
-    APP_CONFIG?.conversionApiUrl ||
-    DEFAULT_PRECISION_API_URL;
-  const normalized = String(envUrl || DEFAULT_PRECISION_API_URL).trim().replace(/\/+$/, '');
-  return normalized || DEFAULT_PRECISION_API_URL;
+  return APP_CONFIG.apiUrl || '';
+}
+
+export function getApiUrlError() {
+  return APP_CONFIG.apiUrlError || null;
+}
+
+function assertValidBackendUrl(apiUrl) {
+  const candidate = String(apiUrl || '').trim();
+  if (!candidate) {
+    throw new Error(
+      getApiUrlError() ||
+        'Precision server URL is not configured or failed HTTPS security validation.'
+    );
+  }
+  const check = validateBackendUrl(candidate, { context: 'backend URL' });
+  if (!check.ok) {
+    throw new Error(check.error);
+  }
+  return check.url;
 }
 
 const WAKE_STORAGE_KEY = 'doom_server_woken';
@@ -37,8 +50,8 @@ const WAKE_TIMEOUT_MS = 35000;
 const WAKE_MAX_ATTEMPTS = 4;
 const DEPLOY_RETRY_ATTEMPTS = 3;
 const DEPLOY_RETRY_DELAY_MS = 3000;
-const TRANSIENT_DEPLOY_STATUSES = new Set([404, 502, 503]);
-const RECONNECT_MESSAGE = 'Server updating, reconnecting...';
+const TRANSIENT_DEPLOY_STATUSES = new Set([404, 502, 503, 504]);
+const RECONNECT_MESSAGE = 'Conversion server is waking up (this can take ~30s)...';
 
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -49,8 +62,11 @@ const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
  */
 export async function wakePrecisionServer() {
   try {
-    const apiUrl = getApiUrl();
-    if (!apiUrl) return;
+    const rawUrl = getApiUrl();
+    if (!rawUrl) return;
+    const check = validateBackendUrl(rawUrl, { context: 'backend URL' });
+    if (!check.ok) return;
+    const apiUrl = check.url;
 
     if (typeof sessionStorage !== 'undefined') {
       if (sessionStorage.getItem(WAKE_STORAGE_KEY)) return;
@@ -77,11 +93,13 @@ export async function wakePrecisionServer() {
  * Returns true if server responds with status "ok" or "healthy".
  */
 export async function pingHealth(apiUrl, timeoutMs = WAKE_TIMEOUT_MS) {
-  if (!apiUrl) return false;
+  const check = validateBackendUrl(apiUrl, { context: 'backend URL' });
+  if (!check.ok) return false;
+  const safeUrl = check.url;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const res = await fetch(`${apiUrl}/health`, {
+    const res = await fetch(`${safeUrl}/health`, {
       method: 'GET',
       signal: controller.signal,
     });
@@ -99,17 +117,13 @@ export async function pingHealth(apiUrl, timeoutMs = WAKE_TIMEOUT_MS) {
  * Ensures the precision server is awake (polling with retries if sleeping or rolling on Render).
  */
 export async function ensureServerAwake(apiUrl, onProgress, maxAttempts = WAKE_MAX_ATTEMPTS) {
-  if (!apiUrl) {
-    throw new Error(
-      'Precision server URL is not configured. Please set VITE_API_URL in your environment.'
-    );
-  }
+  const safeUrl = assertValidBackendUrl(apiUrl);
 
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
     if (onProgress && attempt > 1) {
       onProgress(`Waking precision server (${attempt}/${maxAttempts})...`);
     }
-    const isAwake = await pingHealth(apiUrl, WAKE_TIMEOUT_MS);
+    const isAwake = await pingHealth(safeUrl, WAKE_TIMEOUT_MS);
     if (isAwake) return true;
 
     if (attempt < maxAttempts) {
@@ -123,14 +137,12 @@ export async function ensureServerAwake(apiUrl, onProgress, maxAttempts = WAKE_M
     }
   }
 
-  throw new Error(
-    `${RECONNECT_MESSAGE} Unable to reach the DOOM PDF precision server. Please retry in a few seconds.`
-  );
+  throw new Error(SERVER_WAKING_MESSAGE);
 }
 
 /**
  * Shared fetch helper that retries transient deploy/rollout errors
- * (HTTP 404, 502, 503 or network failures) up to 3 attempts with 3s backoff.
+ * (HTTP 404, 502, 503, 504 or network failures) up to 3 attempts with 3s backoff.
  */
 async function fetchWithDeployRetry(url, options = {}, onProgress, timeoutMs = 120000) {
   for (let attempt = 1; attempt <= DEPLOY_RETRY_ATTEMPTS; attempt++) {
@@ -152,7 +164,7 @@ async function fetchWithDeployRetry(url, options = {}, onProgress, timeoutMs = 1
           await delay(DEPLOY_RETRY_DELAY_MS);
           continue;
         }
-        throw new Error(`${RECONNECT_MESSAGE} (HTTP ${res.status}). Please retry in a moment.`);
+        throw new Error(SERVER_WAKING_MESSAGE);
       }
 
       return res;
@@ -160,11 +172,10 @@ async function fetchWithDeployRetry(url, options = {}, onProgress, timeoutMs = 1
       clearTimeout(timer);
 
       if (err?.name === 'AbortError') {
-        throw new Error(`Operation timed out on the precision conversion server (${Math.round(timeoutMs / 1000)}s limit).`);
+        throw new Error(SERVER_WAKING_MESSAGE);
       }
 
-      const isTransientStatusError = err?.message?.startsWith(RECONNECT_MESSAGE);
-      if (isTransientStatusError) {
+      if (err?.message === SERVER_WAKING_MESSAGE) {
         throw err;
       }
 
@@ -176,18 +187,18 @@ async function fetchWithDeployRetry(url, options = {}, onProgress, timeoutMs = 1
         continue;
       }
 
-      throw new Error(`${RECONNECT_MESSAGE} (${err?.message || 'Network connection failed'}). Please retry in a moment.`);
+      throw new Error(SERVER_WAKING_MESSAGE);
     }
   }
 
-  throw new Error(RECONNECT_MESSAGE);
+  throw new Error(SERVER_WAKING_MESSAGE);
 }
 
 /**
  * Executes a direct API request to the precision backend with deploy retry, timeout, and error handling.
  */
 export async function callPrecisionServer(endpoint, formData, onProgress, timeoutMs = 120000) {
-  const apiUrl = getApiUrl();
+  const apiUrl = assertValidBackendUrl(getApiUrl());
   await ensureServerAwake(apiUrl, onProgress);
 
   if (onProgress) {
@@ -305,7 +316,7 @@ async function ensureTypedDocumentBlob(rawBlob, expectedMimeType, fallbackErrorM
  * Polls GET /api/jobs/{job_id} and downloads the completed conversion artifact.
  */
 async function pollAndDownloadJob(jobId, defaultFilename, onProgress, options = {}) {
-  const apiUrl = getApiUrl();
+  const apiUrl = assertValidBackendUrl(getApiUrl());
   const deadline = Date.now() + JOB_MAX_WAIT_MS;
   let consecutiveNetworkErrors = 0;
 
@@ -326,7 +337,7 @@ async function pollAndDownloadJob(jobId, defaultFilename, onProgress, options = 
           onProgress(RECONNECT_MESSAGE);
         }
         if (consecutiveNetworkErrors >= DEPLOY_RETRY_ATTEMPTS) {
-          throw new Error(`${RECONNECT_MESSAGE} (HTTP ${pollRes.status}). Please retry in a moment.`);
+          throw new Error(SERVER_WAKING_MESSAGE);
         }
         await delay(DEPLOY_RETRY_DELAY_MS);
         continue;
@@ -346,11 +357,11 @@ async function pollAndDownloadJob(jobId, defaultFilename, onProgress, options = 
       const isTransientErr =
         err?.name === 'AbortError' ||
         /failed to fetch|network/i.test(err?.message || '') ||
-        err?.message?.startsWith(RECONNECT_MESSAGE);
+        err?.message === SERVER_WAKING_MESSAGE;
       if (!isTransientErr) {
         throw err;
       }
-      if (err?.message?.startsWith(RECONNECT_MESSAGE)) {
+      if (err?.message === SERVER_WAKING_MESSAGE) {
         throw err;
       }
       consecutiveNetworkErrors += 1;
@@ -358,7 +369,7 @@ async function pollAndDownloadJob(jobId, defaultFilename, onProgress, options = 
         onProgress(RECONNECT_MESSAGE);
       }
       if (consecutiveNetworkErrors >= DEPLOY_RETRY_ATTEMPTS) {
-        throw new Error(`${RECONNECT_MESSAGE} (${err.message || 'Network error'}).`);
+        throw new Error(SERVER_WAKING_MESSAGE);
       }
       await delay(DEPLOY_RETRY_DELAY_MS);
       continue;
@@ -375,7 +386,7 @@ async function pollAndDownloadJob(jobId, defaultFilename, onProgress, options = 
   }
 
   if (Date.now() >= deadline) {
-    throw new Error('Document conversion timed out while waiting for the precision server.');
+    throw new Error(SERVER_WAKING_MESSAGE);
   }
 
   if (onProgress) {
@@ -432,7 +443,7 @@ async function runAsyncConversionJob(endpoint, file, defaultFilename, onProgress
  * POST /api/word-to-pdf (async job + polling)
  */
 export async function convertWordToPdf(file, onProgress) {
-  const defaultName = `DOOM_PDF_${file.name.replace(/\.[^/.]+$/, '')}.pdf`;
+  const defaultName = `DOOM_PDF_${String(file?.name || 'document').replace(/\.[^/.]+$/, '')}.pdf`;
   return await runAsyncConversionJob('/api/word-to-pdf', file, defaultName, onProgress, {
     expectedMimeType: PDF_MIME_TYPE,
   });
@@ -442,7 +453,7 @@ export async function convertWordToPdf(file, onProgress) {
  * POST /api/ppt-to-pdf (returns PDF FileResponse directly, or polls if 202 async job)
  */
 export async function convertPptToPdf(file, onProgress) {
-  const defaultName = `DOOM_PDF_${file.name.replace(/\.[^/.]+$/, '')}.pdf`;
+  const defaultName = `DOOM_PDF_${String(file?.name || 'presentation').replace(/\.[^/.]+$/, '')}.pdf`;
   const formData = new FormData();
   formData.append('file', file);
 
@@ -480,7 +491,7 @@ export async function convertPdfToWord(file, optionsOrProgress = {}, maybeOnProg
     options = {};
   }
   const mode = options?.mode === 'visual' ? 'visual' : 'text';
-  const defaultName = `DOOM_PDF_${file.name.replace(/\.[^/.]+$/, '')}.docx`;
+  const defaultName = `DOOM_PDF_${String(file?.name || 'document').replace(/\.[^/.]+$/, '')}.docx`;
   return await runAsyncConversionJob('/api/pdf-to-word', file, defaultName, onProgress, {
     mode,
     expectedMimeType: DOCX_MIME_TYPE,
@@ -530,6 +541,9 @@ export async function applyPdfEditsOnServer(file, editsList, onProgress) {
     PDF_MIME_TYPE,
     'Edited PDF download returned invalid or empty data.'
   );
-  const filename = extractFilename(res, `DOOM_PDF_${file.name.replace(/\.[^/.]+$/, '')}_edited.pdf`);
+  const filename = extractFilename(
+    res,
+    `DOOM_PDF_${String(file?.name || 'document').replace(/\.[^/.]+$/, '')}_edited.pdf`
+  );
   return { blob, filename, serverPowered: true };
 }

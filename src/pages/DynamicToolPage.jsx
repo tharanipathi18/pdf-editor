@@ -2,7 +2,6 @@ import React from 'react';
 import { useParams, Link } from 'react-router-dom';
 import { getToolBySlug } from '../config/toolsRegistry';
 import ToolWorkspace from '../components/workspace/ToolWorkspace';
-import ToolGuard from '../components/common/ToolGuard';
 import { AlertCircle, ArrowLeft } from 'lucide-react';
 
 export default function DynamicToolPage({ activePdfFile = null, onActivePdfChange = null }) {
@@ -35,13 +34,11 @@ export default function DynamicToolPage({ activePdfFile = null, onActivePdfChang
   }
 
   return (
-    <ToolGuard toolKey={tool.id} toolName={tool.title}>
-      <ToolWorkspace
-        key={slug}
-        tool={tool}
-        activePdfFile={activePdfFile}
-        onActivePdfChange={onActivePdfChange}
-      />
-    </ToolGuard>
+    <ToolWorkspace
+      key={slug}
+      tool={tool}
+      activePdfFile={activePdfFile}
+      onActivePdfChange={onActivePdfChange}
+    />
   );
 }

@@ -29,7 +29,6 @@ import { getPdfLayoutOnServer } from '../../services/serverApi.js';
 import { loadPdfDocument } from '../../engines/pdfjsSetup.js';
 import { resolveOutputFilename, splitFilename } from '../../utils/formatters.js';
 import EditableFileName from '../common/EditableFileName.jsx';
-import AdSlot from '../AdSlot.jsx';
 
 const BASE_PDF_SCALE = 1.35;
 
@@ -1682,8 +1681,6 @@ const VisualPdfEditor = forwardRef(function VisualPdfEditor(
           )}
         </div>
       </div>
-
-      <AdSlot slotKey="editor_bottom" className="max-w-5xl" />
 
       {/* Signature Creation Modal */}
       {isSigModalOpen && (

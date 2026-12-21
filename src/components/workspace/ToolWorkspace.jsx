@@ -15,11 +15,10 @@ import ProcessedDocumentPreview from './ProcessedDocumentPreview';
 import FilePreviewCard from './FilePreviewCard';
 import ToolIcon from '../common/ToolIcon';
 import EditableFileName from '../common/EditableFileName';
-import AdSlot from '../AdSlot';
 import { executeToolEngine } from '../../engines';
+import { wakePrecisionServer } from '../../services/serverApi';
 import { formatBytes, resolveOutputFilename, splitFilename } from '../../utils/formatters';
 import { APP_CONFIG } from '../../config/appConfig';
-import { trackEvent } from '../../lib/adminService';
 
 const VISUAL_STUDIO_TOOLS = ['edit-pdf', 'sign-pdf'];
 
@@ -45,10 +44,6 @@ function getSelectButtonLabel(toolId) {
   if (toolId === 'ppt-to-pdf') return 'Select PowerPoint files';
   if (toolId === 'jpg-to-pdf' || toolId === 'scan-pdf') return 'Select images';
   return 'Select PDF files';
-}
-
-function getAnalyticsToolName(toolId) {
-  return toolId === 'ppt-to-pdf' ? 'ppt_to_pdf' : toolId;
 }
 
 function renderAccentedTitle(title) {
@@ -96,6 +91,12 @@ export default function ToolWorkspace({ tool, activePdfFile = null, onActivePdfC
   const editorRef = useRef(null);
   const previewRef = useRef(null);
   const scanRef = useRef(null);
+
+  useEffect(() => {
+    if (tool.serverPowered) {
+      wakePrecisionServer();
+    }
+  }, [tool.serverPowered]);
 
   useEffect(() => {
     if (shouldAutoOpenTransferred) {
@@ -266,20 +267,10 @@ export default function ToolWorkspace({ tool, activePdfFile = null, onActivePdfC
     setProcessingStatus(null);
 
     const mergedConfig = { ...configState, ...extraConfig };
-    const startedAt = performance.now();
 
     try {
       const result = await executeToolEngine(tool.id, files, mergedConfig, (status) => {
         setProcessingStatus(status);
-      });
-
-      const elapsedMs = Math.round(performance.now() - startedAt);
-      trackEvent({
-        event_type: 'tool_run',
-        page_path: location.pathname,
-        tool_name: getAnalyticsToolName(tool.id),
-        status: 'success',
-        duration_ms: elapsedMs,
       });
 
       setProgressPercent(100);
@@ -318,14 +309,6 @@ export default function ToolWorkspace({ tool, activePdfFile = null, onActivePdfC
 
       setStage('download');
     } catch (err) {
-      const elapsedMs = Math.round(performance.now() - startedAt);
-      trackEvent({
-        event_type: 'tool_run',
-        page_path: location.pathname,
-        tool_name: getAnalyticsToolName(tool.id),
-        status: 'error',
-        duration_ms: elapsedMs,
-      });
       console.error(`Error processing tool ${tool.id}:`, err);
       setErrorMsg(err.message || 'An unexpected error occurred while processing the document.');
     } finally {
@@ -364,14 +347,8 @@ export default function ToolWorkspace({ tool, activePdfFile = null, onActivePdfC
       });
       setIsScanCameraOpen(false);
       setStage('download');
-      trackEvent({
-        event_type: 'tool_run',
-        page_path: location.pathname,
-        tool_name: tool.id,
-        status: 'success',
-      });
     },
-    [onActivePdfChange, location.pathname, tool.id]
+    [onActivePdfChange]
   );
 
   const handleVisualEditorSave = useCallback(
@@ -480,18 +457,33 @@ export default function ToolWorkspace({ tool, activePdfFile = null, onActivePdfC
 
       {/* Error Alert Banner */}
       {errorMsg && (
-        <div className="p-4 rounded-[14px] bg-[var(--s)] border border-[var(--acc)] text-xs sm:text-sm text-[var(--tx)] flex items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5 min-w-0">
+        <div
+          role="alert"
+          className="p-4 rounded-[14px] bg-[var(--s)] border border-[var(--acc)] text-xs sm:text-sm text-[var(--tx)] flex flex-wrap items-center justify-between gap-3"
+        >
+          <div className="flex items-center gap-2.5 min-w-0 flex-1">
             <AlertCircle className="w-4 h-4 text-[var(--acc)] shrink-0" />
             <span className="break-words">{errorMsg}</span>
           </div>
-          <button
-            type="button"
-            onClick={() => setErrorMsg(null)}
-            className="text-xs font-semibold text-[var(--acc)] hover:underline shrink-0 cursor-pointer"
-          >
-            Dismiss
-          </button>
+          <div className="flex items-center gap-2.5 shrink-0">
+            {tool.serverPowered && files.length > 0 && stage !== 'editor' && (
+              <button
+                type="button"
+                disabled={isProcessing}
+                onClick={() => handleStartProcess()}
+                className="px-3.5 py-1.5 rounded-[10px] bg-[var(--acc)] hover:bg-[var(--acc2)] text-[var(--ink)] text-xs font-semibold transition-colors duration-150 disabled:opacity-50 cursor-pointer"
+              >
+                Retry
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setErrorMsg(null)}
+              className="text-xs font-semibold text-[var(--acc)] hover:underline cursor-pointer"
+            >
+              Dismiss
+            </button>
+          </div>
         </div>
       )}
 
@@ -519,7 +511,6 @@ export default function ToolWorkspace({ tool, activePdfFile = null, onActivePdfC
       {/* EMPTY STATE DROP BOX */}
       {stage === 'upload' && !isScanCameraOpen && (
         <div className="space-y-4">
-          <AdSlot slotKey="tool_top" />
           <div
             onDragEnter={() => setIsDropZoneHover(true)}
             onDragLeave={() => setIsDropZoneHover(false)}
@@ -806,10 +797,6 @@ export default function ToolWorkspace({ tool, activePdfFile = null, onActivePdfC
             )}
           </aside>
         </div>
-      )}
-
-      {stage === 'download' && downloadInfo && (
-        <AdSlot slotKey="result_banner" />
       )}
     </div>
   );
