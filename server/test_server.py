@@ -195,7 +195,7 @@ def test_soffice_convert_flags_env_and_timeout():
         handler = ListHandler()
         logger.addHandler(handler)
         try:
-            with patch("app.LO_TEMPLATE_PROFILE", template_profile), patch("app._try_uno_convert", return_value=False), patch("app.subprocess.Popen", side_effect=DummyProc):
+            with patch("config.LO_TEMPLATE_PROFILE", template_profile), patch("process_utils._try_uno_convert", return_value=False), patch("process_utils.subprocess.Popen", side_effect=DummyProc):
                 out_pdf = _run_soffice_convert("soffice", job_dir, in_path)
         finally:
             logger.removeHandler(handler)
@@ -278,7 +278,7 @@ def test_async_jobs_and_chunked_pdf_to_word():
             out_pdf.write_bytes(b"%PDF-1.4\n%%EOF\n")
             return out_pdf
 
-        with patch("app.shutil.which", return_value="soffice"), patch("app._run_soffice_convert", side_effect=fake_soffice_convert):
+        with patch("process_utils.shutil.which", return_value="soffice"), patch("app._run_soffice_convert", side_effect=fake_soffice_convert):
             w2p_res = c.post(
                 "/api/word-to-pdf",
                 files={"file": ("sample.docx", io.BytesIO(b"PK\x03\x04fake_docx"), "application/vnd.openxmlformats-officedocument.wordprocessingml.document")}
@@ -341,7 +341,7 @@ def test_memory_optimizations():
             JOBS["large_job"] = {"status": "processing", "output_path": None, "finished_at": None}
 
         try:
-            with patch("app._run_soffice_convert", side_effect=fake_convert), patch("app._recycle_soffice_listener") as mock_recycle:
+            with patch("app._run_soffice_convert", side_effect=fake_convert), patch("process_utils._recycle_soffice_listener") as mock_recycle:
                 _word_to_pdf_job("small_job", "soffice", tmp_path, small_in)
                 assert mock_recycle.call_count == 0
                 _word_to_pdf_job("large_job", "soffice", tmp_path, large_in)
@@ -793,7 +793,7 @@ def test_cors_content_disposition_doc_validation_and_pdf2docx_layout():
             out_pdf.write_bytes(b"%PDF-1.4\n%%EOF\n")
             return out_pdf
 
-        with patch("app.shutil.which", return_value="soffice"), patch("app._run_soffice_convert", side_effect=fake_doc_convert):
+        with patch("process_utils.shutil.which", return_value="soffice"), patch("app._run_soffice_convert", side_effect=fake_doc_convert):
             doc_res = c.post(
                 "/api/word-to-pdf",
                 files={"file": ("legacy_report.doc", io.BytesIO(ole2_header), "application/msword")},
@@ -1745,9 +1745,9 @@ def test_libreoffice_timeout_cleans_listener_and_profile():
         )
 
         with (
-            patch("app._find_uno_python", return_value=sys.executable),
-            patch("app.UNO_CONVERT_SCRIPT", hang_script),
-            patch("app._recycle_soffice_listener", return_value=True) as mock_recycle,
+            patch("process_utils._find_uno_python", return_value=sys.executable),
+            patch("config.UNO_CONVERT_SCRIPT", hang_script),
+            patch("process_utils._recycle_soffice_listener", return_value=True) as mock_recycle,
         ):
             hit_timeout = False
             try:
@@ -1779,9 +1779,9 @@ def test_libreoffice_timeout_cleans_listener_and_profile():
         )
         t_start = time.monotonic()
         with (
-            patch("app._find_uno_python", return_value=sys.executable),
-            patch("app.UNO_CONVERT_SCRIPT", parent_exit_script),
-            patch("app._recycle_soffice_listener", return_value=True),
+            patch("process_utils._find_uno_python", return_value=sys.executable),
+            patch("config.UNO_CONVERT_SCRIPT", parent_exit_script),
+            patch("process_utils._recycle_soffice_listener", return_value=True),
         ):
             hit_orphan_timeout = False
             try:
@@ -1866,7 +1866,7 @@ def test_libreoffice_timeout_cleans_listener_and_profile():
                     observed_pre_resume["child_existed"] = child_pid_out.exists()
                     return real_resume(proc_obj)
 
-                with patch("app._resume_windows_process", side_effect=spy_resume):
+                with patch("process_utils._resume_windows_process", side_effect=spy_resume):
                     tracked_proc, tracking_meta = _spawn_tracked_subprocess(
                         [sys.executable, str(gated_script)],
                         label="suspended_resume_probe",
@@ -1908,10 +1908,10 @@ def test_libreoffice_timeout_cleans_listener_and_profile():
                     encoding="utf-8",
                 )
                 with (
-                    patch("app._assign_process_to_windows_job", return_value=False),
-                    patch("app._resume_windows_process") as mock_resume,
-                    patch("app._close_windows_handle", wraps=_close_windows_handle) as mock_close_hdl,
-                    patch("app.subprocess.run") as mock_sub_run_fail,
+                    patch("process_utils._assign_process_to_windows_job", return_value=False),
+                    patch("process_utils._resume_windows_process") as mock_resume,
+                    patch("process_utils._close_windows_handle", wraps=_close_windows_handle) as mock_close_hdl,
+                    patch("process_utils.subprocess.run") as mock_sub_run_fail,
                 ):
                     raised_assign_err = False
                     try:
@@ -1930,8 +1930,8 @@ def test_libreoffice_timeout_cleans_listener_and_profile():
 
                 # Windows 1c-iib: Resume failure terminates Job Object & direct process without leaking handles
                 with (
-                    patch("app._resume_windows_process", return_value=False),
-                    patch("app._terminate_windows_job", wraps=_terminate_windows_job) as mock_term_job,
+                    patch("process_utils._resume_windows_process", return_value=False),
+                    patch("process_utils._terminate_windows_job", wraps=_terminate_windows_job) as mock_term_job,
                 ):
                     raised_resume_err = False
                     try:
@@ -1948,8 +1948,8 @@ def test_libreoffice_timeout_cleans_listener_and_profile():
 
                 # Windows 1c-iii: Job Object creation failure kills only direct process & logs limitation
                 with (
-                    patch("app._create_windows_kill_on_close_job", return_value=None),
-                    patch("app.subprocess.run") as mock_sub_run_direct,
+                    patch("process_utils._create_windows_kill_on_close_job", return_value=None),
+                    patch("process_utils.subprocess.run") as mock_sub_run_direct,
                 ):
                     direct_only_proc, direct_meta = _spawn_tracked_subprocess(
                         [sys.executable, "-c", "import time; time.sleep(20)"],
@@ -1982,10 +1982,10 @@ def test_libreoffice_timeout_cleans_listener_and_profile():
             (b"", b""),
         ]
         with (
-            patch("app._try_uno_convert", return_value=False),
-            patch("app.subprocess.Popen", return_value=mock_proc),
-            patch("app.subprocess.run") as mock_sub_run,
-            patch("app._recycle_soffice_listener") as mock_global_recycle,
+            patch("process_utils._try_uno_convert", return_value=False),
+            patch("process_utils.subprocess.Popen", return_value=mock_proc),
+            patch("process_utils.subprocess.run") as mock_sub_run,
+            patch("process_utils._recycle_soffice_listener") as mock_global_recycle,
         ):
             hit_timeout2 = False
             try:
@@ -2229,9 +2229,9 @@ def test_recycle_soffice_listener_pid_reuse_and_pidfd():
 
         with (
             patch.object(Path, "stat", fake_stat),
-            patch("app.os.pidfd_open", side_effect=PermissionError("no pidfd in seccomp"), create=True),
-            patch("app.signal.pidfd_send_signal", create=True),
-            patch("app.os.kill", side_effect=fake_os_kill),
+            patch("process_utils.os.pidfd_open", side_effect=PermissionError("no pidfd in seccomp"), create=True),
+            patch("process_utils.signal.pidfd_send_signal", create=True),
+            patch("process_utils.os.kill", side_effect=fake_os_kill),
         ):
             ok_fallback = _recycle_soffice_listener(
                 profile_dir=Path("/tmp/lo_profile"),
@@ -2278,10 +2278,10 @@ def test_recycle_soffice_listener_pid_reuse_and_pidfd():
 
         with (
             patch.object(Path, "stat", fake_stat),
-            patch("app.os.pidfd_open", return_value=777, create=True) as mock_pidfd_open,
-            patch("app.signal.pidfd_send_signal", side_effect=fake_pidfd_send, create=True),
-            patch("app.os.close", side_effect=fake_close),
-            patch("app.os.kill") as mock_os_kill,
+            patch("process_utils.os.pidfd_open", return_value=777, create=True) as mock_pidfd_open,
+            patch("process_utils.signal.pidfd_send_signal", side_effect=fake_pidfd_send, create=True),
+            patch("process_utils.os.close", side_effect=fake_close),
+            patch("process_utils.os.kill") as mock_os_kill,
         ):
             ok_pidfd = _recycle_soffice_listener(
                 profile_dir=Path("/tmp/lo_profile"),
@@ -2368,10 +2368,10 @@ def test_recycle_soffice_listener_permission_and_partial_failure():
 
             with (
                 patch.object(Path, "stat", fake_stat),
-                patch("app.os.pidfd_open", side_effect=wrapped_pidfd_open, create=True),
-                patch("app.signal.pidfd_send_signal", side_effect=pidfd_send_fn, create=True),
-                patch("app.os.close", side_effect=wrapped_close),
-                patch("app.os.kill", side_effect=os_kill_fn),
+                patch("process_utils.os.pidfd_open", side_effect=wrapped_pidfd_open, create=True),
+                patch("process_utils.signal.pidfd_send_signal", side_effect=pidfd_send_fn, create=True),
+                patch("process_utils.os.close", side_effect=wrapped_close),
+                patch("process_utils.os.kill", side_effect=os_kill_fn),
             ):
                 ok = _recycle_soffice_listener(
                     profile_dir=Path("/tmp/lo_profile"),
