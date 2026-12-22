@@ -43,18 +43,22 @@ All server reliability limits are configurable via environment variables (`serve
 - `RATE_LIMIT_ENABLED` (default `true`): Enables sliding-window per-IP rate limiting (HTTP `429` with `Retry-After`).
 - `RATE_LIMIT_WINDOW_SECONDS` (default `60`, min `1`), `RATE_LIMIT_CONVERSION_REQUESTS` (default `20`, min `1`), `RATE_LIMIT_PROCESSING_REQUESTS` (default `60`, min `1`).
 - `RATE_LIMIT_MAX_CLIENTS` (default `10000`, min `100`): Bounds in-memory bucket count with expired-bucket pruning and oldest-key eviction.
-- `RATE_LIMIT_TRUST_PROXY` (default `false`), `RATE_LIMIT_TRUSTED_PROXIES` (default `""`), `RATE_LIMIT_PROXY_HOPS` (default `1`): `X-Forwarded-For` is ignored unless proxy trust is explicitly enabled (and filtered against trusted CIDRs when configured).
+- `RATE_LIMIT_TRUST_PROXY` (default `false`), `RATE_LIMIT_TRUSTED_PROXIES` (default `""`), `RATE_LIMIT_PROXY_HOPS` (default `1`):
+  - When `RATE_LIMIT_TRUST_PROXY=false` (default), `X-Forwarded-For` is ignored and rate limiting keys strictly on the direct peer IP (`request.client.host`). This prevents spoofed `X-Forwarded-For` headers when the server is exposed directly.
+  - When `RATE_LIMIT_TRUST_PROXY=true` behind a reverse proxy:
+    - If `RATE_LIMIT_TRUSTED_PROXIES` is set (comma-separated CIDRs/IPs), `X-Forwarded-For` is honored only when `request.client.host` falls within those CIDRs, and the server walks `X-Forwarded-For` right-to-left to pick the first IP outside the trusted CIDRs (or the leftmost valid IP if all entries are trusted).
+    - If `RATE_LIMIT_TRUSTED_PROXIES` is empty, the server picks the entry at `max(0, len(valid_ips) - RATE_LIMIT_PROXY_HOPS)` from `X-Forwarded-For` (e.g. `1` = rightmost proxy-appended client IP).
+    - If `X-Forwarded-For` is missing or contains no valid IPs, it falls back to `request.client.host`.
 
 ---
 
 ## 🐳 Docker Runtime, LibreOffice & Known Limitations
 
-- **Container Runtime:** Runs as non-root user `doompdf` (`UID 1000`) under `/usr/bin/tini` as PID 1 (reaps zombie descendants properly). Built-in `HEALTHCHECK` probes `GET /health` on `127.0.0.1:${PORT:-8000}` every `30s` (`--timeout=5s --start-period=15s --retries=3`).
+- **Container Runtime:** The supported runtime is **Linux in Docker**. The container runs as non-root user `doompdf` (`UID 1000`) under `/usr/bin/tini` as PID 1 (reaps zombie descendants properly). Built-in `HEALTHCHECK` probes `GET /health` on `127.0.0.1:${PORT:-8000}` every `30s` (`--timeout=5s --start-period=15s --retries=3`).
 - **LibreOffice UNO Constraint:** System `/usr/bin/python3` runs `uno_convert.py` (`python3-uno` is installed for system Python, not a virtualenv) and connects to `127.0.0.1:2002` with profile `/tmp/lo_profile`. Keeping `CONVERSION_WORKERS=1` prevents concurrent UNO listener/profile collisions. On timeout or heavy (>2 MB) conversions, `_recycle_soffice_listener` targets only DOOM PDF's own LibreOffice processes, preferring Linux `os.pidfd_open()` + `signal.pidfd_send_signal()` and falling back to `/proc/<pid>/stat` (`starttime` + UID + `comm`/`cmdline`) identity checks; if termination cannot be confirmed, profile directory removal is skipped.
 - **Known Operational Limitations:**
   - **Linux without `/proc` or blocked `pidfd`:** If `pidfd_open` is blocked by seccomp/kernel policy and fallback `/proc` identity verification runs before `os.kill`, a tiny TOCTOU window remains between identity validation and signaling.
   - **POSIX PGID cleanup:** `_terminate_posix_pgid` retains spawned `(pgid, sid)` to reap children even after a parent exits, but cannot catch processes that detach via `setsid()` outside LibreOffice listener tracking or guarantee safety across extreme kernel PID/PGID wraparound without `/proc`.
-  - **Windows Job Objects:** Subprocesses launch with `CREATE_SUSPENDED`, are assigned to a `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` Job Object before `NtResumeProcess`, and never use Toolhelp or `taskkill`. If `CreateJobObjectW` fails on restricted hosts, only direct `Popen` termination is guaranteed.
 
 ---
 
@@ -85,7 +89,14 @@ Hugging Face Spaces offers free 16 GB RAM containers with Docker support:
    ```bash
    VITE_API_URL=https://<your-service>.onrender.com
    ```
-   When running behind Render/Cloud Run/reverse proxies, optionally set `RATE_LIMIT_TRUST_PROXY=true` (with `RATE_LIMIT_TRUSTED_PROXIES` or `RATE_LIMIT_PROXY_HOPS`) so per-IP rate limiting reads the rightmost proxy-verified client IP instead of the shared load-balancer IP.
+   When running behind Render's reverse proxy, set `RATE_LIMIT_TRUST_PROXY=true` so per-IP rate limiting reads the client IP from `X-Forwarded-For` instead of the shared Render load-balancer IP (if you do not configure `RATE_LIMIT_TRUSTED_PROXIES`, leave `RATE_LIMIT_PROXY_HOPS=1` so the rightmost proxy-appended IP is selected; use `2` if another proxy such as Cloudflare sits in front of Render). Leave `RATE_LIMIT_TRUST_PROXY=false` (the default) when running directly without a reverse proxy:
+   ```bash
+   # Render Web Service environment example (single proxy hop)
+   RATE_LIMIT_TRUST_PROXY=true
+   RATE_LIMIT_PROXY_HOPS=1
+   # Optional: restrict proxy trust to specific proxy CIDRs (comma-separated)
+   # RATE_LIMIT_TRUSTED_PROXIES=10.0.0.0/8,172.16.0.0/12
+   ```
 
 ---
 

@@ -13,8 +13,6 @@
 import { APP_CONFIG } from '../config/appConfig.js';
 import { validateBackendUrl } from '../lib/urlSecurity.js';
 
-export const SERVER_TOOLS = ['pdf-to-word', 'word-to-pdf', 'ppt-to-pdf', 'edit-pdf'];
-export const DEFAULT_PRECISION_API_URL = 'https://doom-pdf.onrender.com';
 export const SERVER_WAKING_MESSAGE =
   'Conversion server is waking up (this can take ~30s). Please wait a moment and try again.';
 
@@ -28,6 +26,24 @@ export function getApiUrl() {
 
 export function getApiUrlError() {
   return APP_CONFIG.apiUrlError || null;
+}
+
+function getApiKey() {
+  try {
+    const envObj = typeof import.meta !== 'undefined' ? import.meta.env : undefined;
+    return String(envObj?.VITE_API_KEY || '').trim();
+  } catch {
+    return '';
+  }
+}
+
+function buildAuthHeaders(extraHeaders = {}) {
+  const apiKey = getApiKey();
+  if (!apiKey) return { ...extraHeaders };
+  return {
+    ...extraHeaders,
+    'X-API-Key': apiKey,
+  };
 }
 
 function assertValidBackendUrl(apiUrl) {
@@ -68,6 +84,8 @@ export async function wakePrecisionServer() {
     if (!check.ok) return;
     const apiUrl = check.url;
 
+    // Intentional sessionStorage use: tracks whether this tab already sent the one-time
+    // non-blocking /health wake-up ping so we don't spam Render on every navigation.
     if (typeof sessionStorage !== 'undefined') {
       if (sessionStorage.getItem(WAKE_STORAGE_KEY)) return;
       sessionStorage.setItem(WAKE_STORAGE_KEY, '1');
@@ -209,6 +227,7 @@ export async function callPrecisionServer(endpoint, formData, onProgress, timeou
     `${apiUrl}${endpoint}`,
     {
       method: 'POST',
+      headers: buildAuthHeaders(),
       body: formData,
     },
     onProgress,
@@ -510,19 +529,6 @@ export async function getPdfLayoutOnServer(file, pageNum = 1, onProgress) {
 
   const res = await callPrecisionServer('/api/pdf-layout', formData, onProgress, 45000);
   return await res.json();
-}
-
-/**
- * POST /api/inspect-pdf
- * Returns { pages: [{ page, width, height, preview, spans }] }
- */
-export async function inspectPdfOnServer(file, onProgress) {
-  const formData = new FormData();
-  formData.append('file', file);
-
-  const res = await callPrecisionServer('/api/inspect-pdf', formData, onProgress, 45000);
-  const data = await res.json();
-  return data.pages || [];
 }
 
 /**

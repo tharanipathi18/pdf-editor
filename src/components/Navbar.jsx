@@ -25,6 +25,8 @@ export default function Navbar() {
     const nextTheme = theme === 'dark' ? 'light' : 'dark';
     setTheme(nextTheme);
     document.documentElement.setAttribute('data-theme', nextTheme);
+    // Intentional localStorage use: persists only the user's UI theme ('dark' | 'light')
+    // so index.html can restore data-theme before first paint and avoid a flash. No PII/file data.
     try {
       localStorage.setItem(THEME_STORAGE_KEY, nextTheme);
     } catch {

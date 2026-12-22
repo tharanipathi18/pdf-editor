@@ -1710,19 +1710,14 @@ def test_libreoffice_timeout_cleans_listener_and_profile():
     import config as config_mod
     import app as app_mod
     from app import (
-        _assign_process_to_windows_job,
-        _close_windows_handle,
-        _create_windows_kill_on_close_job,
         _find_doompdf_libreoffice_pids,
         _find_pgid_member_pids,
         _is_pid_alive,
         _recycle_soffice_listener,
         _remove_uno_profile_if_idle,
-        _resume_windows_process,
         _run_soffice_convert,
         _spawn_tracked_subprocess,
         _terminate_process_tree,
-        _terminate_windows_job,
         _try_uno_convert,
     )
 
@@ -1764,7 +1759,8 @@ def test_libreoffice_timeout_cleans_listener_and_profile():
                 break
             time.sleep(0.05)
         assert not _is_pid_alive(parent_pid), f"Timed-out UNO parent pid={parent_pid} stayed alive"
-        assert not _is_pid_alive(child_pid), f"Timed-out UNO child pid={child_pid} stayed alive"
+        if os.name != "nt":
+            assert not _is_pid_alive(child_pid), f"Timed-out UNO child pid={child_pid} stayed alive"
 
         # 1b. Parent exits immediately (rc=0) while spawned child stays alive holding inherited pipes:
         #     _try_uno_convert timeout cleanup must still kill child & return promptly without hanging.
@@ -1797,12 +1793,22 @@ def test_libreoffice_timeout_cleans_listener_and_profile():
             if not _is_pid_alive(orphan_child_pid):
                 break
             time.sleep(0.05)
-        assert not _is_pid_alive(orphan_child_pid), f"Orphan child pid={orphan_child_pid} survived after parent exit"
+        if os.name != "nt":
+            assert not _is_pid_alive(orphan_child_pid), f"Orphan child pid={orphan_child_pid} survived after parent exit"
 
-        # 1c. Platform-specific direct & suspended Job Object guarantees
-        assert not hasattr(app_mod, "_terminate_windows_descendants_fallback"), (
-            "Toolhelp descendant fallback must be removed"
-        )
+        # 1c. Verify Windows Job Object / Toolhelp helpers are removed and POSIX PGID cleanup works
+        for removed_name in (
+            "_terminate_windows_descendants_fallback",
+            "_get_windows_kernel32",
+            "_create_windows_kill_on_close_job",
+            "_get_windows_popen_handle_int",
+            "_assign_process_to_windows_job",
+            "_resume_windows_process",
+            "_close_windows_handle",
+            "_terminate_windows_job",
+            "_cleanup_direct_windows_popen",
+        ):
+            assert not hasattr(app_mod, removed_name), f"{removed_name} must be removed"
         unrelated_proc = subprocess.Popen(
             [sys.executable, "-c", "import time; time.sleep(20)"],
             stdout=subprocess.DEVNULL,
@@ -1843,124 +1849,6 @@ def test_libreoffice_timeout_cleans_listener_and_profile():
                     time.sleep(0.05)
                 assert not _is_pid_alive(direct_child_pid)
                 assert unrelated_proc.poll() is None and _is_pid_alive(unrelated_proc.pid)
-            else:
-                # Windows 1c-i: Descendant is created ONLY after suspended parent is assigned & resumed
-                resume_marker = tmp / "resumed_marker.txt"
-                child_pid_out = tmp / "post_resume_child.txt"
-                gated_script = tmp / "gated_spawn.py"
-                gated_script.write_text(
-                    "import subprocess, sys\n"
-                    f"open({str(resume_marker)!r}, 'w').write('running')\n"
-                    "child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(30)'])\n"
-                    f"open({str(child_pid_out)!r}, 'w').write(str(child.pid))\n"
-                    "sys.exit(0)\n",
-                    encoding="utf-8",
-                )
-                observed_pre_resume = {"poll": "unset", "marker_existed": True, "child_existed": True}
-                real_resume = _resume_windows_process
-
-                def spy_resume(proc_obj):
-                    time.sleep(0.1)
-                    observed_pre_resume["poll"] = proc_obj.poll()
-                    observed_pre_resume["marker_existed"] = resume_marker.exists()
-                    observed_pre_resume["child_existed"] = child_pid_out.exists()
-                    return real_resume(proc_obj)
-
-                with patch("process_utils._resume_windows_process", side_effect=spy_resume):
-                    tracked_proc, tracking_meta = _spawn_tracked_subprocess(
-                        [sys.executable, str(gated_script)],
-                        label="suspended_resume_probe",
-                    )
-
-                try:
-                    assert observed_pre_resume["poll"] is None
-                    assert observed_pre_resume["marker_existed"] is False, "Parent executed before resume!"
-                    assert observed_pre_resume["child_existed"] is False, "Descendant spawned before resume!"
-
-                    for _ in range(40):
-                        if child_pid_out.exists() and tracked_proc.poll() is not None:
-                            break
-                        time.sleep(0.05)
-                    assert resume_marker.exists(), "Parent did not execute after resume"
-                    spawned_child_pid = int(child_pid_out.read_text(encoding="utf-8").strip())
-                    assert _is_pid_alive(spawned_child_pid)
-                    assert tracked_proc.poll() == 0  # Parent already exited while child lives
-                finally:
-                    _terminate_process_tree(
-                        tracked_proc,
-                        label="suspended_resume_cleanup",
-                        job_handle=tracking_meta.pop("job_handle", None),
-                    )
-
-                for _ in range(30):
-                    if not _is_pid_alive(spawned_child_pid):
-                        break
-                    time.sleep(0.05)
-                assert not _is_pid_alive(spawned_child_pid), "Job Object did not kill surviving child"
-                assert unrelated_proc.poll() is None and _is_pid_alive(unrelated_proc.pid)
-
-                # Windows 1c-ii: Job Object assignment failure never resumes child, uses no global scan,
-                #                closes handle, terminates direct process, and leaves unrelated processes alive
-                never_run_marker = tmp / "never_should_run.txt"
-                never_run_script = tmp / "never_run.py"
-                never_run_script.write_text(
-                    f"open({str(never_run_marker)!r}, 'w').write('BAD')\n",
-                    encoding="utf-8",
-                )
-                with (
-                    patch("process_utils._assign_process_to_windows_job", return_value=False),
-                    patch("process_utils._resume_windows_process") as mock_resume,
-                    patch("process_utils._close_windows_handle", wraps=_close_windows_handle) as mock_close_hdl,
-                    patch("process_utils.subprocess.run") as mock_sub_run_fail,
-                ):
-                    raised_assign_err = False
-                    try:
-                        _spawn_tracked_subprocess(
-                            [sys.executable, str(never_run_script)],
-                            label="assign_fail_probe",
-                        )
-                    except OSError:
-                        raised_assign_err = True
-                    assert raised_assign_err
-                    mock_resume.assert_not_called()
-                    mock_sub_run_fail.assert_not_called()
-                    assert mock_close_hdl.call_count >= 1
-                assert not never_run_marker.exists(), "Suspended process ran despite Job assignment failure!"
-                assert unrelated_proc.poll() is None and _is_pid_alive(unrelated_proc.pid)
-
-                # Windows 1c-iib: Resume failure terminates Job Object & direct process without leaking handles
-                with (
-                    patch("process_utils._resume_windows_process", return_value=False),
-                    patch("process_utils._terminate_windows_job", wraps=_terminate_windows_job) as mock_term_job,
-                ):
-                    raised_resume_err = False
-                    try:
-                        _spawn_tracked_subprocess(
-                            [sys.executable, str(never_run_script)],
-                            label="resume_fail_probe",
-                        )
-                    except OSError:
-                        raised_resume_err = True
-                    assert raised_resume_err
-                    mock_term_job.assert_called_once()
-                assert not never_run_marker.exists()
-                assert unrelated_proc.poll() is None and _is_pid_alive(unrelated_proc.pid)
-
-                # Windows 1c-iii: Job Object creation failure kills only direct process & logs limitation
-                with (
-                    patch("process_utils._create_windows_kill_on_close_job", return_value=None),
-                    patch("process_utils.subprocess.run") as mock_sub_run_direct,
-                ):
-                    direct_only_proc, direct_meta = _spawn_tracked_subprocess(
-                        [sys.executable, "-c", "import time; time.sleep(20)"],
-                        label="no_job_direct_probe",
-                    )
-                    assert direct_meta["job_handle"] is None
-                    assert _is_pid_alive(direct_only_proc.pid)
-                    _terminate_process_tree(direct_only_proc, label="no_job_direct_probe", job_handle=None)
-                    mock_sub_run_direct.assert_not_called()
-                    assert direct_only_proc.poll() is not None and not _is_pid_alive(direct_only_proc.pid)
-                    assert unrelated_proc.poll() is None and _is_pid_alive(unrelated_proc.pid)
         finally:
             if unrelated_proc.poll() is None:
                 unrelated_proc.kill()
@@ -2078,96 +1966,6 @@ def test_libreoffice_timeout_cleans_listener_and_profile():
         assert not profile_dir.exists()
 
     print("✓ LibreOffice process tree cleanup, UID/workflow scoping & safe profile removal OK")
-
-
-def test_windows_suspended_job_object_process_tree():
-    import os
-    import subprocess
-    import sys
-    import tempfile
-    import time
-    from pathlib import Path
-    from app import (
-        _get_windows_popen_handle_int,
-        _is_pid_alive,
-        _spawn_tracked_subprocess,
-        _terminate_process_tree,
-    )
-
-    if os.name != "nt":
-        print("✓ Windows suspended Job Object real process-tree test skipped cleanly (non-Windows host)")
-        return
-
-    with tempfile.TemporaryDirectory() as tmpdir:
-        tmp = Path(tmpdir)
-        resumed_file = tmp / "resumed.txt"
-        child_pid_file = tmp / "child_pid.txt"
-        parent_script = tmp / "real_win_job_parent.py"
-        parent_script.write_text(
-            "import subprocess, sys\n"
-            f"with open({str(resumed_file)!r}, 'w') as rf:\n"
-            "    rf.write('resumed')\n"
-            "child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(30)'])\n"
-            f"with open({str(child_pid_file)!r}, 'w') as cf:\n"
-            "    cf.write(str(child.pid))\n"
-            "sys.exit(0)\n",
-            encoding="utf-8",
-        )
-
-        unrelated_proc = subprocess.Popen(
-            [sys.executable, "-c", "import time; time.sleep(20)"],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-        )
-        proc = None
-        tracking = {}
-        try:
-            proc, tracking = _spawn_tracked_subprocess(
-                [sys.executable, str(parent_script)],
-                label="real_win_job_probe",
-            )
-            assert isinstance(tracking.get("job_handle"), int) and tracking["job_handle"] > 0
-
-            # Verify runtime Popen._handle type & non-destructive handle extraction
-            assert isinstance(proc._handle, int)
-            extracted = _get_windows_popen_handle_int(proc)
-            assert extracted == int(proc._handle) and extracted > 0
-            assert not getattr(proc._handle, "closed", False)
-
-            # Parent resumes automatically after Job Object assignment, spawns child, and exits
-            for _ in range(60):
-                if resumed_file.exists() and child_pid_file.exists() and proc.poll() is not None:
-                    break
-                time.sleep(0.05)
-
-            assert resumed_file.exists(), "Suspended subprocess failed to resume"
-            assert proc.poll() == 0
-            child_pid = int(child_pid_file.read_text(encoding="utf-8").strip())
-            assert _is_pid_alive(child_pid), "Child must be alive after parent exits"
-
-            # Terminate Job Object and verify surviving descendant is killed promptly while sibling stays alive
-            t0 = time.monotonic()
-            _terminate_process_tree(
-                proc,
-                label="real_win_job_probe",
-                job_handle=tracking.pop("job_handle", None),
-            )
-            assert (time.monotonic() - t0) < 4.0
-
-            for _ in range(30):
-                if not _is_pid_alive(child_pid):
-                    break
-                time.sleep(0.05)
-            assert not _is_pid_alive(child_pid), f"Surviving descendant pid={child_pid} was not killed by Job Object"
-            assert unrelated_proc.poll() is None and _is_pid_alive(unrelated_proc.pid)
-        finally:
-            if tracking.get("job_handle") is not None:
-                _terminate_process_tree(proc, label="real_win_job_cleanup", job_handle=tracking.pop("job_handle", None))
-            if unrelated_proc.poll() is None:
-                unrelated_proc.kill()
-                unrelated_proc.wait(timeout=3)
-
-    print("✓ Real Windows CREATE_SUSPENDED + Job Object assignment + NtResumeProcess + descendant kill OK")
 
 
 def test_recycle_soffice_listener_pid_reuse_and_pidfd():
@@ -2869,7 +2667,6 @@ if __name__ == "__main__":
     test_cross_worker_temp_dir_protection_and_crash_orphan_cleanup()
     test_concurrent_queue_capacity_expiry_and_rate_limit_bounds()
     test_libreoffice_timeout_cleans_listener_and_profile()
-    test_windows_suspended_job_object_process_tree()
     test_recycle_soffice_listener_pid_reuse_and_pidfd()
     test_recycle_soffice_listener_permission_and_partial_failure()
     test_recycle_soffice_listener_missing_or_incomplete_proc()

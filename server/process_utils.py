@@ -1,6 +1,6 @@
 """
-Subprocess spawning, tracking, Windows Job Object / POSIX PGID process-tree
-termination, LibreOffice/UNO helpers, and listener recycling.
+Subprocess spawning, tracking, POSIX PGID process-tree termination,
+LibreOffice/UNO helpers, and listener recycling.
 """
 
 import logging
@@ -16,7 +16,6 @@ from typing import Any, Dict, List, Optional
 import config
 
 logger = logging.getLogger("doompdf")
-_STDLIB_POPEN = subprocess.Popen
 
 
 def _find_soffice_path() -> Optional[str]:
@@ -27,8 +26,6 @@ def _find_soffice_path() -> Optional[str]:
     for candidate in (
         "/usr/bin/soffice",
         "/usr/lib/libreoffice/program/soffice",
-        "C:\\Program Files\\LibreOffice\\program\\soffice.exe",
-        "C:\\Program Files (x86)\\LibreOffice\\program\\soffice.exe",
     ):
         if os.path.exists(candidate):
             return candidate
@@ -50,184 +47,6 @@ def _find_uno_python() -> Optional[str]:
         if candidate and os.path.exists(candidate):
             return candidate
     return None
-
-
-def _get_windows_kernel32() -> Any:
-    """Return kernel32 WinDLL with explicit argtypes/restypes for Job Objects (zero global process scanning)."""
-    import ctypes
-    from ctypes import wintypes
-
-    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
-
-    class IO_COUNTERS(ctypes.Structure):
-        _fields_ = [
-            ("ReadOperationCount", ctypes.c_uint64),
-            ("WriteOperationCount", ctypes.c_uint64),
-            ("OtherOperationCount", ctypes.c_uint64),
-            ("ReadTransferCount", ctypes.c_uint64),
-            ("WriteTransferCount", ctypes.c_uint64),
-            ("OtherTransferCount", ctypes.c_uint64),
-        ]
-
-    class JOBOBJECT_BASIC_LIMIT_INFORMATION(ctypes.Structure):
-        _fields_ = [
-            ("PerProcessUserTimeLimit", ctypes.c_int64),
-            ("PerJobUserTimeLimit", ctypes.c_int64),
-            ("LimitFlags", wintypes.DWORD),
-            ("MinimumWorkingSetSize", ctypes.c_size_t),
-            ("MaximumWorkingSetSize", ctypes.c_size_t),
-            ("ActiveProcessLimit", wintypes.DWORD),
-            ("Affinity", ctypes.c_size_t),
-            ("PriorityClass", wintypes.DWORD),
-            ("SchedulingClass", wintypes.DWORD),
-        ]
-
-    class JOBOBJECT_EXTENDED_LIMIT_INFORMATION(ctypes.Structure):
-        _fields_ = [
-            ("BasicLimitInformation", JOBOBJECT_BASIC_LIMIT_INFORMATION),
-            ("IoInfo", IO_COUNTERS),
-            ("ProcessMemoryLimit", ctypes.c_size_t),
-            ("JobMemoryLimit", ctypes.c_size_t),
-            ("PeakProcessMemoryUsed", ctypes.c_size_t),
-            ("PeakJobMemoryUsed", ctypes.c_size_t),
-        ]
-
-    kernel32._doompdf_ext_limit_cls = JOBOBJECT_EXTENDED_LIMIT_INFORMATION
-
-    kernel32.CreateJobObjectW.argtypes = [ctypes.c_void_p, wintypes.LPCWSTR]
-    kernel32.CreateJobObjectW.restype = ctypes.c_void_p
-    kernel32.SetInformationJobObject.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD]
-    kernel32.SetInformationJobObject.restype = wintypes.BOOL
-    kernel32.AssignProcessToJobObject.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
-    kernel32.AssignProcessToJobObject.restype = wintypes.BOOL
-    kernel32.TerminateJobObject.argtypes = [ctypes.c_void_p, wintypes.UINT]
-    kernel32.TerminateJobObject.restype = wintypes.BOOL
-    kernel32.CloseHandle.argtypes = [ctypes.c_void_p]
-    kernel32.CloseHandle.restype = wintypes.BOOL
-    return kernel32
-
-
-def _create_windows_kill_on_close_job() -> Optional[int]:
-    """Create a Windows Job Object configured to kill all assigned descendants on close/terminate."""
-    if os.name != "nt":
-        return None
-    try:
-        import ctypes
-
-        k32 = _get_windows_kernel32()
-        job = k32.CreateJobObjectW(None, None)
-        if not job:
-            return None
-        JOB_OBJECT_EXTENDED_LIMIT_INFO_CLASS = 9
-        JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x2000
-        info = k32._doompdf_ext_limit_cls()
-        info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
-        if not k32.SetInformationJobObject(job, JOB_OBJECT_EXTENDED_LIMIT_INFO_CLASS, ctypes.byref(info), ctypes.sizeof(info)):
-            k32.CloseHandle(job)
-            return None
-        return int(job)
-    except Exception as exc:
-        logger.debug("Unable to create Windows Job Object: %s", exc)
-        return None
-
-
-def _get_windows_popen_handle_int(proc: Any) -> Optional[int]:
-    """Safely extract numeric Win32 handle from Popen._handle without closing or detaching it.
-
-    On CPython Windows, `Popen._handle` is a `subprocess.Handle(int)` object owned by `Popen`
-    whose `__del__` closes the underlying handle. Converting with `int(raw_handle)` (never calling
-    `.Detach()` or `.Close()`) preserves `Popen`'s ownership while validating it is still open.
-    """
-    raw_handle = getattr(proc, "_handle", None)
-    if raw_handle is None or isinstance(raw_handle, bool):
-        return None
-    if getattr(raw_handle, "closed", False):
-        return None
-    if isinstance(raw_handle, int):
-        val = int(raw_handle)
-        return val if val > 0 else None
-    return None
-
-
-def _assign_process_to_windows_job(job_handle: Optional[int], proc: subprocess.Popen) -> bool:
-    """Assign a newly created (suspended) Popen process to an active Windows Job Object."""
-    if os.name != "nt" or not job_handle:
-        return False
-    raw_handle = _get_windows_popen_handle_int(proc)
-    if raw_handle is None:
-        return False
-    try:
-        k32 = _get_windows_kernel32()
-        return bool(k32.AssignProcessToJobObject(job_handle, raw_handle))
-    except Exception:
-        return False
-
-
-def _resume_windows_process(proc: subprocess.Popen) -> bool:
-    """Resume a CREATE_SUSPENDED Windows subprocess strictly via its owned process handle."""
-    if os.name != "nt":
-        return True
-    raw_handle = _get_windows_popen_handle_int(proc)
-    if raw_handle is None:
-        return False
-    try:
-        import ctypes
-
-        ntdll = ctypes.WinDLL("ntdll")
-        ntdll.NtResumeProcess.argtypes = [ctypes.c_void_p]
-        ntdll.NtResumeProcess.restype = ctypes.c_long
-        nt_status = int(ntdll.NtResumeProcess(raw_handle))
-        return nt_status >= 0
-    except Exception as exc:
-        logger.warning("Failed to resume Windows subprocess via NtResumeProcess: %s", exc)
-        return False
-
-
-def _close_windows_handle(handle: Optional[int]) -> None:
-    """Safely close a Win32 kernel handle."""
-    if os.name != "nt" or not handle:
-        return
-    try:
-        k32 = _get_windows_kernel32()
-        k32.CloseHandle(handle)
-    except Exception:
-        pass
-
-
-def _terminate_windows_job(job_handle: Optional[int], label: str) -> None:
-    """Terminate all processes inside a Windows Job Object and release its handle."""
-    if os.name != "nt" or not job_handle:
-        return
-    try:
-        k32 = _get_windows_kernel32()
-        if not k32.TerminateJobObject(job_handle, 1):
-            logger.warning("%s TerminateJobObject failed cleanly", label)
-    except Exception as exc:
-        logger.warning("%s TerminateJobObject failed: %s", label, exc)
-    finally:
-        _close_windows_handle(job_handle)
-
-
-def _cleanup_direct_windows_popen(proc: subprocess.Popen, label: str) -> None:
-    """Terminate ONLY the directly owned Popen process and drain/close its pipes without blocking."""
-    if proc.poll() is None:
-        try:
-            proc.kill()
-        except (ProcessLookupError, PermissionError):
-            if proc.poll() is None:
-                logger.warning("%s proc.kill() denied while process still active", label)
-        except Exception as exc:
-            logger.warning("%s proc.kill() failed: %s", label, exc)
-        try:
-            proc.wait(timeout=1.5)
-        except Exception:
-            pass
-    try:
-        proc.communicate(timeout=3)
-    except subprocess.TimeoutExpired:
-        logger.warning("%s pipe drain timed out after direct termination", label)
-    except Exception as exc:
-        logger.warning("%s cleanup pipe drain error: %s", label, exc)
 
 
 def _find_pgid_member_pids(
@@ -286,7 +105,7 @@ def _terminate_posix_pgid(
     `(pgid, sid)` under the same UID (or if a child detaches into a new `setsid()`, handled separately
     for LibreOffice by `_recycle_soffice_listener`), PGID reuse cannot be fully ruled out without `/proc`.
     """
-    if os.name == "nt" or pgid is None or pgid <= 1:
+    if pgid is None or pgid <= 1:
         return
     getpgrp_fn = getattr(os, "getpgrp", None)
     if getpgrp_fn is not None:
@@ -376,101 +195,35 @@ def _spawn_tracked_subprocess(
     env: Optional[Dict[str, str]] = None,
     label: str = "subprocess",
 ) -> tuple[subprocess.Popen, Dict[str, Any]]:
-    """Launch subprocess with kernel-tracked process-tree ownership (Win32 suspended+Job / POSIX session)."""
+    """Launch subprocess in its own POSIX session/process group for safe tree cleanup."""
+    del label
     tracking: Dict[str, Any] = {
         "pgid": None,
         "sid": None,
-        "job_handle": None,
     }
-    if os.name == "nt":
-        is_real_popen = getattr(subprocess, "Popen", None) is _STDLIB_POPEN
-        if not is_real_popen:
-            # Preserve test mock Popen signatures (no creationflags kwarg on mock stubs)
-            proc = subprocess.Popen(
-                cmd,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                env=env,
-                start_new_session=False,
-            )
-            return proc, tracking
-
-        job_handle = _create_windows_kill_on_close_job()
-        if job_handle is None:
-            logger.warning(
-                "%s Windows Job Object creation failed; descendant cleanup could not be guaranteed",
-                label,
-            )
-            proc = subprocess.Popen(
-                cmd,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                env=env,
-                start_new_session=False,
-            )
-            return proc, tracking
-
-        CREATE_SUSPENDED = getattr(subprocess, "CREATE_SUSPENDED", 0x00000004)
-        proc: Optional[subprocess.Popen] = None
+    proc = subprocess.Popen(
+        cmd,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        env=env,
+        start_new_session=True,
+    )
+    raw_pid = getattr(proc, "pid", None)
+    if isinstance(raw_pid, int) and raw_pid > 0:
+        tracking["pgid"] = raw_pid
+        tracking["sid"] = raw_pid
         try:
-            proc = subprocess.Popen(
-                cmd,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                env=env,
-                start_new_session=False,
-                creationflags=CREATE_SUSPENDED,
-            )
+            tracking["pgid"] = os.getpgid(raw_pid)
+            if hasattr(os, "getsid"):
+                tracking["sid"] = os.getsid(raw_pid)
         except Exception:
-            _close_windows_handle(job_handle)
-            raise
-
-        if not _assign_process_to_windows_job(job_handle, proc):
-            logger.warning(
-                "%s Windows Job Object assignment failed before resume; terminating directly owned "
-                "process only (descendant cleanup could not be guaranteed)",
-                label,
-            )
-            _cleanup_direct_windows_popen(proc, label=label)
-            _close_windows_handle(job_handle)
-            raise OSError(f"{label}: Windows Job Object assignment failed")
-
-        if not _resume_windows_process(proc):
-            logger.warning(
-                "%s failed to resume suspended Windows subprocess; terminating Job Object and direct process",
-                label,
-            )
-            _terminate_windows_job(job_handle, label=label)
-            _cleanup_direct_windows_popen(proc, label=label)
-            raise OSError(f"{label}: failed to resume suspended Windows subprocess")
-
-        tracking["job_handle"] = job_handle
-    else:
-        proc = subprocess.Popen(
-            cmd,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            env=env,
-            start_new_session=True,
-        )
-        raw_pid = getattr(proc, "pid", None)
-        if isinstance(raw_pid, int) and raw_pid > 0:
-            tracking["pgid"] = raw_pid
-            tracking["sid"] = raw_pid
-            try:
-                tracking["pgid"] = os.getpgid(raw_pid)
-                if hasattr(os, "getsid"):
-                    tracking["sid"] = os.getsid(raw_pid)
-            except Exception:
-                pass
+            pass
     return proc, tracking
 
 
 def _close_process_tracking(tracking: Dict[str, Any]) -> None:
-    """Release tracking handles after normal subprocess exit."""
-    job_handle = tracking.pop("job_handle", None)
-    if job_handle is not None:
-        _close_windows_handle(job_handle)
+    """Clear tracking metadata after normal subprocess exit."""
+    tracking.clear()
 
 
 def _terminate_process_tree(
@@ -478,69 +231,49 @@ def _terminate_process_tree(
     label: str = "subprocess",
     pgid: Optional[int] = None,
     sid: Optional[int] = None,
-    job_handle: Optional[int] = None,
 ) -> None:
-    """Safely terminate a Popen process and owned descendants even if parent already exited."""
+    """Safely terminate a Popen process and owned POSIX process-group descendants."""
     if proc is None:
-        if job_handle is not None:
-            _terminate_windows_job(job_handle, label=label)
         return
 
     raw_pid = getattr(proc, "pid", None)
     pid_int = raw_pid if isinstance(raw_pid, int) and raw_pid > 0 else None
 
-    if os.name == "nt":
-        if job_handle is not None:
-            _terminate_windows_job(job_handle, label=label)
+    target_pgid = pgid
+    target_sid = sid
+    if target_pgid is None and pid_int is not None:
+        getpgid_fn = getattr(os, "getpgid", None)
+        if proc.poll() is None and getpgid_fn is not None:
             try:
-                proc.wait(timeout=1.0)
+                target_pgid = getpgid_fn(pid_int)
             except Exception:
-                pass
-        else:
-            logger.warning(
-                "%s has no active Windows Job Object; terminating directly owned process only "
-                "(descendant cleanup could not be guaranteed)",
-                label,
-            )
-
-        _cleanup_direct_windows_popen(proc, label=label)
-        return
-    else:
-        target_pgid = pgid
-        target_sid = sid
-        if target_pgid is None and pid_int is not None:
-            getpgid_fn = getattr(os, "getpgid", None)
-            if proc.poll() is None and getpgid_fn is not None:
-                try:
-                    target_pgid = getpgid_fn(pid_int)
-                except Exception:
-                    target_pgid = pid_int
-            else:
                 target_pgid = pid_int
+        else:
+            target_pgid = pid_int
 
-        # Terminate process group unconditionally when valid (covers surviving children after parent exit)
-        _terminate_posix_pgid(target_pgid, label=label, required_sid=target_sid)
+    # Terminate process group unconditionally when valid (covers surviving children after parent exit)
+    _terminate_posix_pgid(target_pgid, label=label, required_sid=target_sid)
 
+    if proc.poll() is None:
+        try:
+            proc.terminate()
+        except ProcessLookupError:
+            pass
+        except Exception as exc:
+            logger.warning("%s proc.terminate() failed: %s", label, exc)
+        try:
+            proc.wait(timeout=1.5)
+        except subprocess.TimeoutExpired:
+            pass
+        except Exception:
+            pass
         if proc.poll() is None:
             try:
-                proc.terminate()
+                proc.kill()
             except ProcessLookupError:
                 pass
             except Exception as exc:
-                logger.warning("%s proc.terminate() failed: %s", label, exc)
-            try:
-                proc.wait(timeout=1.5)
-            except subprocess.TimeoutExpired:
-                pass
-            except Exception:
-                pass
-            if proc.poll() is None:
-                try:
-                    proc.kill()
-                except ProcessLookupError:
-                    pass
-                except Exception as exc:
-                    logger.warning("%s proc.kill() failed: %s", label, exc)
+                logger.warning("%s proc.kill() failed: %s", label, exc)
 
     # Drain pipes with strict timeout so cleanup never blocks indefinitely
     try:
@@ -779,19 +512,17 @@ def _try_uno_convert(in_path: Path, out_pdf: Path, timeout: float = config.CONVE
             label="uno_convert",
             pgid=tracking.pop("pgid", None),
             sid=tracking.pop("sid", None),
-            job_handle=tracking.pop("job_handle", None),
         )
         uno_profile = Path("/tmp/lo_profile")
         listener_stopped = _recycle_soffice_listener(
-            profile_dir=uno_profile if os.name != "nt" else None,
+            profile_dir=uno_profile,
             reason="uno_convert timeout",
         )
-        if os.name != "nt":
-            _remove_uno_profile_if_idle(
-                uno_profile,
-                worker_exited=(proc.poll() is not None),
-                listener_stopped=listener_stopped,
-            )
+        _remove_uno_profile_if_idle(
+            uno_profile,
+            worker_exited=(proc.poll() is not None),
+            listener_stopped=listener_stopped,
+        )
         raise TimeoutError(f"LibreOffice conversion timed out after {timeout} seconds.")
     except OSError as exc:
         _terminate_process_tree(
@@ -799,7 +530,6 @@ def _try_uno_convert(in_path: Path, out_pdf: Path, timeout: float = config.CONVE
             label="uno_convert",
             pgid=tracking.pop("pgid", None),
             sid=tracking.pop("sid", None),
-            job_handle=tracking.pop("job_handle", None),
         )
         logger.warning("uno_convert I/O failure (%s); falling back to direct soffice", exc)
         return False
@@ -833,11 +563,7 @@ def _run_soffice_convert(soffice_cmd: str, job_dir: Path, in_path: Path) -> Path
     else:
         lo_profile_dir.mkdir(parents=True, exist_ok=True)
 
-    user_install_uri = (
-        f"file://{job_dir}/lo_profile"
-        if os.name != "nt"
-        else lo_profile_dir.as_uri()
-    )
+    user_install_uri = f"file://{job_dir}/lo_profile"
 
     cmd = [
         soffice_cmd,
@@ -860,7 +586,7 @@ def _run_soffice_convert(soffice_cmd: str, job_dir: Path, in_path: Path) -> Path
         **os.environ,
         "SAL_USE_VCLPLUGIN": "svp",
         "SAL_DISABLESKIA": "1",
-        "HOME": "/tmp" if os.name != "nt" else str(job_dir),
+        "HOME": "/tmp",
     }
 
     # Process execution with 300s timeout
@@ -884,7 +610,6 @@ def _run_soffice_convert(soffice_cmd: str, job_dir: Path, in_path: Path) -> Path
             label="soffice",
             pgid=tracking.pop("pgid", None),
             sid=tracking.pop("sid", None),
-            job_handle=tracking.pop("job_handle", None),
         )
         raise TimeoutError(f"LibreOffice conversion timed out after {config.CONVERSION_TIMEOUT_S} seconds.")
     finally:

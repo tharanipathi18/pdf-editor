@@ -10,7 +10,9 @@
     "prebuild": "node scripts/copy-worker.js",
     "postinstall": "node scripts/copy-worker.js",
     "lint": "oxlint",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "test": "node scripts/run-tests.js",
+    "test:server": "pytest server/"
   },
   "dependencies": {
     "@cantoo/pdf-lib": "^2.11.1",
