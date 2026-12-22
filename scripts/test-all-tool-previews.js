@@ -53,11 +53,15 @@ async function testAllToolPreviews() {
   const organizeDoc = await loadPdfDocument(await organizeResult.blob.arrayBuffer());
   console.log(`  ✓ Organize PDF verified reordered pages: ${organizeDoc.numPages} pages`);
 
-  // 6. PDF to Word (.docx) Preview Test
-  console.log('[6/8] Testing PDF to Word output & previewability...');
-  const wordResult = await executeToolEngine('pdf-to-word', [basePdfFile]);
-  if (!wordResult.filename.endsWith('.docx')) throw new Error('Word output must have .docx extension');
-  console.log(`  ✓ PDF to Word produced valid docx file (${wordResult.blob.size} bytes)`);
+  // 6. PDF to Word (.docx) Preview Test (requires live backend)
+  if (!process.env.BACKEND_URL) {
+    console.log('[6/8] Skipping PDF to Word test (BACKEND_URL is not set)');
+  } else {
+    console.log('[6/8] Testing PDF to Word output & previewability...');
+    const wordResult = await executeToolEngine('pdf-to-word', [basePdfFile]);
+    if (!wordResult.filename.endsWith('.docx')) throw new Error('Word output must have .docx extension');
+    console.log(`  ✓ PDF to Word produced valid docx file (${wordResult.blob.size} bytes)`);
+  }
 
   // 7. Protect PDF (Password Protection) Preview Test
   console.log('[7/8] Testing Protect PDF output & previewability...');
@@ -67,29 +71,33 @@ async function testAllToolPreviews() {
   });
   console.log(`  ✓ Encrypted PDF generated: ${protectResult.filename} (${protectResult.blob.size} bytes)`);
 
-  // 8. Visual PDF Editor (Edit & Sign) Preview Test
-  console.log('[8/8] Testing Edit PDF visual burning & previewability...');
-  const editResult = await executeToolEngine('edit-pdf', [basePdfFile], {
-    elements: [
-      {
-        id: 'el-1',
-        type: 'text',
-        pageNumber: 1,
-        screenX: 60,
-        screenY: 100,
-        elementWidth: 200,
-        elementHeight: 30,
-        text: 'Review Passed',
-        fontSize: 16,
-        color: '#1D4ED8',
-      }
-    ],
-    canvasDimensionsByPage: { 1: { width: 600, height: 800 } }
-  });
-  const editDoc = await loadPdfDocument(await editResult.blob.arrayBuffer());
-  console.log(`  ✓ Edit PDF produced valid document with ${editDoc.numPages} page(s)`);
+  // 8. Visual PDF Editor (Edit & Sign) Preview Test (requires live backend via executeToolEngine)
+  if (!process.env.BACKEND_URL) {
+    console.log('[8/8] Skipping Edit PDF server round-trip test (BACKEND_URL is not set)');
+  } else {
+    console.log('[8/8] Testing Edit PDF visual burning & previewability...');
+    const editResult = await executeToolEngine('edit-pdf', [basePdfFile], {
+      elements: [
+        {
+          id: 'el-1',
+          type: 'text',
+          pageNumber: 1,
+          screenX: 60,
+          screenY: 100,
+          elementWidth: 200,
+          elementHeight: 30,
+          text: 'Review Passed',
+          fontSize: 16,
+          color: '#1D4ED8',
+        }
+      ],
+      canvasDimensionsByPage: { 1: { width: 600, height: 800 } }
+    });
+    const editDoc = await loadPdfDocument(await editResult.blob.arrayBuffer());
+    console.log(`  ✓ Edit PDF produced valid document with ${editDoc.numPages} page(s)`);
+  }
 
-  console.log('\n🎉 ALL 8 TOOL PREVIEWS AUDITED & VERIFIED SUCCESSFULLY WITH 100% PASS RATE!');
+  console.log('\n🎉 TOOL PREVIEW AUDIT PASSED (skipped live-backend checks when BACKEND_URL is unset)!');
 }
 
 testAllToolPreviews().catch((err) => {

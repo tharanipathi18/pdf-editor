@@ -113,44 +113,48 @@ async function runTests() {
   const verifyDoc = await PDFDocument.load(unlockedBuffer);
   console.log(`   ✓ Unlocked PDF loaded freely with ${verifyDoc.getPageCount()} pages!`);
 
-  // ----------------------------------------------------
-  // TEST 3: PDF to Word (.docx)
-  // ----------------------------------------------------
-  console.log('\n3. Testing PDF to Word (.docx)...');
-  const wordResult = await pdfToWord(testPdfFile, (status) => console.log(`   Status: ${status}`));
-  const docxBuffer = await wordResult.blob.arrayBuffer();
-  console.log(`   ✓ Word document created: ${wordResult.filename} (${docxBuffer.byteLength} bytes)`);
-  if (docxBuffer.byteLength < 500) {
-    throw new Error('FAILED: Word document output is empty!');
+  if (!process.env.BACKEND_URL) {
+    console.log('\n3-4. Skipping PDF <-> Word tests (BACKEND_URL is not set — requires live backend)');
+  } else {
+    // ----------------------------------------------------
+    // TEST 3: PDF to Word (.docx)
+    // ----------------------------------------------------
+    console.log('\n3. Testing PDF to Word (.docx)...');
+    const wordResult = await pdfToWord(testPdfFile, (status) => console.log(`   Status: ${status}`));
+    const docxBuffer = await wordResult.blob.arrayBuffer();
+    console.log(`   ✓ Word document created: ${wordResult.filename} (${docxBuffer.byteLength} bytes)`);
+    if (docxBuffer.byteLength < 500) {
+      throw new Error('FAILED: Word document output is empty!');
+    }
+
+    // ----------------------------------------------------
+    // TEST 4: Word to PDF (.pdf)
+    // ----------------------------------------------------
+    console.log('\n4. Testing Word to PDF (.pdf)...');
+    // Create a minimal real .docx
+    const sampleDocx = new Document({
+      sections: [
+        {
+          children: [
+            new Paragraph({
+              children: [new TextRun({ text: 'Annual Performance Review - LeafPDF', bold: true, size: 28 })],
+            }),
+            new Paragraph({
+              children: [new TextRun({ text: 'Employee achieved all quarterly engineering milestones with high distinction.' })],
+            }),
+          ],
+        },
+      ],
+    });
+    const sampleDocxBuffer = await Packer.toBuffer(sampleDocx);
+    const testWordFile = new File([sampleDocxBuffer], 'performance_review.docx', { type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' });
+
+    const wordToPdfResult = await wordToPdf(testWordFile);
+    const wordToPdfBuffer = await wordToPdfResult.blob.arrayBuffer();
+    console.log(`   ✓ Word converted to PDF: ${wordToPdfResult.filename} (${wordToPdfBuffer.byteLength} bytes)`);
+    const checkConvertedPdf = await PDFDocument.load(wordToPdfBuffer);
+    console.log(`   ✓ Converted PDF verified with ${checkConvertedPdf.getPageCount()} pages!`);
   }
-
-  // ----------------------------------------------------
-  // TEST 4: Word to PDF (.pdf)
-  // ----------------------------------------------------
-  console.log('\n4. Testing Word to PDF (.pdf)...');
-  // Create a minimal real .docx
-  const sampleDocx = new Document({
-    sections: [
-      {
-        children: [
-          new Paragraph({
-            children: [new TextRun({ text: 'Annual Performance Review - LeafPDF', bold: true, size: 28 })],
-          }),
-          new Paragraph({
-            children: [new TextRun({ text: 'Employee achieved all quarterly engineering milestones with high distinction.' })],
-          }),
-        ],
-      },
-    ],
-  });
-  const sampleDocxBuffer = await Packer.toBuffer(sampleDocx);
-  const testWordFile = new File([sampleDocxBuffer], 'performance_review.docx', { type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' });
-
-  const wordToPdfResult = await wordToPdf(testWordFile);
-  const wordToPdfBuffer = await wordToPdfResult.blob.arrayBuffer();
-  console.log(`   ✓ Word converted to PDF: ${wordToPdfResult.filename} (${wordToPdfBuffer.byteLength} bytes)`);
-  const checkConvertedPdf = await PDFDocument.load(wordToPdfBuffer);
-  console.log(`   ✓ Converted PDF verified with ${checkConvertedPdf.getPageCount()} pages!`);
 
   // ----------------------------------------------------
   // TEST 5: Scan to PDF (Multi-Page A4 Assembly)

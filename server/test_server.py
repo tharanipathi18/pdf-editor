@@ -320,6 +320,7 @@ def test_memory_optimizations():
         ],
         capture_output=True,
         text=True,
+        timeout=30,
     )
     assert probe.returncode == 0, probe.stderr
 
@@ -411,6 +412,9 @@ def test_memory_optimizations():
         port_checks = iter([False, False, True])
         with (
             patch.object(uno_convert, "LO_PROFILE_DIR", Path(tmpdir_profile := str(Path.cwd() / "tmp_test_lo_profile"))),
+            patch.object(uno_convert, "_prepare_lo_profile"),
+            patch.object(uno_convert, "_kill_soffice_bin_via_proc"),
+            patch.object(uno_convert.time, "sleep"),
             patch.object(uno_convert, "_is_port_open", side_effect=lambda *a, **kw: next(port_checks, True)),
             patch.object(uno_convert.subprocess, "Popen", return_value=mock_proc) as mock_popen,
             patch.object(uno_convert.subprocess, "run") as mock_pkill,
@@ -2332,7 +2336,11 @@ def test_recycle_soffice_listener_permission_and_partial_failure():
             lambda pid, sig: None,
         )
         assert ok_6c is False
-        assert sorted(opened_6c) == [7041, 7042]
+        # iterdir() order is filesystem-dependent: on Linux, 5602 (7042) may be visited
+        # before 5601 (7041), in which case the unexpected RuntimeError aborts the loop
+        # before 7041 is opened. run_case already verifies every opened fd is closed.
+        assert 7042 in opened_6c
+        assert set(opened_6c).issubset({7041, 7042})
 
     print("✓ _recycle_soffice_listener permission denied, partial failure & pidfd leak guards OK")
 

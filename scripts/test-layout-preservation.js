@@ -35,6 +35,11 @@ if (typeof globalThis.File === 'undefined') {
 async function runTests() {
   console.log('\n--- TESTING WORD <-> PDF EXACT LAYOUT PRESERVATION ---\n');
 
+  if (!process.env.BACKEND_URL) {
+    console.log('↷ Skipping layout preservation tests (BACKEND_URL is not set — requires live backend)');
+    return;
+  }
+
   // 1. Create a 2-page PDF with Centered Title, Bold text, and Specific Spacing
   console.log('1. Generating mock PDF with Centered Heading, Bold text, and 2 pages...');
   const pdfDoc = await PDFDocument.create();

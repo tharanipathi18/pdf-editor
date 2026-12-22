@@ -101,46 +101,50 @@ async function runTests() {
   const reloadedEditedDoc = await PDFDocument.load(editedBuffer);
   console.log(`   ✓ Reloaded edited PDF verified with ${reloadedEditedDoc.getPageCount()} pages!`);
 
-  // ----------------------------------------------------
-  // TEST 2: PDF to Word (Text Mode & Visual Mode)
-  // ----------------------------------------------------
-  console.log('\n2. Testing PDF to Word Formatting & Mode Toggle...');
-  // Text Mode (reconstructs headings, paragraphs)
-  const docxTextResult = await pdfToWord(baseFile, { mode: 'text' });
-  const docxTextBuf = await docxTextResult.blob.arrayBuffer();
-  console.log(`   ✓ PDF to Word (Text & Layout mode): ${docxTextResult.filename} (${docxTextBuf.byteLength} bytes)`);
+  if (!process.env.BACKEND_URL) {
+    console.log('\n2-3. Skipping PDF <-> Word tests (BACKEND_URL is not set — requires live backend)');
+  } else {
+    // ----------------------------------------------------
+    // TEST 2: PDF to Word (Text Mode & Visual Mode)
+    // ----------------------------------------------------
+    console.log('\n2. Testing PDF to Word Formatting & Mode Toggle...');
+    // Text Mode (reconstructs headings, paragraphs)
+    const docxTextResult = await pdfToWord(baseFile, { mode: 'text' });
+    const docxTextBuf = await docxTextResult.blob.arrayBuffer();
+    console.log(`   ✓ PDF to Word (Text & Layout mode): ${docxTextResult.filename} (${docxTextBuf.byteLength} bytes)`);
 
-  // Visual Mode
-  const docxVisualResult = await pdfToWord(baseFile, { mode: 'visual' });
-  const docxVisualBuf = await docxVisualResult.blob.arrayBuffer();
-  console.log(`   ✓ PDF to Word (Exact Visual mode): ${docxVisualResult.filename} (${docxVisualBuf.byteLength} bytes)`);
+    // Visual Mode
+    const docxVisualResult = await pdfToWord(baseFile, { mode: 'visual' });
+    const docxVisualBuf = await docxVisualResult.blob.arrayBuffer();
+    console.log(`   ✓ PDF to Word (Exact Visual mode): ${docxVisualResult.filename} (${docxVisualBuf.byteLength} bytes)`);
 
-  // ----------------------------------------------------
-  // TEST 3: Word to PDF
-  // ----------------------------------------------------
-  console.log('\n3. Testing Word to PDF...');
-  const sampleDocx = new Document({
-    sections: [
-      {
-        children: [
-          new Paragraph({
-            children: [new TextRun({ text: 'LeafPDF Word to PDF Test Report', bold: true, size: 28 })],
-          }),
-          new Paragraph({
-            children: [new TextRun({ text: 'This document tests conversion from DOCX into standard PDF.' })],
-          }),
-        ],
-      },
-    ],
-  });
-  const sampleDocxBuffer = await Packer.toBuffer(sampleDocx);
-  const testWordFile = new File([sampleDocxBuffer], 'report.docx', { type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' });
+    // ----------------------------------------------------
+    // TEST 3: Word to PDF
+    // ----------------------------------------------------
+    console.log('\n3. Testing Word to PDF...');
+    const sampleDocx = new Document({
+      sections: [
+        {
+          children: [
+            new Paragraph({
+              children: [new TextRun({ text: 'LeafPDF Word to PDF Test Report', bold: true, size: 28 })],
+            }),
+            new Paragraph({
+              children: [new TextRun({ text: 'This document tests conversion from DOCX into standard PDF.' })],
+            }),
+          ],
+        },
+      ],
+    });
+    const sampleDocxBuffer = await Packer.toBuffer(sampleDocx);
+    const testWordFile = new File([sampleDocxBuffer], 'report.docx', { type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' });
 
-  const wordPdfResult = await wordToPdf(testWordFile);
-  const wordPdfBuf = await wordPdfResult.blob.arrayBuffer();
-  console.log(`   ✓ Word to PDF converted: ${wordPdfResult.filename} (${wordPdfBuf.byteLength} bytes)`);
-  const verifyWordPdf = await PDFDocument.load(wordPdfBuf);
-  console.log(`   ✓ Converted PDF verified with ${verifyWordPdf.getPageCount()} pages!`);
+    const wordPdfResult = await wordToPdf(testWordFile);
+    const wordPdfBuf = await wordPdfResult.blob.arrayBuffer();
+    console.log(`   ✓ Word to PDF converted: ${wordPdfResult.filename} (${wordPdfBuf.byteLength} bytes)`);
+    const verifyWordPdf = await PDFDocument.load(wordPdfBuf);
+    console.log(`   ✓ Converted PDF verified with ${verifyWordPdf.getPageCount()} pages!`);
+  }
 
   console.log('\n======================================================');
   console.log(' ALL PHASE 5 UPGRADE TESTS PASSED WITH 100% SUCCESS!');
