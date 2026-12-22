@@ -3,7 +3,9 @@
 Dedicated, Dockerized microservice providing high-fidelity conversion and layout-preserving direct editing for **DOOM PDF**:
 - **Word → PDF** (`/api/word-to-pdf`): Native LibreOffice Writer UNO/headless conversion with font substitution metrics (`fonts-liberation`, `carlito`, `caladea`).
 - **PowerPoint → PDF** (`/api/ppt-to-pdf`): Native LibreOffice Impress UNO/headless conversion with DejaVu/Noto/Liberation fonts.
-- **PDF → Word** (`/api/pdf-to-word`): Chunked layout and table reconstruction via `pdf2docx`.
+- **PDF → Word** (`/api/pdf-to-word`): Single-`Converter` layout and table reconstruction via `pdf2docx`, OCR support for scanned pages (`ocrmypdf` / `tesseract` with English and Tamil packs), strict page error reporting (optional `allow_partial=true` inserts visible placeholders), and Word-safe font mapping with substitution tracking.
+  - **`mode="text"` (default):** Editable text flow, tables, and lists with balanced image resolution (`clip_image_res_ratio=2.0`). Best for reports, resumes, and text documents.
+  - **`mode="visual"`:** Higher layout fidelity with full-resolution images (`clip_image_res_ratio=4.0`, `min_section_height=10.0`, `connected_border_tolerance=0.5`). Best for diagrams and image-heavy documents.
 - **Direct PDF Text Editor** (`/api/inspect-pdf`, `/api/pdf-layout`, `/api/pdf-edit`, `/api/apply-pdf-edits`): PyMuPDF (`fitz`) high-resolution previews and vector redact-and-reinsert manipulation.
 
 Zero-retention & crash-recovery architecture:

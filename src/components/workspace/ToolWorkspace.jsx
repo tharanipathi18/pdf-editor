@@ -305,6 +305,10 @@ export default function ToolWorkspace({ tool, activePdfFile = null, onActivePdfC
         isZip: result.isZip || false,
         blob: result.blob,
         pdfFile: outputPdfFile,
+        ocrPages: result.ocrPages || [],
+        imageOnlyPages: result.imageOnlyPages || [],
+        fontSubstitutions: result.fontSubstitutions || {},
+        failedPages: result.failedPages || [],
       });
 
       setStage('download');
@@ -705,6 +709,47 @@ export default function ToolWorkspace({ tool, activePdfFile = null, onActivePdfC
                       )}
                     </div>
                   )}
+                  {tool.id === 'pdf-to-word' && (() => {
+                    const ocrPages = downloadInfo.ocrPages || [];
+                    const imgOnlyPages = downloadInfo.imageOnlyPages || [];
+                    const fontSubEntries = Object.entries(downloadInfo.fontSubstitutions || {});
+                    const failedPages = downloadInfo.failedPages || [];
+                    if (!ocrPages.length && !imgOnlyPages.length && !fontSubEntries.length && !failedPages.length) {
+                      return null;
+                    }
+                    const previewSubs = fontSubEntries
+                      .slice(0, 3)
+                      .map(([orig, mapped]) => `${orig} → ${mapped}`)
+                      .join(', ');
+                    return (
+                      <div
+                        role="status"
+                        className="w-full p-3 rounded-[12px] bg-[var(--s2)] border border-[var(--line)] text-[11px] text-[var(--tx)] leading-relaxed text-left space-y-1"
+                      >
+                        {ocrPages.length > 0 && (
+                          <p>
+                            OCR was applied to scanned page(s): {ocrPages.join(', ')}. Please review extracted text for accuracy.
+                          </p>
+                        )}
+                        {ocrPages.length === 0 && imgOnlyPages.length > 0 && (
+                          <p>
+                            Image-only page(s) detected ({imgOnlyPages.join(', ')}) with no text layer. Text inside those images could not be edited.
+                          </p>
+                        )}
+                        {fontSubEntries.length > 0 && (
+                          <p>
+                            Substituted {fontSubEntries.length} font(s) for Word compatibility: {previewSubs}
+                            {fontSubEntries.length > 3 ? ` (+${fontSubEntries.length - 3} more)` : ''}.
+                          </p>
+                        )}
+                        {failedPages.length > 0 && (
+                          <p>
+                            Partial result: placeholder inserted for page(s) {failedPages.join(', ')}.
+                          </p>
+                        )}
+                      </div>
+                    );
+                  })()}
                 </div>
 
                 <div className="space-y-1.5">

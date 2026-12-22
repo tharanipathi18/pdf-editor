@@ -17,6 +17,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     fonts-dejavu \
     fonts-noto-core \
     fontconfig \
+    ocrmypdf \
+    tesseract-ocr \
+    tesseract-ocr-eng \
+    tesseract-ocr-tam \
     && fc-cache -fv \
     && rm -rf /var/lib/apt/lists/*
 

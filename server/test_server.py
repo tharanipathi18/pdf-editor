@@ -1601,7 +1601,7 @@ def test_concurrent_queue_capacity_expiry_and_rate_limit_bounds():
             out_p.write_bytes(sample_pdf)
             return out_p
 
-        def slow_fake_p2w(in_pdf: Path, out_docx: Path, mode: str = "text") -> None:
+        def slow_fake_p2w(in_pdf: Path, out_docx: Path, mode: str = "text", allow_partial: bool = False) -> None:
             with JOBS_LOCK:
                 cur = jobs_mod.ACTIVE_CONVERSION_TASKS
             with peak_lock:
@@ -2642,6 +2642,98 @@ def test_cors_allowlist_and_api_key_auth():
     print("✓ CORS allowlist & X-API-Key auth dependency OK")
 
 
+def test_pdf2docx_no_silent_loss_single_converter_ocr_and_fonts():
+    import tempfile
+    from unittest.mock import patch
+    from docx import Document
+    from routes.conversions import (
+        PdfPageConversionError,
+        _detect_image_only_pages,
+        _map_pdf_font_to_word_safe,
+        _run_pdf2docx_convert,
+    )
+
+    # 1. Font mapping strips subset prefixes and tracks substitutions cleanly
+    assert _map_pdf_font_to_word_safe("ABCDEF+Helvetica-Bold") == ("Arial", "Helvetica-Bold")
+    assert _map_pdf_font_to_word_safe("Times-Roman") == ("Times New Roman", "Times-Roman")
+    assert _map_pdf_font_to_word_safe("Arial") == ("Arial", None)
+    assert _map_pdf_font_to_word_safe("NotoSansTamil-Regular") == ("Nirmala UI", "NotoSansTamil-Regular")
+
+    # 2. Build a 3-page PDF where page 2 will fail make_docx
+    with tempfile.TemporaryDirectory() as td:
+        tmp = Path(td)
+        pdf3 = tmp / "three_pages.pdf"
+        out_docx = tmp / "out.docx"
+        doc = fitz.open()
+        for i in range(3):
+            p = doc.new_page(width=612, height=792)
+            p.insert_text((72, 72), f"Page {i + 1} content", fontsize=14, fontname="helv")
+        doc.save(str(pdf3))
+        doc.close()
+
+        from pdf2docx.page.Page import Page as P2DPage
+        orig_make_docx = P2DPage.make_docx
+
+        def fail_page_2(self, docx_obj):
+            if self.id == 1:
+                raise RuntimeError("forced fixture page 2 failure")
+            return orig_make_docx(self, docx_obj)
+
+        # Default (allow_partial=False) MUST fail with clear error listing page 2
+        with patch.object(P2DPage, "make_docx", fail_page_2):
+            try:
+                _run_pdf2docx_convert(pdf3, out_docx, mode="text", allow_partial=False)
+                raise AssertionError("Expected PdfPageConversionError")
+            except PdfPageConversionError as exc:
+                assert exc.failed_pages == [2], exc.failed_pages
+                assert "2" in str(exc)
+
+        # Partial opt-in inserts visible placeholder for page 2
+        with patch.object(P2DPage, "make_docx", fail_page_2):
+            meta = _run_pdf2docx_convert(pdf3, out_docx, mode="text", allow_partial=True)
+        assert meta["failed_pages"] == [2], meta
+        parsed = Document(str(out_docx))
+        all_text = "\n".join(p.text for p in parsed.paragraphs)
+        assert "[Page 2 could not be converted]" in all_text, all_text
+        assert meta["font_substitutions"], meta
+
+        # 3. Single Converter instance used for multi-chunk PDF under recycle limit
+        pdf15 = tmp / "fifteen_pages.pdf"
+        d15 = fitz.open()
+        for i in range(15):
+            p = d15.new_page(width=612, height=792)
+            p.insert_text((72, 72), f"Chunk test page {i + 1}", fontsize=12)
+        d15.save(str(pdf15))
+        d15.close()
+        meta15 = _run_pdf2docx_convert(pdf15, out_docx, mode="text")
+        assert meta15["converter_instances"] == 1, meta15
+
+        # 4. Scanned-page detection & OCR reporting
+        scan_pdf = tmp / "scanned.pdf"
+        dsrc = fitz.open()
+        sp = dsrc.new_page(width=612, height=792)
+        sp.insert_text((72, 100), "Scanned invoice text", fontsize=18)
+        pix = sp.get_pixmap(dpi=100, alpha=False)
+        dsrc.close()
+        dscan = fitz.open()
+        dscan.new_page(width=612, height=792).insert_image(fitz.Rect(0, 0, 612, 792), pixmap=pix)
+        dscan.save(str(scan_pdf))
+        dscan.close()
+
+        assert _detect_image_only_pages(scan_pdf) == [1]
+
+        def fake_ocr(_in_p: Path, out_p: Path) -> bool:
+            out_p.write_bytes(pdf3.read_bytes())
+            return True
+
+        with patch("routes.conversions._try_ocr_pdf", side_effect=fake_ocr):
+            meta_ocr = _run_pdf2docx_convert(scan_pdf, out_docx, mode="text")
+        assert meta_ocr["image_only_pages"] == [1]
+        assert meta_ocr["ocr_pages"] == [1]
+
+    print("✓ PDF-to-Word no silent page loss, single Converter, OCR metadata & font mapping OK")
+
+
 if __name__ == "__main__":
     test_health_endpoint()
     test_magic_bytes_validation_mismatch()
@@ -2672,4 +2764,5 @@ if __name__ == "__main__":
     test_recycle_soffice_listener_missing_or_incomplete_proc()
     test_sanitize_download_filename()
     test_cors_allowlist_and_api_key_auth()
+    test_pdf2docx_no_silent_loss_single_converter_ocr_and_fonts()
     print("\nALL SERVER TESTS PASSED PERFECTLY!")

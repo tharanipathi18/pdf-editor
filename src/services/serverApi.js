@@ -338,6 +338,12 @@ async function pollAndDownloadJob(jobId, defaultFilename, onProgress, options = 
   const apiUrl = assertValidBackendUrl(getApiUrl());
   const deadline = Date.now() + JOB_MAX_WAIT_MS;
   let consecutiveNetworkErrors = 0;
+  let jobMeta = {
+    ocrPages: [],
+    imageOnlyPages: [],
+    fontSubstitutions: {},
+    failedPages: [],
+  };
 
   while (Date.now() < deadline) {
     if (onProgress) {
@@ -395,6 +401,15 @@ async function pollAndDownloadJob(jobId, defaultFilename, onProgress, options = 
     }
 
     if (jobStatus?.status === 'done') {
+      jobMeta = {
+        ocrPages: Array.isArray(jobStatus.ocr_pages) ? jobStatus.ocr_pages : [],
+        imageOnlyPages: Array.isArray(jobStatus.image_only_pages) ? jobStatus.image_only_pages : [],
+        fontSubstitutions:
+          jobStatus.font_substitutions && typeof jobStatus.font_substitutions === 'object'
+            ? jobStatus.font_substitutions
+            : {},
+        failedPages: Array.isArray(jobStatus.failed_pages) ? jobStatus.failed_pages : [],
+      };
       break;
     }
     if (jobStatus?.status === 'error') {
@@ -434,7 +449,15 @@ async function pollAndDownloadJob(jobId, defaultFilename, onProgress, options = 
     'Converted document download returned invalid or empty data.'
   );
   const filename = extractFilename(downloadRes, defaultFilename);
-  return { blob, filename, serverPowered: true };
+  return {
+    blob,
+    filename,
+    serverPowered: true,
+    ocrPages: jobMeta.ocrPages,
+    imageOnlyPages: jobMeta.imageOnlyPages,
+    fontSubstitutions: jobMeta.fontSubstitutions,
+    failedPages: jobMeta.failedPages,
+  };
 }
 
 /**

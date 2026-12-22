@@ -230,7 +230,13 @@ app.add_middleware(
     allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
-    expose_headers=["Content-Disposition"],
+    expose_headers=[
+        "Content-Disposition",
+        "X-OCR-Pages",
+        "X-Image-Only-Pages",
+        "X-Font-Substitutions",
+        "X-Failed-Pages",
+    ],
 )
 
 app.include_router(health.router)

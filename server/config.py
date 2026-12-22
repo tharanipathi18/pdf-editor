@@ -90,6 +90,9 @@ if not API_KEY:
     logger.warning("API_KEY is unset; expensive routes will allow requests without authentication (local dev mode).")
 
 PDF_CHUNK_SIZE = 10
+PDF_CONVERTER_RECYCLE_PAGES = _env_int("PDF_CONVERTER_RECYCLE_PAGES", 50, minimum=10)
+SCANNED_PAGE_MIN_CHARS = _env_int("SCANNED_PAGE_MIN_CHARS", 20, minimum=1)
+OCR_LANGUAGES = os.environ.get("OCR_LANGUAGES", "eng+tam").strip() or "eng+tam"
 LARGE_DOCX_RECYCLE_BYTES = 2 * 1024 * 1024  # 2 MB
 LO_TEMPLATE_PROFILE = Path("/opt/lo_template_profile")
 UNO_HOST = "127.0.0.1"
